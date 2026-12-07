@@ -88,6 +88,8 @@ pwsh -NoProfile -File .\local\setup-host.ps1 -Install
 > **PowerShell 7 必须是可被服务会话直接执行的版本。** 如果 `pwsh` 来自 Microsoft Store，它的 App Execution Alias 在 `sshd`（Session 0）下会报 `Access is denied`。请使用 MSI 版或便携版，并把安装目录放到**机器级 PATH 前部**；`setup-host.ps1` 会检测并提示。
 >
 > 反向隧道只访问本机回环地址，`setup-host.ps1` 默认不额外开放 22 入站。如需局域网 SSH，再加 `-OpenFirewall`。
+>
+> 如果使用 SourceTree，建议加 `-StopSshAgentService`：系统级 `ssh-agent`（LocalSystem）会与 SourceTree 的用户级 agent 冲突，报 `Access is denied`。
 
 ### 2. 配置
 
@@ -206,6 +208,7 @@ Windows 的 OpenSSH Server 运行在 Session 0（服务会话），从这里直�
 
 | 现象 | 处理 |
 | --- | --- |
+| SourceTree 报 `'ssh-agent' failed ... Access is denied` | 系统级 `ssh-agent` 服务（LocalSystem）与 SourceTree 用户级 agent 冲突：`Stop-Service ssh-agent; Set-Service ssh-agent -StartupType Manual`，或运行 `setup-host.ps1 -StopSshAgentService` |
 | 远端执行 `pwsh.exe` 报 `Access is denied` 或 `The system cannot execute the specified program` | 当前 `pwsh` 是 Store 版别名，Session 0 无法执行。安装 MSI/便携版 PowerShell 7，并把目录加入机器级 PATH 前部 |
 | `sshd` 服务不存在但 `System32\OpenSSH\sshd.exe` 存在 | 重新注册：`sc.exe create sshd binPath= "C:\Windows\System32\OpenSSH\sshd.exe" start= auto`，再 `Start-Service sshd` |
 | `chrome-start` 超时 | 确认本地用户已交互式登录；查看 `local/chrome-cdp.log`；确认计划任务存在 |

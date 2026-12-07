@@ -14,6 +14,7 @@ param(
     [switch]$Install,
     [switch]$FixAuthorizedKeysAcl,
     [switch]$OpenFirewall,
+    [switch]$StopSshAgentService,
     [string]$AuthorizedKeyPath,
     [string]$ConfigPath,
     [string]$MutagenInstallDir,
@@ -195,6 +196,22 @@ function Test-OpenSshServer {
     }
     $sshdConfig = Join-Path $env:ProgramData 'ssh\sshd_config'
     Write-Host "  sshd_config: $sshdConfig"
+
+    # SourceTree 等 GUI 工具使用用户级 ssh-agent；LocalSystem 的系统级 agent 会导致 Access is denied。
+    $agentService = Get-Service ssh-agent -ErrorAction SilentlyContinue
+    if ($agentService) {
+        if ($StopSshAgentService) {
+            if ($agentService.Status -ne 'Stopped') {
+                Write-Host '停止系统级 ssh-agent 服务（避免与 SourceTree 等用户级 agent 冲突）...'
+                Stop-Service -Name ssh-agent -Force
+            }
+            Set-Service -Name ssh-agent -StartupType Manual
+            Write-Check -Name 'ssh-agent' -Ok $true -Detail 'Status=Stopped, StartMode=Manual'
+        } elseif ($agentService.Status -eq 'Running' -or $agentService.StartType -eq 'Automatic') {
+            Write-Host '  提示：系统级 ssh-agent 正在运行/自动启动，可能与 SourceTree 等用户级 agent 冲突。'
+            Write-Host '  修复：pwsh -NoProfile -File .\local\setup-host.ps1 -StopSshAgentService'
+        }
+    }
     return $running
 }
 

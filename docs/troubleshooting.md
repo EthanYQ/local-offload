@@ -1,0 +1,41 @@
+# 故障排查
+
+先在远程跑 `remote/verify-bridge.sh`：它按「隧道端口 → ssh + run-task → CDP → Mutagen 往返」的顺序检查，第一处失败就是要看的地方。
+
+## 隧道与 SSH
+
+| 现象 | 处理 |
+| --- | --- |
+| 远程 `127.0.0.1:2222` / `9222` 未监听 | Windows 上重新 `start-bridge.ps1 -WithChrome`。看 `local/ssh-tunnel.err.log`：远程端口被占用时 `ExitOnForwardFailure` 会让 ssh 立即退出 |
+| `win-task.sh` 退出码 255 | SSH 本身失败：隧道断了或公钥未授权。跑 `remote/verify-bridge.sh` |
+| `setup-ssh-alias.sh` 提示公钥未授权 | 按它打印的命令在 Windows 管理员 PowerShell 中执行（内部调用 `setup-host.ps1 -AuthorizedKeyPath … -FixAuthorizedKeysAcl`） |
+| 远端执行 `pwsh.exe` 报 `Access is denied` 或 `The system cannot execute the specified program` | Windows 上是 Store 版 PowerShell 别名，Session 0 无法执行。装 MSI/便携版，目录放到机器级 PATH 前部，重启 `sshd`；并用 `setup-ssh-alias.sh --pwsh` 指向其绝对路径 |
+| `sshd` 服务不存在但 `System32\OpenSSH\sshd.exe` 存在 | `sc.exe create sshd binPath= "C:\Windows\System32\OpenSSH\sshd.exe" start= auto`，再 `Start-Service sshd`（`setup-host.ps1 -Install` 会自动做） |
+| SourceTree 报 `'ssh-agent' failed ... Access is denied` | 系统级 `ssh-agent`（LocalSystem）与 SourceTree 的用户级 agent 冲突：`setup-host.ps1 -StopSshAgentService` |
+| 中文输出乱码 | 所有入口已设置 UTF-8；确认调用端终端也按 UTF-8 解码 |
+
+## Chrome / WebGL
+
+| 现象 | 处理 |
+| --- | --- |
+| `chrome-start` 超时 | Windows 用户未交互式登录，或计划任务 `LocalOffload-ChromeCDP` 不存在（重跑 `setup-host.ps1`）。看 `local/chrome-cdp.log` |
+| WebGL Context Lost、画面变黑、MCP 调用卡住 | `remote/win-task.sh chrome-restart`，然后重新打开页面（旧 `pageId` 失效） |
+| 渲染器是 SwiftShader（软件渲染） | Chrome 不是从桌面会话启动的：`chrome-restart`。判断方法见 [../references/webgl-verification.md](../references/webgl-verification.md) |
+| MCP `new_page` 报 `Navigation timeout of 10000 ms exceeded` | Vite 首次冷启动编译依赖较慢，传 `timeout: 60000` |
+| `/mcp` 里没有 `chrome-devtools` | 重跑 `remote/setup-mcp.sh`，然后重启 Claude Code |
+
+## Vite
+
+| 现象 | 处理 |
+| --- | --- |
+| 页面空白、出现 Vite 报错层，或 `dev-start` 报进程已退出 | `remote/win-task.sh dev-logs -Lines 200` |
+| `dev-start` 说端口已占用但页面打不开 | `remote/win-task.sh dev-stop`，再 `dev-start` |
+| `dev-stop` 说端口被未知进程占用 | 该进程命令行既不含项目路径也不含 `vite`，脚本不会误杀；在 Windows 上手动处理 |
+| SSH 断开后 Vite 消失 | `dev-start` 通过 WMI `Win32_Process.Create` 脱离 SSH 会话；若被安全软件拦截，看返回的 `ReturnValue`。不要用 `--cmd` 启动长期进程 |
+
+## Mutagen
+
+| 现象 | 处理 |
+| --- | --- |
+| 远程改动约 10 秒后仍未出现在 Windows | Windows 上 `mutagen sync list` 查看是否暂停或有冲突 |
+| 会话一直进不了 watching | 确认 Windows 能免密 `ssh <remoteHost>`（Mutagen 会在远端自动部署 agent），且 `remoteProjectPath` 可写 |

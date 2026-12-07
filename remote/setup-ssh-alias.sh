@@ -152,6 +152,10 @@ $out"
   fi
 
   pub="$(cat "$IDENTITY.pub")"
+  # setup-host.ps1 picks the file sshd actually reads (administrators_authorized_keys
+  # for admins) and fixes its ACL, so reuse it instead of duplicating that logic.
+  ps_quote() { local q="'"; printf "'%s'" "${1//$q/$q$q}"; }
+  setup_host="${WIN_RUN_TASK%run-task.ps1}setup-host.ps1"
   cat <<EOF
 
 This server's public key is not authorized on Windows yet.
@@ -159,13 +163,9 @@ This server's public key is not authorized on Windows yet.
 Public key ($IDENTITY.pub):
 $pub
 
-Run ONE of these in an elevated PowerShell on Windows:
+Run this in an elevated PowerShell 7 on Windows (one line):
 
-  # $WIN_USER is in Administrators (OpenSSH reads only this file for admins):
-  Add-Content -Encoding ascii "\$env:ProgramData\ssh\administrators_authorized_keys" '$pub'; icacls "\$env:ProgramData\ssh\administrators_authorized_keys" /inheritance:r /grant '*S-1-5-32-544:F' /grant '*S-1-5-18:F'
-
-  # $WIN_USER is a standard user:
-  New-Item -Force -ItemType Directory "\$env:USERPROFILE\.ssh" | Out-Null; Add-Content -Encoding ascii "\$env:USERPROFILE\.ssh\authorized_keys" '$pub'
+  Set-Content -Encoding ascii "\$env:TEMP\local-offload.pub" $(ps_quote "$pub"); & $(ps_quote "$WIN_PWSH") -NoProfile -File $(ps_quote "$setup_host") -AuthorizedKeyPath "\$env:TEMP\local-offload.pub" -FixAuthorizedKeysAcl -SkipScheduledTask
 
 EOF
   ((ASSUME_YES)) && die "Key not authorized (--yes given, not pausing)."

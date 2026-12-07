@@ -10,14 +10,17 @@
 | 计划任务 `LocalOffload-ChromeCDP` | 在用户桌面会话中启动 Chrome | 不常驻、不自启 |
 | Chrome CDP | 页面渲染、WebGL、自动化调试 | 不使用日常主力 profile |
 | `run-task.ps1` | 远程调用本地能力的稳定入口 | 不引入自定义协议 |
+| `remote/win-task.sh` | 远程端对 `ssh win-local … run-task.ps1` 的封装，临时命令自动 Base64 | 不在远程执行任何构建 |
+| `chrome-devtools-mcp` | 远程 Claude Code 通过 `--browserUrl http://127.0.0.1:9222` 控制 Windows Chrome | 不在远程下载或启动浏览器 |
+| `SKILL.md` | 约束远程 Claude Code：禁止本机重负载，规定编辑→同步→验证流程 | 不包含部署步骤 |
 
 ## 数据流
 
 1. 远程 Claude Code 修改远程项目目录。
 2. Mutagen 把变更同步到本地 `localProjectPath`。
 3. 本地 Vite（`dev-start` 启动）热更新；Chrome（本地桌面会话）加载 `http://127.0.0.1:5173`。
-4. 远程通过 `127.0.0.1:9222` 的 CDP 控制该 Chrome，执行截图、DOM 检查、WebGL 验证。
-5. 远程通过 `127.0.0.1:2222` 回连本地 SSH，调用 `run-task.ps1` 触发类型检查、构建、重启等任务。
+4. 远程 Claude Code 通过 `chrome-devtools` MCP（连 `127.0.0.1:9222` 的 CDP）控制该 Chrome，执行截图、控制台检查、WebGL 验证。
+5. 远程通过 `remote/win-task.sh`（`ssh win-local`，即 `127.0.0.1:2222`）回连本地 SSH，调用 `run-task.ps1` 触发类型检查、构建、重启等任务。
 
 ## Session 0 与显卡隔离
 
@@ -46,13 +49,14 @@ Vite 使用 WMI 而不是普通 `Start-Process`，是因为 Windows OpenSSH 会�
 
 远程 Linux shell → SSH → Windows `cmd.exe` → `pwsh` 的链路中存在多层引号解析：
 
+- Windows OpenSSH 的默认 shell 是 `cmd.exe`，`win-task.sh` 只传两个带引号的路径和纯字母数字参数；
 - 固定任务只传 `-Task <name>`，任务内容保存在本地 JSON 中；
 - 临时命令通过 `-CommandBase64` 传入，Base64 字符集不含 shell 元字符；
 - 所有入口把控制台输入/输出设为 UTF-8，子进程再显式设置一次 `[Console]::OutputEncoding`。
 
 ## 宿主机环境注意事项
 
-- **PowerShell 必须是非打包版**：Store 版的 `pwsh.exe` 只是一个 App Execution Alias，`sshd` 在 Session 0 下通过它启动会得到 `Access is denied` / `The system cannot execute the specified program`。应使用 MSI 版或便携版，并把目录放到机器级 PATH 前部。`run-task.ps1` 从远端被调用时，`cmd.exe` 会按该 PATH 解析 `pwsh.exe`。
+- **PowerShell 必须是非打包版**：Store 版的 `pwsh.exe` 只是一个 App Execution Alias，`sshd` 在 Session 0 下通过它启动会得到 `Access is denied` / `The system cannot execute the specified program`。应使用 MSI 版或便携版，并把目录放到机器级 PATH 前部。`remote/win-task.sh` 使用 `remote.env` 里的 `pwsh.exe` 绝对路径调用；手写 `ssh … pwsh …` 时 `cmd.exe` 才会按该 PATH 解析 `pwsh.exe`。
 - **机器级 PATH 与 sshd**：修改 Machine PATH 后需重启 `sshd` 服务，服务派生出的会话才会继承新 PATH。
 - **sshd 服务可能只剩二进制**：Windows 可选功能或 MSI 的收尾/回滚可能移除服务注册。`setup-host.ps1 -Install` 会在缺少 `install-sshd.ps1` 时用 `sc.exe create` 重建 `sshd` 服务。
 - **Mutagen 不在 winget**：安装脚本从 GitHub Releases 下载 zip；API 限流时回退到固定版本 v0.18.1。
@@ -64,3 +68,18 @@ Vite 使用 WMI 而不是普通 `Start-Process`，是因为 Windows OpenSSH 会�
 - `chrome-cdp.ps1 start`：先探测 `/json/version`，已健康则直接返回。
 - `start-bridge.ps1`：复用已存在的 Mutagen 会话；检测已运行的隧道 PID；重复运行不会叠加进程。
 - `stop-bridge.ps1`：按状态文件和命令行标记定位，找不到时报告而非误杀。
+- `remote/setup-ssh-alias.sh`：`~/.ssh/config` 中只维护带标记的托管块，内容相同时不写盘。
+- `remote/setup-mcp.sh`：已安装则不重装，MCP 条目与期望一致时不改动，不一致才替换。
+- `remote/verify-bridge.sh`：只读检查，Mutagen 探针文件在退出时清理。
+
+## 配置的两处来源
+
+端口与路径分别存在两台机器上，修改时需要两边一致：
+
+| 值 | Windows `local/config.local.json` | 远程 `~/.config/local-offload/remote.env` |
+| --- | --- | --- |
+| 回连 SSH 端口 | `sshReversePort`（默认 2222） | `WIN_SSH_PORT`（`setup-ssh-alias.sh --port`） |
+| CDP 端口 | `cdpPort`（默认 9222） | `CDP_PORT`（直接编辑 `remote.env`） |
+| Vite 端口 | `devServerPort`（默认 5173） | `DEV_SERVER_PORT`（同上） |
+| 远程项目目录 | `remoteProjectPath` | `REMOTE_PROJECT`（`--remote-project`） |
+| 本地项目目录 | `localProjectPath` | `WIN_PROJECT`（`--win-project`，仅作记录） |

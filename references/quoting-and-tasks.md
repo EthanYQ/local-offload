@@ -1,0 +1,86 @@
+# run-task.ps1 tasks and the Base64 pattern
+
+`local/run-task.ps1` (PowerShell 7, on Windows) is the only entry point the remote host
+calls. `remote/win-task.sh` builds the call for you:
+
+```text
+ssh win-local "<WIN_PWSH>" -NoProfile -NonInteractive -File "<WIN_RUN_TASK>" <args>
+```
+
+`WIN_PWSH` and `WIN_RUN_TASK` come from `~/.config/local-offload/remote.env`
+(written by `remote/setup-ssh-alias.sh`). The default shell of Windows OpenSSH is
+`cmd.exe`, so this is the only quoting layer: two quoted paths plus plain tokens.
+
+## Parameters
+
+| Parameter | Meaning |
+| --- | --- |
+| `-Task <name>` | A built-in task or a key of `tasks` in `local/config.local.json` |
+| `-CommandBase64 <b64>` | UTF-8 PowerShell source, Base64-encoded; mutually exclusive with `-Task` |
+| `-Lines <1-5000>` | Lines of log to show (`dev-logs`, and failure output of `dev-start`). Default 50 |
+| `-WaitSec <1-120>` | How long `dev-start` waits for the port; `chrome-start` waits `max(30, WaitSec)`. Default 20 |
+| `-ConfigPath <path>` | Alternative config file (rarely needed) |
+
+`win-task.sh <task> [args…]` only forwards extra arguments made of `[-A-Za-z0-9_.:]`,
+so `-Lines 200` and `-WaitSec 60` work; anything else must go through `--cmd`.
+
+## Built-in tasks
+
+| Task | What it does | Exit code |
+| --- | --- | --- |
+| `chrome-start` | If CDP answers on `cdpPort`, prints its version and returns. Otherwise runs the `LocalOffload-ChromeCDP` scheduled task (interactive desktop session, so the GPU is used) and waits for CDP. | 0 ready / 1 task missing, `schtasks` failed, or timeout (prints `chrome-cdp.log` tail) |
+| `chrome-restart` | Stops only the Chrome processes using the debug `chromeProfileDir`, then `chrome-start`. The user's everyday Chrome is untouched. | as `chrome-start`; 1 if stopping failed |
+| `chrome-status` | Prints profile, executable, PIDs and `CDP : healthy` or `CDP : not available …`. | always 0: parse the text |
+| `dev-start` | If `devServerPort` already listens, does nothing. Otherwise launches the `dev-start` task command (default `npm run dev -- --port 5173 --host 127.0.0.1`) through WMI so it survives the SSH session, logging to `local/vite.log`, and waits up to `-WaitSec`. | 0 listening, or still compiling (process alive) / 1 process exited (prints log tail) |
+| `dev-stop` | Stops the tracked process tree, then anything else on the port whose command line mentions the project path or `vite`. | 0 stopped or nothing to stop / 1 port held by an unknown process, or still listening |
+| `dev-logs` | Prints the last `-Lines` lines of `local/vite.log`. | 0 |
+
+## Config tasks
+
+Any other name is looked up in `tasks` in `local/config.local.json` on Windows, either
+`"name": "command"` or `"name": { "command": "…", "cwd": "relative/or/absolute" }`.
+The default `cwd` is `localProjectPath`. Placeholders `{{devServerPort}}`,
+`{{localProjectPath}}` and `{{remoteProjectPath}}` are expanded.
+
+The example config defines `typecheck`, `build` and `dev-start`. An unknown name prints
+every known task and exits 1; `win-task.sh --list` uses that and exits 0.
+
+The command's own exit code is returned (`$LASTEXITCODE`, or 1 if a cmdlet failed).
+Output is UTF-8, so Chinese text survives; Windows tools may still print ANSI colour codes.
+
+## Ad-hoc commands: `-CommandBase64`
+
+Bash → SSH → `cmd.exe` → `pwsh` re-parses quotes at every hop, so a command like
+`Get-Content 'a b.txt' | Select-String "x"` breaks in transit. Base64 has no characters
+any of those layers treat specially.
+
+```bash
+remote/win-task.sh --cmd 'Get-ChildItem src -Recurse -Filter *.tsx | Measure-Object | % Count'
+```
+
+which is the same as:
+
+```bash
+B64=$(printf '%s' "$CMD" | base64 -w0)       # UTF-8 bytes, no line wrapping
+ssh win-local "\"$WIN_PWSH\" -NoProfile -NonInteractive -File \"$WIN_RUN_TASK\" -CommandBase64 $B64"
+```
+
+Notes:
+
+- The command is **PowerShell**, not bash: `;` separates statements, `$env:NAME` reads
+  environment variables, `Test-Path`, `Get-Content -Tail`, `Select-String` replace
+  `test`, `tail`, `grep`.
+- It runs in `localProjectPath` (the Windows copy of the synced project), so relative
+  paths work.
+- `win-task.sh` exits with the command's exit code; `--cmd 'exit 7'` exits 7.
+- Use `printf '%s'`, not `echo`, so no trailing newline is encoded; `-w0` keeps the
+  Base64 on one line (GNU coreutils).
+- Interpolate bash values before encoding: `--cmd "Get-Content -Tail 20 '$file'"`, and
+  keep single quotes out of `$file` or double them (`''`).
+- Long-running processes started with `--cmd` die when SSH disconnects. Use `dev-start`
+  for anything that must keep running, or add a config task.
+
+## Timing
+
+Each call starts two PowerShell processes (`run-task.ps1` and its child): about 3 s
+before your command runs. Combine steps into one `--cmd` where you can.

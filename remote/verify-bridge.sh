@@ -1,0 +1,120 @@
+#!/usr/bin/env bash
+# Four-step health check of the Windows bridge. Exits non-zero on the first failure.
+#
+#   verify-bridge.sh [--no-wake] [--sync-timeout SEC]
+#
+#   1. TCP listeners on 127.0.0.1:$WIN_SSH_PORT (SSH) and :$CDP_PORT (CDP)
+#   2. ssh win-local -> run-task.ps1 -Task chrome-status (chrome-start if CDP is down)
+#   3. curl /json/version through the tunnel
+#   4. Mutagen round trip: remote -> Windows, Windows -> remote, delete -> Windows
+set -euo pipefail
+source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/common.sh"
+load_env
+require_env WIN_ALIAS WIN_PWSH WIN_RUN_TASK REMOTE_PROJECT
+
+WAKE=1
+SYNC_TIMEOUT=20
+while (($#)); do
+  case "$1" in
+    --no-wake) WAKE=0; shift ;;
+    --sync-timeout) SYNC_TIMEOUT="$2"; shift 2 ;;
+    -h|--help) sed -n '2,10s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"; exit 0 ;;
+    *) die "Unknown argument: $1" ;;
+  esac
+done
+[[ "$SYNC_TIMEOUT" =~ ^[0-9]+$ ]] || die "--sync-timeout must be a number of seconds."
+
+WIN_TASK="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/win-task.sh"
+started=$SECONDS
+
+# ------------------------------------------------------------------ 1
+echo "== 1/4 Tunnel listeners"
+for port in "$WIN_SSH_PORT" "$CDP_PORT"; do
+  if tcp_listening "$port"; then
+    ok "127.0.0.1:$port is listening"
+  else
+    die "127.0.0.1:$port is not listening. On Windows run: start-bridge.ps1 -WithChrome"
+  fi
+done
+
+# ------------------------------------------------------------------ 2
+echo "== 2/4 ssh $WIN_ALIAS -> run-task.ps1"
+if ! status="$("$WIN_TASK" chrome-status 2>&1 | tr -d '\r')"; then
+  printf '%s\n' "$status" | tail -8 >&2
+  die "run-task.ps1 -Task chrome-status failed (ssh $WIN_ALIAS)."
+fi
+if grep -q 'CDP *: healthy' <<<"$status"; then
+  ok "chrome-status: debug Chrome is healthy"
+elif ((WAKE)); then
+  info "CDP not healthy; waking Chrome with chrome-start..."
+  if ! out="$("$WIN_TASK" chrome-start 2>&1 | tr -d '\r')"; then
+    printf '%s\n' "$out" | tail -15 >&2
+    die "chrome-start failed. Is the Windows user logged in to the desktop?"
+  fi
+  ok "chrome-start: debug Chrome is up"
+else
+  die "Debug Chrome is not running (--no-wake given)."
+fi
+
+# ------------------------------------------------------------------ 3
+echo "== 3/4 CDP /json/version"
+if ! version="$(curl -sf -m 5 "http://127.0.0.1:$CDP_PORT/json/version")"; then
+  die "http://127.0.0.1:$CDP_PORT/json/version did not answer."
+fi
+ok "Browser: $(jq -r '.Browser' <<<"$version" 2>/dev/null || grep -o '"Browser"[^,]*' <<<"$version")"
+
+# ------------------------------------------------------------------ 4
+echo "== 4/4 Mutagen sync ($REMOTE_PROJECT)"
+[[ -d "$REMOTE_PROJECT" ]] || die "REMOTE_PROJECT $REMOTE_PROJECT does not exist."
+token="$(date +%s)-$$-$RANDOM"
+up=".local-offload-probe-up-$token.txt"
+down=".local-offload-probe-down-$token.txt"
+cleanup() {
+  rm -f "$REMOTE_PROJECT/$up" "$REMOTE_PROJECT/$down"
+}
+trap cleanup EXIT
+
+# One PowerShell call per check: poll on Windows instead of paying SSH per tick.
+# Commands run in localProjectPath, so relative names address the synced root.
+win_wait() { # win_wait <present|absent> <file> [expected-content]
+  local want="$1" file="$2" expect="${3:-}"
+  local ps
+  ps="\$deadline = (Get-Date).AddSeconds($SYNC_TIMEOUT)
+while ((Get-Date) -lt \$deadline) {
+  \$exists = Test-Path -LiteralPath '$file'
+  if ('$want' -eq 'absent' -and -not \$exists) { Write-Output 'SYNC-OK'; exit 0 }
+  if ('$want' -eq 'present' -and \$exists) {
+    \$text = (Get-Content -Raw -LiteralPath '$file' -ErrorAction SilentlyContinue)
+    if (\$null -ne \$text -and \$text.Trim() -eq '$expect') { Write-Output 'SYNC-OK'; exit 0 }
+  }
+  Start-Sleep -Milliseconds 250
+}
+Write-Output 'SYNC-TIMEOUT'; exit 3"
+  local out
+  out="$("$WIN_TASK" --cmd "$ps" 2>&1 | tr -d '\r')" || true
+  grep -q '^SYNC-OK$' <<<"$out"
+}
+
+t0=$SECONDS
+printf '%s\n' "$token" >"$REMOTE_PROJECT/$up"
+win_wait present "$up" "$token" || die "Remote -> Windows: $up did not reach Windows within ${SYNC_TIMEOUT}s. Check 'mutagen sync list' on Windows."
+ok "Remote -> Windows in ~$((SECONDS - t0))s"
+
+t0=$SECONDS
+"$WIN_TASK" --cmd "Set-Content -NoNewline -Encoding utf8NoBOM -LiteralPath '$down' -Value '$token'" >/dev/null 2>&1 \
+  || die "Could not write $down on Windows."
+deadline=$((SECONDS + SYNC_TIMEOUT))
+until [[ -f "$REMOTE_PROJECT/$down" && "$(cat "$REMOTE_PROJECT/$down" 2>/dev/null)" == "$token" ]]; do
+  ((SECONDS < deadline)) || die "Windows -> remote: $down did not arrive within ${SYNC_TIMEOUT}s."
+  sleep 0.25
+done
+ok "Windows -> remote in ~$((SECONDS - t0))s"
+
+t0=$SECONDS
+cleanup
+win_wait absent "$up" && win_wait absent "$down" \
+  || die "Deleting the probes on the remote did not propagate to Windows within ${SYNC_TIMEOUT}s."
+ok "Deletes propagate in ~$((SECONDS - t0))s"
+
+echo
+ok "Bridge healthy ($((SECONDS - started))s)."

@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+# Run a local/run-task.ps1 task on the Windows workstation over the reverse tunnel.
+#
+#   win-task.sh <task> [-Lines N] [-WaitSec N]   built-in or config.local.json task
+#   win-task.sh --cmd '<powershell command>'      ad-hoc command, sent as UTF-8 Base64
+#   win-task.sh --list                            print the task names Windows knows
+#
+# The exit code is run-task.ps1's exit code (255 = SSH itself failed).
+# Ad-hoc commands run in the Windows project directory (localProjectPath).
+set -euo pipefail
+source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/common.sh"
+load_env
+require_env WIN_ALIAS WIN_PWSH WIN_RUN_TASK
+
+usage() { sed -n '2,10s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"; exit "${1:-2}"; }
+
+(($#)) || usage
+args=()
+mode="$1"
+case "$1" in
+  -h|--help) usage 0 ;;
+  --list)
+    args=(-Task __list__)
+    ;;
+  --cmd)
+    (($# == 2)) || die "--cmd takes exactly one argument (quote the whole PowerShell command)."
+    b64="$(printf '%s' "$2" | base64 -w0)"
+    args=(-CommandBase64 "$b64")
+    ;;
+  -*)
+    die "Unknown option: $1"
+    ;;
+  *)
+    args=(-Task "$1")
+    shift
+    # Extra arguments go through cmd.exe unquoted, so only allow safe tokens.
+    for a in "$@"; do
+      [[ "$a" =~ ^[-A-Za-z0-9_.:]+$ ]] || die "Unsafe argument '$a'. Use --cmd for anything that needs quoting."
+      args+=("$a")
+    done
+    ;;
+esac
+
+set +e
+ssh "$WIN_ALIAS" "$(win_run_task_cmdline "${args[@]}")"
+code=$?
+set -e
+# --list works by asking for an unknown task, which exits 1 by design.
+if [[ "$mode" == --list && $code -eq 1 ]]; then exit 0; fi
+exit "$code"

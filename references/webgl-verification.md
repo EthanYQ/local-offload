@@ -1,0 +1,98 @@
+# Verifying Three.js / WebGL on the real GPU
+
+The debug Chrome runs on Windows in the user's desktop session, so it should render
+with the discrete GPU through ANGLE/Direct3D. If it was started from the SSH service
+session (Session 0) or the GPU process crashed, Chrome silently falls back to
+SwiftShader (software). Screenshots then look plausible but are slow, can differ in
+precision, and hide GPU-only bugs. Confirm the renderer before judging any 3D output.
+
+## 1. Make sure Chrome and Vite are up
+
+```bash
+WIN=~/.claude/skills/local-offload/remote/win-task.sh
+$WIN chrome-start     # no-op when healthy
+$WIN dev-start        # no-op when 5173 already listens
+```
+
+## 2. Open the page with the MCP
+
+- `list_pages`, then reuse the tab on `http://127.0.0.1:5173/` via
+  `navigate_page { pageId, type: "reload" }`, or
+- `new_page { url: "http://127.0.0.1:5173", timeout: 60000 }` (the first load after Vite
+  starts compiles dependencies and can exceed the 10 s default), then `list_pages` for its
+  `pageId`.
+
+## 3. Ask WebGL which GPU it uses
+
+`evaluate_script { pageId, function: <below> }`:
+
+```js
+() => {
+  const c = document.createElement('canvas');
+  const gl = c.getContext('webgl2') || c.getContext('webgl');
+  if (!gl) return { webgl: false };
+  const ext = gl.getExtension('WEBGL_debug_renderer_info');
+  const renderer = ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER);
+  const vendor = ext ? gl.getParameter(ext.UNMASKED_VENDOR_WEBGL) : gl.getParameter(gl.VENDOR);
+  return {
+    webgl: gl instanceof WebGL2RenderingContext ? 2 : 1,
+    vendor, renderer,
+    software: /swiftshader|llvmpipe|software|basic render|microsoft basic/i.test(renderer),
+    maxTextureSize: gl.getParameter(gl.MAX_TEXTURE_SIZE),
+    canvases: [...document.querySelectorAll('canvas')].map(x => [x.width, x.height]),
+  };
+}
+```
+
+A probe canvas is used so the check does not depend on the app exposing its renderer.
+
+| Result | Meaning |
+| --- | --- |
+| `renderer` like `ANGLE (<vendor>, <GPU name> … Direct3D11 …)`, `software: false` | Hardware GPU. Good. |
+| `renderer` contains `SwiftShader` (`Google SwiftShader`, `ANGLE (Google, Vulkan … SwiftShader …)`) | Software fallback. `$WIN chrome-restart`, re-check; if still software, tell the user. |
+| `webgl: false` | WebGL disabled or the GPU process is gone: `$WIN chrome-restart`. |
+| `canvases` empty or `[300,150]` | The app has not mounted its canvas yet, or crashed: read console messages. |
+
+Last verified renderer on this setup (2026-12-07):
+`ANGLE (<vendor>, <GPU name> Direct3D11 vs_5_0 ps_5_0, D3D11)`.
+
+To check the app's own renderer (react-three-fiber), the page must expose it, e.g.
+`window.__r3f = gl` in development; `canvas.getContext()` on a canvas Three.js already owns
+returns that same context, so this also works:
+`() => { const gl = document.querySelector('canvas').getContext('webgl2'); return gl && gl.getParameter(gl.getExtension('WEBGL_debug_renderer_info').UNMASKED_RENDERER_WEBGL); }`
+
+## 4. Console and errors
+
+`list_console_messages { pageId }`. Treat as failures:
+
+- `[error]` entries, uncaught exceptions, `[vite] Internal server error`, failed module
+  imports (HTTP 404/500 in `list_network_requests`).
+- `THREE.WebGLRenderer: Context Lost.`, `WebGL: CONTEXT_LOST_WEBGL`,
+  `GL_OUT_OF_MEMORY` → `$WIN chrome-restart`, reopen the page, retest. If it recurs, the
+  scene is likely leaking GPU memory (undisposed geometries/textures/render targets).
+- Shader compile errors (`THREE.WebGLProgram: Shader Error`): the log includes the GLSL line.
+
+`[debug] [vite] connected`, the React DevTools hint and accessibility "issues" are noise.
+
+## 5. Screenshot
+
+`take_screenshot { pageId, filePath: "/tmp/<name>.jpeg" }` writes the file on this host
+(the server only writes under the OS temp directory by default) and keeps the image out of
+the conversation; Read the file when you need to look. The extension follows the format,
+so ask for `.jpeg`/`.png`/`.webp` explicitly. The server is configured for JPEG and a
+maximum width of 1280 px to keep images small.
+
+Give animated scenes a moment before the shot (`wait_for` text, or a 2-3 s pause), and
+compare against the previous screenshot when you are checking a visual change.
+
+## 6. Frame rate (optional)
+
+```js
+() => new Promise(r => { let n = 0; const t0 = performance.now();
+  const f = () => (++n, performance.now() - t0 < 2000 ? requestAnimationFrame(f) : r({ fps: Math.round(n / 2) }));
+  requestAnimationFrame(f); })
+```
+
+Background tabs are throttled to ~1 fps: bring the tab to the front first
+(`select_page { pageId, bringToFront: true }`). For deeper profiling use
+`performance_start_trace` / `performance_stop_trace`.

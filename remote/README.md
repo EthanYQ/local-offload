@@ -1,12 +1,13 @@
 # remote/
 
-远程 Linux 端（下一阶段实现）的占位目录。
+远程 Linux 端脚本。机器相关的值（Windows 用户名、`pwsh.exe` / `run-task.ps1` 路径、项目目录）由 `setup-ssh-alias.sh` 写入 `~/.config/local-offload/remote.env`，不进仓库。
 
-约定接口：
+| 脚本 | 作用 |
+| --- | --- |
+| `setup-ssh-alias.sh` | 幂等写入 `~/.ssh/config` 的 `Host win-local` 托管块和 `remote.env`；验证免密登录，未授权时打印公钥和 Windows 端授权命令并暂停 |
+| `setup-mcp.sh` | 全局安装 `chrome-devtools-mcp`（跳过浏览器下载），以 `--browserUrl http://127.0.0.1:9222` 注册为 Claude Code MCP；配置相同则不动 |
+| `verify-bridge.sh` | 四步健康检查：隧道端口、`run-task.ps1 chrome-status`（必要时 `chrome-start`）、CDP 版本、Mutagen 双向往返；任一步失败即非零退出 |
+| `win-task.sh` | 调用 Windows `run-task.ps1`：`win-task.sh <task> [-Lines N] [-WaitSec N]`、`--cmd '<PowerShell>'`（自动 Base64）、`--list` |
+| `common.sh` | 上述脚本共用的函数，只供 `source` |
 
-- `127.0.0.1:2222` → 本地 Windows OpenSSH Server，用于回连执行 `local/run-task.ps1`
-- `127.0.0.1:9222` → 本地 Chrome CDP，用于控制独显浏览器
-- 远程项目目录与本地项目目录由 Mutagen 双向同步
-- 本地 Vite 监听 `127.0.0.1:5173`，由本地 Chrome 直接访问
-
-远程端 Skill 应优先使用 `run-task.ps1 -Task <name>`；只有确实需要临时命令时才使用 `-CommandBase64`。
+环境变量覆盖：`LOCAL_OFFLOAD_ENV`（env 文件路径）、`SSH_CONFIG`（ssh 配置路径）、`NO_COLOR`。

@@ -1,0 +1,15 @@
+{
+  "remoteHost": "claude-remote",
+  "remoteProjectPath": "/home/ubuntu/projects/my-app",
+  "localProjectPath": "D:\\Develop\\Projects\\my-app",
+  "sshReversePort": 2222,
+  "cdpPort": 9222,
+  "devServerPort": 5173,
+  "chromePath": "",
+  "chromeProfileDir": "C:\\Temp\\chrome-remote-dev",
+  "tasks": {
+    "typecheck": "npm run typecheck",
+    "build": "npm run build",
+    "dev-start": "npm run dev -- --port {{devServerPort}} --host 127.0.0.1"
+  }
+}

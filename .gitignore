@@ -1,0 +1,11 @@
+# Local machine secrets — never commit.
+local/config.local.json
+
+# Runtime state and logs
+local/.state/
+.env
+*.log
+
+# Dependencies and build output
+node_modules/
+dist/

@@ -1,0 +1,366 @@
+#Requires -Version 7.0
+# Shared helpers for the LocalOffload Windows host scripts.
+# Dot-source from a sibling script:  . (Join-Path $PSScriptRoot 'common.ps1')
+
+Set-StrictMode -Version Latest
+
+$script:LocalOffloadDir = $PSScriptRoot
+$script:ScheduledTaskName = 'LocalOffload-ChromeCDP'
+
+function Initialize-Utf8Console {
+    try {
+        $utf8 = [System.Text.UTF8Encoding]::new($false)
+        [Console]::OutputEncoding = $utf8
+        [Console]::InputEncoding = $utf8
+        $global:OutputEncoding = $utf8
+        if ($PSVersionTable.PSVersion.Major -ge 7) {
+            $PSStyle.OutputRendering = 'PlainText'
+        }
+    } catch {
+        # Some non-interactive hosts reject console encoding changes; harmless.
+    }
+}
+
+function Get-LocalOffloadDir { return $script:LocalOffloadDir }
+function Get-ScheduledTaskName { return $script:ScheduledTaskName }
+
+function Get-UserIdentityName {
+    return [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
+}
+
+function Test-IsElevated {
+    $principal = [System.Security.Principal.WindowsPrincipal][System.Security.Principal.WindowsIdentity]::GetCurrent()
+    return $principal.IsInRole([System.Security.Principal.WindowsBuiltInRole]::Administrator)
+}
+
+function Test-IsAdministratorGroupMember {
+    # Unlike Test-IsElevated, this also works with a UAC-filtered token.
+    $identity = [System.Security.Principal.WindowsIdentity]::GetCurrent()
+    $adminSid = [System.Security.Principal.SecurityIdentifier]::new('S-1-5-32-544')
+    foreach ($group in $identity.Groups) {
+        if ($group.Value -eq $adminSid.Value) { return $true }
+    }
+    return $false
+}
+
+function Write-LogLine {
+    param(
+        [Parameter(Mandatory)][string]$Message,
+        [ValidateSet('INFO', 'WARN', 'ERROR')][string]$Level = 'INFO',
+        [string]$LogPath
+    )
+    $line = '{0:yyyy-MM-dd HH:mm:ss} [{1}] {2}' -f (Get-Date), $Level, $Message
+    switch ($Level) {
+        'WARN' { Write-Host $line -ForegroundColor Yellow }
+        'ERROR' { Write-Host $line -ForegroundColor Red }
+        default { Write-Host $line }
+    }
+    if ($LogPath) {
+        try { Add-Content -LiteralPath $LogPath -Value $line -Encoding utf8 } catch { }
+    }
+}
+
+function Get-ConfigProperty {
+    param($Object, [string]$Name, $Default = $null)
+    if ($null -eq $Object) { return $Default }
+    $property = $Object.PSObject.Properties[$Name]
+    if ($null -eq $property -or $null -eq $property.Value) { return $Default }
+    if ($property.Value -is [string] -and [string]::IsNullOrWhiteSpace($property.Value)) { return $Default }
+    return $property.Value
+}
+
+function Read-LocalOffloadConfig {
+    [CmdletBinding()]
+    param(
+        [string]$Path,
+        [switch]$AllowMissing
+    )
+    if (-not $Path) { $Path = Join-Path (Get-LocalOffloadDir) 'config.local.json' }
+    if (-not (Test-Path -LiteralPath $Path)) {
+        if ($AllowMissing) { return $null }
+        throw "找不到配置文件：$Path`n请复制 local/config.example.json 为 local/config.local.json 并填写，或运行 local/start-bridge.ps1 按提示生成。"
+    }
+    $fullPath = (Resolve-Path -LiteralPath $Path).Path
+    try {
+        $raw = Get-Content -LiteralPath $fullPath -Raw -Encoding utf8 | ConvertFrom-Json
+    } catch {
+        throw "配置文件不是合法 JSON：$fullPath`n$($_.Exception.Message)"
+    }
+    return [pscustomobject]@{
+        configPath        = $fullPath
+        configDir         = Split-Path -Parent $fullPath
+        remoteHost        = [string](Get-ConfigProperty $raw 'remoteHost' '')
+        remoteProjectPath = [string](Get-ConfigProperty $raw 'remoteProjectPath' '')
+        localProjectPath  = [string](Get-ConfigProperty $raw 'localProjectPath' '')
+        sshReversePort    = [int](Get-ConfigProperty $raw 'sshReversePort' 2222)
+        cdpPort           = [int](Get-ConfigProperty $raw 'cdpPort' 9222)
+        devServerPort     = [int](Get-ConfigProperty $raw 'devServerPort' 5173)
+        chromePath        = [string](Get-ConfigProperty $raw 'chromePath' '')
+        chromeProfileDir  = [string](Get-ConfigProperty $raw 'chromeProfileDir' 'C:\Temp\chrome-remote-dev')
+        tasks             = Get-ConfigProperty $raw 'tasks' ([pscustomobject]@{})
+    }
+}
+
+function Assert-BridgeConfig {
+    param([Parameter(Mandatory)]$Config)
+    $missing = New-Object System.Collections.Generic.List[string]
+    if ([string]::IsNullOrWhiteSpace($Config.remoteHost)) { $missing.Add('remoteHost') }
+    if ([string]::IsNullOrWhiteSpace($Config.remoteProjectPath)) { $missing.Add('remoteProjectPath') }
+    if ([string]::IsNullOrWhiteSpace($Config.localProjectPath)) { $missing.Add('localProjectPath') }
+    if ($missing.Count -gt 0) {
+        throw "配置缺少字段：$($missing -join ', ')（$($Config.configPath)）"
+    }
+    if (-not (Test-Path -LiteralPath $Config.localProjectPath)) {
+        throw "本地项目目录不存在：$($Config.localProjectPath)"
+    }
+}
+
+function Get-TaskDefinition {
+    param(
+        [Parameter(Mandatory)]$Config,
+        [Parameter(Mandatory)][string]$Name
+    )
+    $property = $Config.tasks.PSObject.Properties[$Name]
+    if ($null -eq $property) { return $null }
+    $value = $property.Value
+    if ($value -is [string]) {
+        return [pscustomobject]@{ command = $value; cwd = $null }
+    }
+    if ($value -is [System.Management.Automation.PSCustomObject]) {
+        return [pscustomobject]@{
+            command = [string](Get-ConfigProperty $value 'command' '')
+            cwd     = [string](Get-ConfigProperty $value 'cwd' '')
+        }
+    }
+    return $null
+}
+
+function Find-ChromeExecutable {
+    param([string]$ConfiguredPath)
+    if (-not [string]::IsNullOrWhiteSpace($ConfiguredPath)) {
+        $expanded = [Environment]::ExpandEnvironmentVariables($ConfiguredPath)
+        if (Test-Path -LiteralPath $expanded) { return (Resolve-Path -LiteralPath $expanded).Path }
+        return $null
+    }
+    $candidates = New-Object System.Collections.Generic.List[string]
+    if ($env:ProgramFiles) { $candidates.Add((Join-Path $env:ProgramFiles 'Google\Chrome\Application\chrome.exe')) }
+    if (${env:ProgramFiles(x86)}) { $candidates.Add((Join-Path ${env:ProgramFiles(x86)} 'Google\Chrome\Application\chrome.exe')) }
+    if ($env:LOCALAPPDATA) { $candidates.Add((Join-Path $env:LOCALAPPDATA 'Google\Chrome\Application\chrome.exe')) }
+    foreach ($candidate in $candidates) {
+        if (Test-Path -LiteralPath $candidate) { return (Resolve-Path -LiteralPath $candidate).Path }
+    }
+    foreach ($registryPath in @(
+            'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\chrome.exe',
+            'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\chrome.exe')) {
+        try {
+            $value = (Get-ItemProperty -LiteralPath $registryPath -ErrorAction Stop).'(default)'
+            if ($value -and (Test-Path -LiteralPath $value)) { return $value }
+        } catch { }
+    }
+    return $null
+}
+
+function Resolve-ChromeProfileDir {
+    param([string]$Configured)
+    $value = if ([string]::IsNullOrWhiteSpace($Configured)) { 'C:\Temp\chrome-remote-dev' } else { $Configured }
+    $value = [Environment]::ExpandEnvironmentVariables($value)
+    if (-not [System.IO.Path]::IsPathRooted($value)) {
+        $value = Join-Path (Get-LocalOffloadDir) $value
+    }
+    return [System.IO.Path]::GetFullPath($value)
+}
+
+function Get-CdpVersion {
+    param([int]$Port = 9222)
+    try {
+        $response = Invoke-RestMethod -Uri "http://127.0.0.1:$Port/json/version" -TimeoutSec 2 -ErrorAction Stop
+        if ($response -and $response.webSocketDebuggerUrl) { return $response }
+    } catch { }
+    return $null
+}
+
+function Wait-CdpReady {
+    param([int]$Port = 9222, [int]$TimeoutSec = 10)
+    $deadline = (Get-Date).AddSeconds($TimeoutSec)
+    while ((Get-Date) -lt $deadline) {
+        $version = Get-CdpVersion -Port $Port
+        if ($version) { return $version }
+        Start-Sleep -Milliseconds 300
+    }
+    return $null
+}
+
+function Write-CdpSummary {
+    param($Version, [int]$Port)
+    Write-Host "CDP endpoint : http://127.0.0.1:$Port/json/version"
+    Write-Host "Browser      : $($Version.Browser)"
+    Write-Host "WebSocket    : $($Version.webSocketDebuggerUrl)"
+}
+
+function Get-ChromeProcessesForProfile {
+    param([Parameter(Mandatory)][string]$ProfileDir)
+    $needle = [System.IO.Path]::GetFullPath($ProfileDir).TrimEnd('\')
+    $result = New-Object System.Collections.Generic.List[object]
+    $processes = Get-CimInstance Win32_Process -Filter "Name='chrome.exe'" -ErrorAction SilentlyContinue
+    foreach ($process in $processes) {
+        $commandLine = $process.CommandLine
+        if ([string]::IsNullOrWhiteSpace($commandLine)) { continue }
+        if ($commandLine -match '--user-data-dir=(?:"(?<quoted>[^"]+)"|(?<plain>[^\s]+))') {
+            $value = if ($Matches['quoted']) { $Matches['quoted'] } else { $Matches['plain'] }
+            try { $value = [System.IO.Path]::GetFullPath($value).TrimEnd('\') } catch { continue }
+            if ($value.Equals($needle, [StringComparison]::OrdinalIgnoreCase)) { $result.Add($process) }
+        }
+    }
+    return $result
+}
+
+function Get-ProcessCommandLine {
+    param([Parameter(Mandatory)][int]$ProcessId)
+    try {
+        return (Get-CimInstance Win32_Process -Filter "ProcessId = $ProcessId" -ErrorAction Stop).CommandLine
+    } catch {
+        return $null
+    }
+}
+
+function Stop-ProcessTree {
+    param(
+        [Parameter(Mandatory)][int]$ProcessId,
+        [int]$WaitMilliseconds = 5000
+    )
+    $allProcesses = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Select-Object ProcessId, ParentProcessId)
+    $childrenByParent = @{}
+    foreach ($process in $allProcesses) {
+        $parentId = [int]$process.ParentProcessId
+        if (-not $childrenByParent.ContainsKey($parentId)) {
+            $childrenByParent[$parentId] = New-Object System.Collections.Generic.List[int]
+        }
+        $childrenByParent[$parentId].Add([int]$process.ProcessId)
+    }
+    $targets = New-Object System.Collections.Generic.List[int]
+    $queue = New-Object System.Collections.Generic.Queue[int]
+    $seen = New-Object 'System.Collections.Generic.HashSet[int]'
+    $queue.Enqueue($ProcessId)
+    while ($queue.Count -gt 0) {
+        $current = $queue.Dequeue()
+        if (-not $seen.Add($current)) { continue }
+        $targets.Add($current)
+        if ($childrenByParent.ContainsKey($current)) {
+            foreach ($childId in $childrenByParent[$current]) { $queue.Enqueue($childId) }
+        }
+    }
+    # Children first, then the root process.
+    for ($index = $targets.Count - 1; $index -ge 0; $index--) {
+        try { Stop-Process -Id $targets[$index] -Force -ErrorAction Stop } catch { }
+    }
+    $deadline = (Get-Date).AddMilliseconds($WaitMilliseconds)
+    while ((Get-Date) -lt $deadline) {
+        $alive = @($targets | Where-Object { Get-Process -Id $_ -ErrorAction SilentlyContinue })
+        if ($alive.Count -eq 0) { return $true }
+        Start-Sleep -Milliseconds 100
+    }
+    return (@($targets | Where-Object { Get-Process -Id $_ -ErrorAction SilentlyContinue }).Count -eq 0)
+}
+
+function Test-TcpPort {
+    param(
+        [Parameter(Mandatory)][int]$Port,
+        [string]$Address = '127.0.0.1',
+        [int]$TimeoutMilliseconds = 500
+    )
+    $client = [System.Net.Sockets.TcpClient]::new()
+    try {
+        $async = $client.BeginConnect($Address, $Port, $null, $null)
+        if (-not $async.AsyncWaitHandle.WaitOne($TimeoutMilliseconds)) { return $false }
+        $client.EndConnect($async)
+        return $true
+    } catch {
+        return $false
+    } finally {
+        $client.Dispose()
+    }
+}
+
+function Get-PortListener {
+    param([Parameter(Mandatory)][int]$Port)
+    return @(Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue)
+}
+
+function Get-StateDirectory {
+    $directory = Join-Path (Get-LocalOffloadDir) '.state'
+    if (-not (Test-Path -LiteralPath $directory)) {
+        New-Item -ItemType Directory -Path $directory -Force | Out-Null
+    }
+    return $directory
+}
+
+function Read-StateJson {
+    param([Parameter(Mandatory)][string]$Name)
+    $path = Join-Path (Get-StateDirectory) $Name
+    if (-not (Test-Path -LiteralPath $path)) { return $null }
+    try { return Get-Content -LiteralPath $path -Raw -Encoding utf8 | ConvertFrom-Json } catch { return $null }
+}
+
+function Write-StateJson {
+    param(
+        [Parameter(Mandatory)][string]$Name,
+        [Parameter(Mandatory)]$Value
+    )
+    $path = Join-Path (Get-StateDirectory) $Name
+    $json = $Value | ConvertTo-Json -Depth 8
+    [System.IO.File]::WriteAllText($path, $json, [System.Text.UTF8Encoding]::new($false))
+    return $path
+}
+
+function Remove-StateJson {
+    param([Parameter(Mandatory)][string]$Name)
+    $path = Join-Path (Get-StateDirectory) $Name
+    if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Force }
+}
+
+function Get-PwshExecutable {
+    # 优先使用当前解释器自身（便携版/MSI 版），避免 Store 版 App Execution Alias
+    # 在 sshd / Session 0 环境下报 Access denied。
+    if ($PSHOME -and $PSHOME -notmatch '\\WindowsApps\\') {
+        $self = Join-Path $PSHOME 'pwsh.exe'
+        if (Test-Path -LiteralPath $self) { return $self }
+    }
+    $command = Get-Command pwsh -ErrorAction SilentlyContinue
+    if ($command) { return $command.Source }
+    $candidate = Join-Path $PSHOME 'pwsh.exe'
+    if (Test-Path -LiteralPath $candidate) { return $candidate }
+    throw 'pwsh (PowerShell 7+) 未找到，请先安装 PowerShell 7。'
+}
+
+function Get-PwshWmiExecutable {
+    # WMI Win32_Process.Create 无法启动 WindowsApps 的 pwsh 执行别名（返回 8），
+    # 必须使用 $PSHOME 下的真实可执行文件。
+    $candidate = Join-Path $PSHOME 'pwsh.exe'
+    if (Test-Path -LiteralPath $candidate) { return $candidate }
+    return (Get-PwshExecutable)
+}
+
+function Show-LogTail {
+    param([string]$Path, [int]$Lines = 30)
+    if (-not (Test-Path -LiteralPath $Path)) {
+        Write-Host "（日志不存在：$Path）"
+        return
+    }
+    Write-Host "----- $Path (last $Lines lines) -----"
+    Get-Content -LiteralPath $Path -Tail $Lines -Encoding utf8 | Out-Host
+    Write-Host '-----'
+}
+
+function Get-MutagenSessionName {
+    param([Parameter(Mandatory)][string]$LocalProjectPath)
+    $normalized = [System.IO.Path]::GetFullPath($LocalProjectPath).TrimEnd('\').ToLowerInvariant()
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        $hash = [System.BitConverter]::ToString(
+            $sha.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($normalized))
+        ).Replace('-', '').ToLowerInvariant()
+    } finally {
+        $sha.Dispose()
+    }
+    return 'local-offload-' + $hash.Substring(0, 8)
+}

@@ -1,0 +1,66 @@
+# 设计说明
+
+## 组件职责
+
+| 组件 | 职责 | 不做什么 |
+| --- | --- | --- |
+| Windows OpenSSH Server | 接受远程反向隧道转发的 SSH 连接 | 不启动图形程序 |
+| SSH 反向隧道 | 把远程 `127.0.0.1:2222/9222` 转发到本地 | 不承载项目数据 |
+| Mutagen | 本地与远程项目目录双向同步 | 不处理端口转发 |
+| 计划任务 `LocalOffload-ChromeCDP` | 在用户桌面会话中启动 Chrome | 不常驻、不自启 |
+| Chrome CDP | 页面渲染、WebGL、自动化调试 | 不使用日常主力 profile |
+| `run-task.ps1` | 远程调用本地能力的稳定入口 | 不引入自定义协议 |
+
+## 数据流
+
+1. 远程 Claude Code 修改远程项目目录。
+2. Mutagen 把变更同步到本地 `localProjectPath`。
+3. 本地 Vite（`dev-start` 启动）热更新；Chrome（本地桌面会话）加载 `http://127.0.0.1:5173`。
+4. 远程通过 `127.0.0.1:9222` 的 CDP 控制该 Chrome，执行截图、DOM 检查、WebGL 验证。
+5. 远程通过 `127.0.0.1:2222` 回连本地 SSH，调用 `run-task.ps1` 触发类型检查、构建、重启等任务。
+
+## Session 0 与显卡隔离
+
+Windows 服务（包括 OpenSSH Server 的 `sshd`）运行在 Session 0。Session 0 没有交互式桌面，图形驱动通常无法提供完整硬件加速，WebGL 会回退到软件渲染。
+
+解决方式不是修改服务权限，而是让“启动 Chrome”这一动作发生在用户桌面会话：
+
+- `setup-host.ps1` 用 `New-ScheduledTaskPrincipal -LogonType Interactive` 注册任务；
+- 任务没有触发器，只能由 `schtasks /run` 按需触发；
+- 动作执行 `chrome-cdp.ps1 -Action start`，Chrome 由桌面会话中的 pwsh 拉起。
+
+如果用户未登录桌面，`schtasks /run` 会失败——这是预期行为，因为此时也不存在可用的 GPU 桌面。
+
+## 进程边界
+
+| 动作 | 启动方式 | 生命周期 |
+| --- | --- | --- |
+| 调试 Chrome | 计划任务 → `Start-Process chrome.exe` | 独立于 SSH 会话；由 `chrome-cdp.ps1 -Action stop` 清理 |
+| SSH 反向隧道 | `Start-Process ssh -N` | 本地长期运行；状态记录在 `local/.state/ssh-tunnel.json` |
+| Mutagen | 常驻 daemon + session | `pause` 保留配置，`resume` 恢复；`terminate` 删除会话 |
+| Vite | WMI `Win32_Process.Create` → 隐藏 pwsh launcher | 脱离 SSH 会话；PID 记录在 `local/.state/vite.json`，日志 `local/vite.log` |
+
+Vite 使用 WMI 而不是普通 `Start-Process`，是因为 Windows OpenSSH 会在会话结束时清理其 job object 内的子进程；WMI 创建进程挂在 `WmiPrvSE` 下，不随 SSH 会话退出。
+
+## 引号与编码策略
+
+远程 Linux shell → SSH → Windows `cmd.exe` → `pwsh` 的链路中存在多层引号解析：
+
+- 固定任务只传 `-Task <name>`，任务内容保存在本地 JSON 中；
+- 临时命令通过 `-CommandBase64` 传入，Base64 字符集不含 shell 元字符；
+- 所有入口把控制台输入/输出设为 UTF-8，子进程再显式设置一次 `[Console]::OutputEncoding`。
+
+## 宿主机环境注意事项
+
+- **PowerShell 必须是非打包版**：Store 版的 `pwsh.exe` 只是一个 App Execution Alias，`sshd` 在 Session 0 下通过它启动会得到 `Access is denied` / `The system cannot execute the specified program`。应使用 MSI 版或便携版，并把目录放到机器级 PATH 前部。`run-task.ps1` 从远端被调用时，`cmd.exe` 会按该 PATH 解析 `pwsh.exe`。
+- **机器级 PATH 与 sshd**：修改 Machine PATH 后需重启 `sshd` 服务，服务派生出的会话才会继承新 PATH。
+- **sshd 服务可能只剩二进制**：Windows 可选功能或 MSI 的收尾/回滚可能移除服务注册。`setup-host.ps1 -Install` 会在缺少 `install-sshd.ps1` 时用 `sc.exe create` 重建 `sshd` 服务。
+- **Mutagen 不在 winget**：安装脚本从 GitHub Releases 下载 zip；API 限流时回退到固定版本 v0.18.1。
+- **防火墙**：反向隧道只需要回环访问，默认不创建 22 入站规则；`-OpenFirewall` 才显式开放。
+
+## 幂等性
+
+- `setup-host.ps1`：重复注册计划任务（`-Force`）、重复设置服务启动类型、重复检查 ACL。
+- `chrome-cdp.ps1 start`：先探测 `/json/version`，已健康则直接返回。
+- `start-bridge.ps1`：复用已存在的 Mutagen 会话；检测已运行的隧道 PID；重复运行不会叠加进程。
+- `stop-bridge.ps1`：按状态文件和命令行标记定位，找不到时报告而非误杀。

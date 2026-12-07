@@ -1,0 +1,132 @@
+#Requires -Version 7.0
+<#
+.SYNOPSIS
+    停止 LocalOffload 桥接：SSH 反向隧道、Mutagen 会话，可选调试 Chrome。
+
+.EXAMPLE
+    pwsh -NoProfile -File .\local\stop-bridge.ps1
+    pwsh -NoProfile -File .\local\stop-bridge.ps1 -StopChrome
+    pwsh -NoProfile -File .\local\stop-bridge.ps1 -TerminateMutagen
+#>
+[CmdletBinding()]
+param(
+    [switch]$StopChrome,
+    [switch]$TerminateMutagen,
+    [string]$ConfigPath
+)
+
+$ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'common.ps1')
+Initialize-Utf8Console
+
+function Stop-ReverseTunnel {
+    param($Config)
+
+    $state = Read-StateJson -Name 'ssh-tunnel.json'
+    $targets = New-Object System.Collections.Generic.List[int]
+
+    if ($state -and $state.pid) {
+        $processId = [int]$state.pid
+        $commandLine = Get-ProcessCommandLine -ProcessId $processId
+        if ($commandLine -and $commandLine -match '\bssh(\.exe)?\b' -and $commandLine -match '\-R') {
+            $targets.Add($processId)
+        }
+    }
+
+    if ($targets.Count -eq 0 -and $Config) {
+        $marker = "127.0.0.1:$($Config.sshReversePort):127.0.0.1:22"
+        $processes = Get-CimInstance Win32_Process -Filter "Name='ssh.exe'" -ErrorAction SilentlyContinue
+        foreach ($process in $processes) {
+            if ($process.CommandLine -and
+                $process.CommandLine.IndexOf($marker, [StringComparison]::OrdinalIgnoreCase) -ge 0 -and
+                $process.CommandLine.IndexOf($Config.remoteHost, [StringComparison]::OrdinalIgnoreCase) -ge 0) {
+                $targets.Add([int]$process.ProcessId)
+            }
+        }
+    }
+
+    $targets = @($targets | Select-Object -Unique)
+    if ($targets.Count -eq 0) {
+        Write-Host '没有发现本工具启动的 SSH 反向隧道。'
+    } else {
+        foreach ($processId in $targets) {
+            Write-Host "停止 SSH 反向隧道进程 PID $processId ..."
+            [void](Stop-ProcessTree -ProcessId $processId)
+        }
+        $alive = @($targets | Where-Object { Get-Process -Id $_ -ErrorAction SilentlyContinue })
+        if ($alive.Count -gt 0) {
+            Write-Host "警告：仍有 ssh 进程未退出：$($alive -join ', ')" -ForegroundColor Yellow
+        } else {
+            Write-Host 'SSH 反向隧道已停止。'
+        }
+    }
+    Remove-StateJson -Name 'ssh-tunnel.json'
+}
+
+function Stop-MutagenSync {
+    param($Config, [switch]$Terminate)
+    if (-not $Config -or [string]::IsNullOrWhiteSpace($Config.localProjectPath)) {
+        Write-Host '未找到有效配置，跳过 Mutagen。'
+        return
+    }
+
+    $mutagenCommand = Get-Command mutagen -ErrorAction SilentlyContinue
+    if (-not $mutagenCommand) {
+        Write-Host 'Mutagen 未安装，跳过。'
+        return
+    }
+    $mutagen = $mutagenCommand.Source
+    $session = Get-MutagenSessionName -LocalProjectPath $Config.localProjectPath
+
+    & $mutagen sync list $session *> $null
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "Mutagen 会话不存在：$session"
+        return
+    }
+
+    if ($Terminate) {
+        Write-Host "终止 Mutagen 会话：$session"
+        & $mutagen sync terminate $session 2>&1 | Out-Host
+    } else {
+        Write-Host "暂停 Mutagen 会话：$session（下次 start-bridge 会恢复）"
+        & $mutagen sync pause $session 2>&1 | Out-Host
+    }
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "警告：Mutagen 操作失败（exit $LASTEXITCODE）。" -ForegroundColor Yellow
+    } else {
+        Write-Host 'Mutagen 会话已停止活动同步。'
+    }
+}
+
+function Stop-DebugChrome {
+    $scriptPath = Join-Path $PSScriptRoot 'chrome-cdp.ps1'
+    $arguments = @('-NoProfile', '-NonInteractive', '-File', $scriptPath, '-Action', 'stop')
+    if ($ConfigPath) { $arguments += @('-ConfigPath', $ConfigPath) }
+    & (Get-PwshExecutable) @arguments 2>&1 | Out-Host
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host '警告：停止调试 Chrome 失败。' -ForegroundColor Yellow
+    }
+}
+
+# ---------------------------------------------------------------- main
+try {
+    $config = Read-LocalOffloadConfig -Path $ConfigPath -AllowMissing
+    if ($config) {
+        Write-Host "桥接目标：$($config.remoteHost) ←→ $($config.localProjectPath)"
+    } else {
+        Write-Host '未找到 config.local.json，仅按运行状态清理。'
+    }
+
+    Write-Host ''
+    Write-Host '=== LocalOffload 桥接停止 ===' -ForegroundColor Cyan
+    Stop-ReverseTunnel -Config $config
+    Stop-MutagenSync -Config $config -Terminate:$TerminateMutagen
+    if ($StopChrome) { Stop-DebugChrome }
+
+    Write-Host ''
+    Write-Host '桥接已停止。' -ForegroundColor Green
+    exit 0
+} catch {
+    Write-Host "错误：$($_.Exception.Message)" -ForegroundColor Red
+    exit 1
+}

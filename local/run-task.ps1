@@ -1,0 +1,395 @@
+#Requires -Version 7.0
+<#
+.SYNOPSIS
+    远程 Linux 端调用 Windows 本机的统一入口，规避跨系统引号转义问题。
+
+.DESCRIPTION
+    内置任务：
+      chrome-start    通过 LocalOffload-ChromeCDP 计划任务在桌面会话拉起调试 Chrome
+      chrome-restart  停止并用计划任务重新拉起（用于 WebGL context lost 恢复）
+      chrome-status   查看 CDP / 调试 Chrome 进程状态
+      dev-start       后台启动本地 Vite（WMI 脱离 SSH 会话，日志写入 local/vite.log）
+      dev-stop        停止由 dev-start 拉起的进程树
+      dev-logs        查看 vite.log 最近 N 行（-Lines）
+
+    其余任务名从 config.local.json 的 tasks 表读取。临时命令用 -CommandBase64。
+
+.EXAMPLE
+    pwsh -NoProfile -File .\local\run-task.ps1 -Task chrome-start
+    pwsh -NoProfile -File .\local\run-task.ps1 -Task build
+    pwsh -NoProfile -File .\local\run-task.ps1 -CommandBase64 <base64-utf8-command>
+#>
+[CmdletBinding(DefaultParameterSetName = 'Task')]
+param(
+    [Parameter(Mandatory, ParameterSetName = 'Task', Position = 0)]
+    [string]$Task,
+
+    [Parameter(Mandatory, ParameterSetName = 'Base64')]
+    [string]$CommandBase64,
+
+    [string]$ConfigPath,
+
+    [ValidateRange(1, 5000)]
+    [int]$Lines = 50,
+
+    [ValidateRange(1, 120)]
+    [int]$WaitSec = 20
+)
+
+$ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'common.ps1')
+Initialize-Utf8Console
+
+function Get-RequiredConfig {
+    $config = Read-LocalOffloadConfig -Path $ConfigPath
+    if ([string]::IsNullOrWhiteSpace($config.localProjectPath)) {
+        throw 'config.local.json 缺少 localProjectPath。'
+    }
+    if (-not (Test-Path -LiteralPath $config.localProjectPath)) {
+        throw "localProjectPath 不存在：$($config.localProjectPath)"
+    }
+    return $config
+}
+
+function Expand-TaskCommand {
+    param([string]$Command, $Config)
+    return $Command.
+        Replace('{{devServerPort}}', [string]$Config.devServerPort).
+        Replace('{{localProjectPath}}', $Config.localProjectPath).
+        Replace('{{remoteProjectPath}}', $Config.remoteProjectPath)
+}
+
+function Invoke-ChildCommand {
+    param(
+        [Parameter(Mandatory)][string]$Command,
+        [Parameter(Mandatory)][string]$WorkingDirectory
+    )
+    if (-not (Test-Path -LiteralPath $WorkingDirectory)) {
+        throw "工作目录不存在：$WorkingDirectory"
+    }
+    $pwsh = Get-PwshExecutable
+    $wrapper = @"
+[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new(`$false)
+`$OutputEncoding = [System.Text.UTF8Encoding]::new(`$false)
+& {
+$Command
+}
+`$ok = `$?
+if (`$null -ne `$LASTEXITCODE -and `$LASTEXITCODE -ne 0) { exit `$LASTEXITCODE }
+if (-not `$ok) { exit 1 }
+exit 0
+"@
+    Push-Location -LiteralPath $WorkingDirectory
+    try {
+        & $pwsh -NoProfile -NonInteractive -Command $wrapper 2>&1 | Out-Host
+        $code = $LASTEXITCODE
+    } finally {
+        Pop-Location
+    }
+    return [int]$code
+}
+
+function Invoke-ChromeCdpScript {
+    param([Parameter(Mandatory)][string]$Action)
+    $scriptPath = Join-Path $PSScriptRoot 'chrome-cdp.ps1'
+    $pwsh = Get-PwshExecutable
+    $arguments = @('-NoProfile', '-NonInteractive', '-File', $scriptPath, '-Action', $Action)
+    if ($ConfigPath) { $arguments += @('-ConfigPath', $ConfigPath) }
+    & $pwsh @arguments 2>&1 | Out-Host
+    return [int]$LASTEXITCODE
+}
+
+function Start-ChromeViaTask {
+    $config = Get-RequiredConfig
+    $port = $config.cdpPort
+    $taskName = Get-ScheduledTaskName
+
+    $version = Get-CdpVersion -Port $port
+    if ($version) {
+        Write-Host "CDP 已在 127.0.0.1:$port 监听，无需重复启动。"
+        Write-CdpSummary -Version $version -Port $port
+        return 0
+    }
+
+    & schtasks.exe /query /tn $taskName *> $null
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "计划任务 $taskName 不存在。请先在 Windows 本机运行："
+        Write-Host "  pwsh -NoProfile -File `"$(Join-Path $PSScriptRoot 'setup-host.ps1')`""
+        return 1
+    }
+
+    Write-Host "触发计划任务 $taskName ..."
+    & schtasks.exe /run /tn $taskName | Out-Host
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host 'schtasks /run 失败。请确认当前 Windows 用户已交互式登录。'
+        return 1
+    }
+
+    $timeout = [Math]::Max(30, $WaitSec)
+    $version = Wait-CdpReady -Port $port -TimeoutSec $timeout
+    if (-not $version) {
+        Write-Host "等待 CDP 超时（$timeout 秒，127.0.0.1:$port）。"
+        Write-Host '请确认本机用户已交互式登录，且计划任务 LocalOffload-ChromeCDP 能正常运行。'
+        Show-LogTail -Path (Join-Path (Get-LocalOffloadDir) 'chrome-cdp.log') -Lines 30
+        return 1
+    }
+
+    Write-Host '调试 Chrome 已就绪（桌面会话 + 独立 profile）。'
+    Write-CdpSummary -Version $version -Port $port
+    return 0
+}
+
+function Restart-Chrome {
+    $stopCode = Invoke-ChromeCdpScript -Action stop
+    if ($stopCode -ne 0) {
+        Write-Host "停止调试 Chrome 失败（exit $stopCode）。"
+        return $stopCode
+    }
+    return Start-ChromeViaTask
+}
+
+function Assert-TrackedProcess {
+    param($State, $Config)
+    if (-not $State -or -not $State.pid) { return $null }
+    $processId = [int]$State.pid
+    $process = Get-Process -Id $processId -ErrorAction SilentlyContinue
+    if (-not $process) { return $null }
+    # 防止重启后 PID 被复用：启动时间需与记录接近。
+    try {
+        $recorded = [datetime]::Parse([string]$State.startedAt)
+        if ([Math]::Abs(($process.StartTime - $recorded).TotalSeconds) -gt 10) { return $null }
+    } catch {
+        return $null
+    }
+    return $process
+}
+
+function Start-DevServer {
+    $config = Get-RequiredConfig
+    $port = $config.devServerPort
+
+    if (Test-TcpPort -Port $port) {
+        Write-Host "端口 $port 已在监听，dev server 可能已在运行（未重复启动）。"
+        return 0
+    }
+
+    $state = Read-StateJson -Name 'vite.json'
+    $tracked = Assert-TrackedProcess -State $state -Config $config
+    if ($tracked) {
+        Write-Host "跟踪的 dev 进程仍在运行（PID $($tracked.Id)），但端口 $port 尚未监听。最近日志："
+        Show-LogTail -Path (Join-Path (Get-LocalOffloadDir) 'vite.log') -Lines $Lines
+        return 0
+    }
+    if ($state) { Remove-StateJson -Name 'vite.json' }
+
+    $definition = Get-TaskDefinition -Config $config -Name 'dev-start'
+    $command = if ($definition -and $definition.command) {
+        Expand-TaskCommand -Command $definition.command -Config $config
+    } else {
+        "npm run dev -- --port $port --host 127.0.0.1"
+    }
+
+    $workingDirectory = $config.localProjectPath
+    if ($definition -and $definition.cwd) {
+        $workingDirectory = if ([System.IO.Path]::IsPathRooted($definition.cwd)) {
+            $definition.cwd
+        } else {
+            Join-Path $config.localProjectPath $definition.cwd
+        }
+    }
+
+    $logPath = Join-Path (Get-LocalOffloadDir) 'vite.log'
+    $launcherPath = Join-Path (Get-StateDirectory) 'dev-start.ps1'
+    $escapedCwd = $workingDirectory.Replace("'", "''")
+    $escapedLog = $logPath.Replace("'", "''")
+
+    # WMI 进程继承的是 WmiPrvSE 的系统环境；把当前用户的 PATH / profile 变量补回去。
+    $machinePath = [Environment]::GetEnvironmentVariable('Path', 'Machine')
+    $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+    $combinedPath = (@($machinePath, $userPath) | Where-Object { $_ }) -join ';'
+    $envPairs = [ordered]@{
+        Path         = $combinedPath
+        USERPROFILE  = $env:USERPROFILE
+        HOME         = $env:USERPROFILE
+        APPDATA      = $env:APPDATA
+        LOCALAPPDATA = $env:LOCALAPPDATA
+        TEMP         = $env:TEMP
+        TMP          = $env:TEMP
+    }
+    $envLines = foreach ($name in $envPairs.Keys) {
+        "`$env:$name = '$(([string]$envPairs[$name]).Replace("'", "''"))'"
+    }
+    $envBlock = $envLines -join "`r`n"
+
+    # 日志由 launcher 自身重定向：SSH 会话结束后子进程仍在写文件。
+    $launcher = @"
+[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new(`$false)
+`$OutputEncoding = [System.Text.UTF8Encoding]::new(`$false)
+$envBlock
+Set-Location -LiteralPath '$escapedCwd'
+& {
+$command
+} *>> '$escapedLog'
+`$ok = `$?
+if (`$null -ne `$LASTEXITCODE -and `$LASTEXITCODE -ne 0) { exit `$LASTEXITCODE }
+if (-not `$ok) { exit 1 }
+exit 0
+"@
+    [System.IO.File]::WriteAllText($launcherPath, $launcher, [System.Text.UTF8Encoding]::new($false))
+    Add-Content -LiteralPath $logPath -Encoding utf8 `
+        -Value "`n===== $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') dev-start: $command ====="
+
+    $pwsh = Get-PwshWmiExecutable
+    $commandLine = "`"$pwsh`" -NoProfile -NonInteractive -File `"$launcherPath`""
+    $result = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{
+        CommandLine      = $commandLine
+        CurrentDirectory = $workingDirectory
+    }
+    if ($result.ReturnValue -ne 0 -or -not $result.ProcessId) {
+        Write-Host "Win32_Process.Create 失败（ReturnValue=$($result.ReturnValue)）。"
+        return 1
+    }
+
+    $processId = [int]$result.ProcessId
+    Write-StateJson -Name 'vite.json' -Value ([pscustomobject]@{
+            pid       = $processId
+            port      = $port
+            command   = $command
+            cwd       = $workingDirectory
+            startedAt = (Get-Date).ToString('o')
+            log       = $logPath
+        }) | Out-Null
+
+    Write-Host "已启动 dev server（PID $processId），日志：$logPath"
+    $deadline = (Get-Date).AddSeconds($WaitSec)
+    $listening = $false
+    while ((Get-Date) -lt $deadline) {
+        if (Test-TcpPort -Port $port) { $listening = $true; break }
+        if (-not (Get-Process -Id $processId -ErrorAction SilentlyContinue)) { break }
+        Start-Sleep -Milliseconds 500
+    }
+
+    if ($listening) {
+        Write-Host "Dev server 监听：http://127.0.0.1:$port"
+        return 0
+    }
+    if (-not (Get-Process -Id $processId -ErrorAction SilentlyContinue)) {
+        Write-Host 'dev 进程已退出。最近日志：'
+        Show-LogTail -Path $logPath -Lines $Lines
+        return 1
+    }
+    Write-Host "进程已启动，但 ${WaitSec}s 内端口 $port 尚未监听（可能仍在编译）。最近日志："
+    Show-LogTail -Path $logPath -Lines $Lines
+    return 0
+}
+
+function Stop-DevServer {
+    $config = Get-RequiredConfig
+    $port = $config.devServerPort
+    $stopped = $false
+
+    $state = Read-StateJson -Name 'vite.json'
+    $tracked = Assert-TrackedProcess -State $state -Config $config
+    if ($tracked) {
+        Write-Host "停止 dev 进程树（PID $($tracked.Id)）..."
+        [void](Stop-ProcessTree -ProcessId $tracked.Id)
+        $stopped = $true
+    } elseif ($state) {
+        Write-Host "记录的 dev 进程已不存在（PID $($state.pid)），清理状态。"
+    }
+    if ($state) { Remove-StateJson -Name 'vite.json' }
+
+    Start-Sleep -Milliseconds 800
+    $listeners = @(Get-PortListener -Port $port)
+    foreach ($listener in $listeners) {
+        $listenerPid = [int]$listener.OwningProcess
+        $commandLine = Get-ProcessCommandLine -ProcessId $listenerPid
+        $looksLikeOurs = $commandLine -and (
+            $commandLine.IndexOf($config.localProjectPath, [StringComparison]::OrdinalIgnoreCase) -ge 0 -or
+            $commandLine -match 'vite'
+        )
+        if ($looksLikeOurs) {
+            Write-Host "端口 $port 仍被 PID $listenerPid 占用，按项目/Vite 特征停止。"
+            [void](Stop-ProcessTree -ProcessId $listenerPid)
+            $stopped = $true
+        } else {
+            Write-Host "端口 $port 被 PID $listenerPid 占用，但无法确认属于本项目，未自动停止。"
+            Write-Host "命令行：$commandLine"
+            return 1
+        }
+    }
+
+    Start-Sleep -Milliseconds 500
+    if (Test-TcpPort -Port $port) {
+        Write-Host "端口 $port 仍在监听。"
+        return 1
+    }
+    if ($stopped) { Write-Host 'Dev server 已停止。' } else { Write-Host '没有发现需要停止的 dev server。' }
+    return 0
+}
+
+function Show-DevLogs {
+    $logPath = Join-Path (Get-LocalOffloadDir) 'vite.log'
+    if (-not (Test-Path -LiteralPath $logPath)) {
+        Write-Host "暂无日志：$logPath"
+        return 0
+    }
+    Write-Host "----- $logPath (last $Lines lines) -----"
+    Get-Content -LiteralPath $logPath -Tail $Lines -Encoding utf8 | Out-Host
+    return 0
+}
+
+function Invoke-NamedTask {
+    param([string]$Name, $Config)
+    $definition = Get-TaskDefinition -Config $Config -Name $Name
+    if (-not $definition -or [string]::IsNullOrWhiteSpace($definition.command)) {
+        Write-Host "未知任务：$Name"
+        Write-Host '内置任务：chrome-start, chrome-restart, chrome-status, dev-start, dev-stop, dev-logs'
+        $names = @($Config.tasks.PSObject.Properties.Name)
+        if ($names.Count -gt 0) { Write-Host "配置任务：$($names -join ', ')" }
+        Write-Host '临时命令：-CommandBase64 <base64>'
+        return 1
+    }
+    $workingDirectory = if ($definition.cwd) {
+        if ([System.IO.Path]::IsPathRooted($definition.cwd)) { $definition.cwd }
+        else { Join-Path $Config.localProjectPath $definition.cwd }
+    } else {
+        $Config.localProjectPath
+    }
+    $command = Expand-TaskCommand -Command $definition.command -Config $Config
+    Write-Host "任务: $Name"
+    Write-Host "目录: $workingDirectory"
+    Write-Host "命令: $command"
+    return (Invoke-ChildCommand -Command $command -WorkingDirectory $workingDirectory)
+}
+
+# ---------------------------------------------------------------- main
+try {
+    if ($ConfigPath) { $ConfigPath = (Resolve-Path -LiteralPath $ConfigPath).Path }
+
+    if ($PSCmdlet.ParameterSetName -eq 'Base64') {
+        $config = Get-RequiredConfig
+        try {
+            $bytes = [System.Convert]::FromBase64String($CommandBase64)
+        } catch {
+            throw 'CommandBase64 不是合法 Base64。'
+        }
+        $command = [System.Text.Encoding]::UTF8.GetString($bytes)
+        if ([string]::IsNullOrWhiteSpace($command)) { throw '解码后的命令为空。' }
+        exit (Invoke-ChildCommand -Command $command -WorkingDirectory $config.localProjectPath)
+    }
+
+    $config = Get-RequiredConfig
+    switch ($Task.ToLowerInvariant()) {
+        'chrome-start' { exit (Start-ChromeViaTask) }
+        'chrome-restart' { exit (Restart-Chrome) }
+        'chrome-status' { exit (Invoke-ChromeCdpScript -Action status) }
+        'dev-start' { exit (Start-DevServer) }
+        'dev-stop' { exit (Stop-DevServer) }
+        'dev-logs' { exit (Show-DevLogs) }
+        default { exit (Invoke-NamedTask -Name $Task -Config $config) }
+    }
+} catch {
+    Write-Host "错误：$($_.Exception.Message)"
+    exit 1
+}

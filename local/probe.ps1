@@ -103,7 +103,7 @@ if (Test-Path -LiteralPath (Join-Path $skillLink 'SKILL.md')) {
     if ($same) { Add-Result 'skill' 'ok' "$skillLink -> $repo" }
     else { Add-Result 'skill' 'warn' "$skillLink is a different copy than $repo" "keep one copy: Remove-Item '$skillLink' -Recurse; New-Item -ItemType Junction -Path '$skillLink' -Target '$repo'" }
 } else {
-    Add-Result 'skill' 'warn' 'not installed for Claude Code on Windows' "New-Item -ItemType Junction -Path '$skillLink' -Target '$repo'"
+    Add-Result 'skill' 'info' "not installed for Claude Code on Windows (optional: only lets Claude Code here deploy or repair the bridge; add it with New-Item -ItemType Junction -Path '$skillLink' -Target '$repo')"
 }
 
 # ---------------------------------------------------------------- config + bridge

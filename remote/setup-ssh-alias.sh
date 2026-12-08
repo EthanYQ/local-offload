@@ -6,10 +6,14 @@
 #       [--pwsh 'C:\Tools\PowerShell\pwsh.exe'] \
 #       [--remote-project /root/dev/my-app] [--win-project 'D:\path\to\my-app'] \
 #       [--alias win-local] [--port 2222] [--identity ~/.ssh/id_ed25519] [--yes]
+#   setup-ssh-alias.sh --print-pubkey
 #
 # Anything not given is taken from the existing env file
 # (~/.config/local-offload/remote.env), then asked for once when interactive.
 # --yes never prompts or pauses; it fails instead.
+# --print-pubkey only prints the public key this script will use for win-local
+# (generating it if there is none) and changes nothing else; the Windows side
+# reads it over ssh to authorize this host.
 set -euo pipefail
 source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/common.sh"
 load_env
@@ -17,9 +21,10 @@ load_env
 SSH_CONFIG="${SSH_CONFIG:-$HOME/.ssh/config}"
 IDENTITY="${WIN_IDENTITY:-}"
 ASSUME_YES=0
+PRINT_PUBKEY=0
 WIN_USER="${WIN_USER:-}"
 
-usage() { sed -n '2,12s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"; exit "${1:-2}"; }
+usage() { sed -n '2,16s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"; exit "${1:-2}"; }
 
 while (($#)); do
   case "$1" in
@@ -32,6 +37,7 @@ while (($#)); do
     --port) WIN_SSH_PORT="$2"; shift 2 ;;
     --identity) IDENTITY="$2"; shift 2 ;;
     --yes|-y) ASSUME_YES=1; shift ;;
+    --print-pubkey) PRINT_PUBKEY=1; shift ;;
     -h|--help) usage 0 ;;
     *) err "Unknown argument: $1"; usage ;;
   esac
@@ -46,25 +52,24 @@ ask() { # ask VAR "prompt"
   printf -v "$var" '%s' "$value"
 }
 
+# ------------------------------------------------------------------ identity
+[[ -n "$IDENTITY" ]] || IDENTITY="$(WIN_IDENTITY='' default_identity)"
+if [[ ! -f "$IDENTITY" ]]; then
+  info "No SSH key found; generating $IDENTITY" >&2
+  mkdir -p "$(dirname "$IDENTITY")" && chmod 700 "$(dirname "$IDENTITY")"
+  ssh-keygen -q -t ed25519 -N '' -C "local-offload@$(hostname)" -f "$IDENTITY"
+fi
+[[ -f "$IDENTITY.pub" ]] || die "Public key $IDENTITY.pub not found."
+if ((PRINT_PUBKEY)); then
+  cat "$IDENTITY.pub"
+  exit 0
+fi
+
 ask WIN_USER "Windows user name (as in 'whoami', without domain)"
 ask WIN_RUN_TASK 'Absolute Windows path of local\run-task.ps1'
 [[ "$WIN_SSH_PORT" =~ ^[0-9]+$ ]] || die "--port must be numeric."
 [[ "$WIN_ALIAS" =~ ^[A-Za-z0-9._-]+$ ]] || die "--alias must be a simple host name."
 [[ "$WIN_USER" =~ ^[A-Za-z0-9._-]+$ ]] || die "--user must be a plain user name (no domain, no spaces)."
-
-# ------------------------------------------------------------------ identity
-if [[ -z "$IDENTITY" ]]; then
-  for candidate in "$HOME/.ssh/id_ed25519" "$HOME/.ssh/id_ecdsa" "$HOME/.ssh/id_rsa"; do
-    [[ -f "$candidate" ]] && { IDENTITY="$candidate"; break; }
-  done
-fi
-if [[ -z "$IDENTITY" ]]; then
-  IDENTITY="$HOME/.ssh/id_ed25519"
-  info "No SSH key found; generating $IDENTITY"
-  mkdir -p "$HOME/.ssh" && chmod 700 "$HOME/.ssh"
-  ssh-keygen -q -t ed25519 -N '' -C "local-offload@$(hostname)" -f "$IDENTITY"
-fi
-[[ -f "$IDENTITY.pub" ]] || die "Public key $IDENTITY.pub not found."
 
 # ------------------------------------------------------------------ ~/.ssh/config
 BEGIN_MARK="# >>> local-offload $WIN_ALIAS >>>"
@@ -84,6 +89,10 @@ Host $WIN_ALIAS
     StrictHostKeyChecking accept-new
     # The tunnel endpoint is always 127.0.0.1:<port>; keep its host key apart.
     HostKeyAlias $WIN_ALIAS
+    # Reuse one connection (remote/win-task.sh starts the master, detached from
+    # stdio). "no" keeps an ordinary call from becoming a master that holds pipes open.
+    ControlMaster no
+    ControlPath ~/.ssh/local-offload-%C
 $END_MARK"
 
 mkdir -p "$(dirname "$SSH_CONFIG")" && chmod 700 "$(dirname "$SSH_CONFIG")"

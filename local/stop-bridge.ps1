@@ -70,12 +70,11 @@ function Stop-MutagenSync {
         return
     }
 
-    $mutagenCommand = Get-Command mutagen -ErrorAction SilentlyContinue
-    if (-not $mutagenCommand) {
+    $mutagen = Get-MutagenExecutable
+    if (-not $mutagen) {
         Write-Host 'Mutagen 未安装，跳过。'
         return
     }
-    $mutagen = $mutagenCommand.Source
     $session = Get-MutagenSessionName -LocalProjectPath $Config.localProjectPath
 
     & $mutagen sync list $session *> $null

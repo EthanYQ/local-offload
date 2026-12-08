@@ -8,6 +8,13 @@
     pwsh -NoProfile -File .\local\setup-host.ps1
     pwsh -NoProfile -File .\local\setup-host.ps1 -Install
     pwsh -NoProfile -File .\local\setup-host.ps1 -AuthorizedKeyPath .\remote-key.pub -FixAuthorizedKeysAcl
+    pwsh -NoProfile -File .\local\setup-host.ps1 -Install -Elevate   # 从非管理员终端（如 agent）运行：弹一次 UAC
+    pwsh -NoProfile -File .\local\setup-host.ps1 -DesktopShortcut    # 桌面放一个双击启动桥接的快捷方式
+
+.NOTES
+    -Elevate：当前进程未提权时，用 RunAs 以相同参数重新启动自身，等待结束，
+    回放提权进程的输出（local/.state/setup-host-elevated.log），并以它的退出码退出。
+    用户拒绝 UAC 时退出码为 3。已提权时 -Elevate 不起作用。
 #>
 [CmdletBinding()]
 param(
@@ -18,12 +25,60 @@ param(
     [string]$AuthorizedKeyPath,
     [string]$ConfigPath,
     [string]$MutagenInstallDir,
-    [switch]$SkipScheduledTask
+    [switch]$SkipScheduledTask,
+    [switch]$DesktopShortcut,
+    [switch]$Elevate,
+    # 内部使用：-Elevate 重启的提权进程把输出记录到这里。
+    [string]$TranscriptPath
 )
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'common.ps1')
 Initialize-Utf8Console
+Sync-SessionPath
+
+if ($Elevate -and -not (Test-IsElevated)) {
+    $log = Join-Path (Get-StateDirectory) 'setup-host-elevated.log'
+    Remove-Item -LiteralPath $log -Force -ErrorAction SilentlyContinue
+    $forward = New-Object System.Collections.Generic.List[string]
+    $forward.AddRange([string[]]@('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $PSCommandPath))
+    foreach ($entry in $PSBoundParameters.GetEnumerator()) {
+        if ($entry.Key -in @('Elevate', 'TranscriptPath')) { continue }
+        if ($entry.Value -is [System.Management.Automation.SwitchParameter]) {
+            if ($entry.Value.IsPresent) { $forward.Add("-$($entry.Key)") }
+        } else {
+            $value = [string]$entry.Value
+            # 相对路径在提权进程里会以 System32 为基准，先转成绝对路径。
+            if ($entry.Key -in @('AuthorizedKeyPath', 'ConfigPath', 'MutagenInstallDir') -and $value) {
+                $value = [System.IO.Path]::GetFullPath($value)
+            }
+            $forward.Add("-$($entry.Key)")
+            $forward.Add($value)
+        }
+    }
+    $forward.Add('-TranscriptPath')
+    $forward.Add($log)
+    # Start-Process 不会替我们加引号；结尾反斜杠要成对，否则会吞掉右引号。
+    $argumentLine = ($forward | ForEach-Object { '"' + (($_ -replace '"', '\"') -replace '(\\+)$', '$1$1') + '"' }) -join ' '
+
+    Write-Host '需要管理员权限：Windows 将弹出 UAC 确认框，请点击“是”。'
+    try {
+        $child = Start-Process -FilePath (Get-PwshExecutable) -ArgumentList $argumentLine -Verb RunAs -Wait -PassThru
+    } catch {
+        Write-Host "未获得管理员权限（UAC 被拒绝或不可用）：$($_.Exception.Message)" -ForegroundColor Red
+        exit 3
+    }
+    if (Test-Path -LiteralPath $log) {
+        Get-Content -LiteralPath $log -Encoding utf8 | Out-Host
+    } else {
+        Write-Host "提权进程没有留下输出：$log"
+    }
+    exit $child.ExitCode
+}
+
+if ($TranscriptPath) {
+    Start-Transcript -LiteralPath $TranscriptPath -Force | Out-Null
+}
 
 $problems = New-Object System.Collections.Generic.List[string]
 
@@ -268,12 +323,12 @@ function Install-Mutagen {
 
 function Test-Mutagen {
     Write-Section 'Mutagen'
-    $command = Get-Command mutagen -ErrorAction SilentlyContinue
-    if (-not $command) {
+    $mutagen = Get-MutagenExecutable
+    if (-not $mutagen) {
         Write-Check -Name 'mutagen' -Ok $false -Detail '未安装'
         if ($Install) {
             Install-Mutagen
-            $command = Get-Command mutagen -ErrorAction SilentlyContinue
+            $mutagen = Get-MutagenExecutable
         } else {
             Write-Host '  安装：pwsh -NoProfile -File .\local\setup-host.ps1 -Install'
             Write-Host '  或手动下载：https://github.com/mutagen-io/mutagen/releases'
@@ -281,13 +336,13 @@ function Test-Mutagen {
             return $false
         }
     }
-    if (-not $command) {
+    if (-not $mutagen) {
         Write-Check -Name 'mutagen' -Ok $false -Detail '安装后仍未找到，请重开终端'
         $problems.Add('Mutagen')
         return $false
     }
-    $version = (& $command.Source version 2>&1 | Select-Object -First 1)
-    Write-Check -Name 'mutagen' -Ok $true -Detail "$version ($($command.Source))"
+    $version = (& $mutagen version 2>&1 | Select-Object -First 1)
+    Write-Check -Name 'mutagen' -Ok $true -Detail "$version ($mutagen)"
     return $true
 }
 
@@ -418,30 +473,31 @@ function Test-AuthorizedKeys {
 # ---------------------------------------------------------------- 计划任务
 function Register-ChromeTask {
     Write-Section "计划任务 $(Get-ScheduledTaskName)"
-    $pwshPath = Get-PwshExecutable
-    $cdpScript = Join-Path $PSScriptRoot 'chrome-cdp.ps1'
-    if (-not (Test-Path -LiteralPath $cdpScript)) { throw "找不到 chrome-cdp.ps1：$cdpScript" }
-
-    $argument = "-NoProfile -WindowStyle Hidden -File `"$cdpScript`" -Action start"
-    $action = New-ScheduledTaskAction -Execute $pwshPath -Argument $argument -WorkingDirectory (Get-LocalOffloadDir)
-    # Interactive 登录类型：只在当前用户真实桌面会话中运行，避免 Session 0 失去 GPU。
-    $principal = New-ScheduledTaskPrincipal -UserId (Get-UserIdentityName) -LogonType Interactive -RunLevel Limited
-    $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew
-
-    try {
-        Register-ScheduledTask -TaskName (Get-ScheduledTaskName) -Action $action -Principal $principal `
-            -Settings $settings -Description 'LocalOffload: 在交互式桌面会话中启动带 CDP 的独立调试 Chrome（保留 GPU/WebGL 加速）。' `
-            -Force | Out-Null
-    } catch {
-        throw "注册计划任务失败：$($_.Exception.Message)`n请尝试以管理员身份运行，或手动创建任务（仅当用户登录时运行）。"
-    }
+    $argument = Register-ChromeCdpTask
 
     $task = Get-ScheduledTask -TaskName (Get-ScheduledTaskName)
     Write-Check -Name '计划任务' -Ok $true -Detail "State=$($task.State)"
-    Write-Host "  Action   : $pwshPath $argument"
+    Write-Host "  Action   : conhost.exe $argument"
     Write-Host "  Principal: $($task.Principal.UserId) / LogonType=$($task.Principal.LogonType) / RunLevel=$($task.Principal.RunLevel)"
     Write-Host '  提示：该任务没有触发器，只能由远程端用 schtasks /run 或 run-task.ps1 -Task chrome-start 触发。'
     return $true
+}
+
+# ---------------------------------------------------------------- desktop shortcut
+function New-BridgeShortcut {
+    Write-Section '桌面快捷方式'
+    $target = Join-Path $PSScriptRoot 'start-bridge.cmd'
+    if (-not (Test-Path -LiteralPath $target)) { throw "找不到 $target" }
+    $desktop = [Environment]::GetFolderPath('Desktop')
+    $path = Join-Path $desktop 'local-offload bridge.lnk'
+    $shell = New-Object -ComObject WScript.Shell
+    $link = $shell.CreateShortcut($path)
+    $link.TargetPath = $target
+    $link.WorkingDirectory = $PSScriptRoot
+    $link.Description = 'Start the local-offload bridge (sync, tunnel, GPU Chrome)'
+    $link.IconLocation = "$env:SystemRoot\System32\imageres.dll,170"
+    $link.Save()
+    Write-Check -Name 'shortcut' -Ok $true -Detail $path
 }
 
 # ---------------------------------------------------------------- main
@@ -462,6 +518,15 @@ if (-not $SkipScheduledTask) {
     } catch {
         Write-Host "计划任务注册失败：$($_.Exception.Message)" -ForegroundColor Red
         $problems.Add('计划任务 registration')
+    }
+}
+
+if ($DesktopShortcut) {
+    try {
+        New-BridgeShortcut
+    } catch {
+        Write-Host "创建快捷方式失败：$($_.Exception.Message)" -ForegroundColor Red
+        $problems.Add('桌面快捷方式')
     }
 }
 

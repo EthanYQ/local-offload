@@ -332,6 +332,90 @@ function Get-PwshExecutable {
     throw 'pwsh (PowerShell 7+) 未找到，请先安装 PowerShell 7。'
 }
 
+function Sync-SessionPath {
+    # setup-host.ps1 -Install 改的是注册表里的 PATH；已经打开的终端（包括 agent 的
+    # shell）看不到。把注册表里有、当前进程没有的目录补到当前进程。
+    $current = @($env:Path -split ';' | Where-Object { $_ })
+    $added = $false
+    foreach ($scope in 'Machine', 'User') {
+        foreach ($entry in @([Environment]::GetEnvironmentVariable('Path', $scope) -split ';' | Where-Object { $_ })) {
+            $expanded = [Environment]::ExpandEnvironmentVariables($entry)
+            if ($current -notcontains $expanded) {
+                $current += $expanded
+                $added = $true
+            }
+        }
+    }
+    if ($added) { $env:Path = $current -join ';' }
+}
+
+function Get-MutagenExecutable {
+    Sync-SessionPath
+    $command = Get-Command mutagen -ErrorAction SilentlyContinue
+    if ($command) { return $command.Source }
+    # setup-host.ps1 的默认安装位置，PATH 还没生效时也能找到。
+    $root = Join-Path $env:LOCALAPPDATA 'Mutagen\bin'
+    if (Test-Path -LiteralPath $root) {
+        $exe = Get-ChildItem -LiteralPath $root -Recurse -Filter 'mutagen.exe' -File -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($exe) { return $exe.FullName }
+    }
+    return $null
+}
+
+function Invoke-SshCapture {
+    # 有界的一次性 ssh：BatchMode、-n、超时后结束进程。给了 Sentinel 时，读到该行
+    # 就算成功并返回，不再等 ssh.exe 自己退出（某些会话里它在远端命令结束后不退出）。
+    param(
+        [Parameter(Mandatory)][string]$RemoteHost,
+        [Parameter(Mandatory)][string]$Command,
+        [string]$Sentinel,
+        [int]$TimeoutSec = 20
+    )
+    $psi = [System.Diagnostics.ProcessStartInfo]::new((Get-Command ssh -ErrorAction Stop).Source)
+    foreach ($argument in @('-n', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=8', $RemoteHost, $Command)) {
+        $psi.ArgumentList.Add($argument)
+    }
+    $psi.UseShellExecute = $false
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $psi.StandardOutputEncoding = [System.Text.UTF8Encoding]::new($false)
+    $psi.StandardErrorEncoding = [System.Text.UTF8Encoding]::new($false)
+    $process = [System.Diagnostics.Process]::Start($psi)
+    $errorTask = $process.StandardError.ReadToEndAsync()
+    $output = New-Object System.Text.StringBuilder
+    $sawSentinel = $false
+    $timedOut = $false
+    $deadline = (Get-Date).AddSeconds($TimeoutSec)
+    try {
+        while ($true) {
+            $remaining = [int]($deadline - (Get-Date)).TotalMilliseconds
+            if ($remaining -le 0) { $timedOut = $true; break }
+            $lineTask = $process.StandardOutput.ReadLineAsync()
+            if (-not $lineTask.Wait($remaining)) { $timedOut = $true; break }
+            $line = $lineTask.Result
+            if ($null -eq $line) { break }
+            [void]$output.AppendLine($line.TrimEnd("`r"))
+            if ($Sentinel -and $line.Trim() -eq $Sentinel) { $sawSentinel = $true; break }
+        }
+        if (-not $process.WaitForExit(1500)) {
+            try { $process.Kill($true) } catch { }
+            [void]$process.WaitForExit(2000)
+        }
+        $stderr = if ($errorTask.Wait(1000)) { $errorTask.Result } else { '' }
+        $exitCode = if ($process.HasExited) { $process.ExitCode } else { -1 }
+    } finally {
+        $process.Dispose()
+    }
+    $ok = if ($Sentinel) { $sawSentinel } else { -not $timedOut -and $exitCode -eq 0 }
+    return [pscustomobject]@{
+        Ok       = $ok
+        ExitCode = $exitCode
+        TimedOut = $timedOut -and -not $sawSentinel
+        Output   = $output.ToString()
+        Error    = [string]$stderr
+    }
+}
+
 function Get-PwshWmiExecutable {
     # WMI Win32_Process.Create 无法启动 WindowsApps 的 pwsh 执行别名（返回 8），
     # 必须使用 $PSHOME 下的真实可执行文件。
@@ -363,4 +447,31 @@ function Get-MutagenSessionName {
         $sha.Dispose()
     }
     return 'local-offload-' + $hash.Substring(0, 8)
+}
+
+# Register (or re-register) the scheduled task that starts the debug Chrome in the user's
+# desktop session. Used by setup-host.ps1 and by run-task.ps1 -Task chrome-task-repair.
+# Returns the action's argument line.
+function Register-ChromeCdpTask {
+    $pwshPath = Get-PwshExecutable
+    $cdpScript = Join-Path (Get-LocalOffloadDir) 'chrome-cdp.ps1'
+    if (-not (Test-Path -LiteralPath $cdpScript)) { throw "找不到 chrome-cdp.ps1：$cdpScript" }
+
+    # conhost --headless: no console window at all. `pwsh -WindowStyle Hidden` still opens one
+    # (a Windows Terminal window when that is the default terminal) and hides it ~0.3 s later,
+    # which takes keyboard focus away from whatever the user is typing in.
+    $argument = "--headless `"$pwshPath`" -NoProfile -NonInteractive -File `"$cdpScript`" -Action start"
+    $action = New-ScheduledTaskAction -Execute (Join-Path $env:SystemRoot 'System32\conhost.exe') -Argument $argument -WorkingDirectory (Get-LocalOffloadDir)
+    # Interactive 登录类型：只在当前用户真实桌面会话中运行，避免 Session 0 失去 GPU。
+    $principal = New-ScheduledTaskPrincipal -UserId (Get-UserIdentityName) -LogonType Interactive -RunLevel Limited
+    $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew
+
+    try {
+        Register-ScheduledTask -TaskName (Get-ScheduledTaskName) -Action $action -Principal $principal `
+            -Settings $settings -Description 'LocalOffload: 在交互式桌面会话中启动带 CDP 的独立调试 Chrome（保留 GPU/WebGL 加速）。' `
+            -Force | Out-Null
+    } catch {
+        throw "注册计划任务失败：$($_.Exception.Message)`n请尝试以管理员身份运行，或手动创建任务（仅当用户登录时运行）。"
+    }
+    return $argument
 }

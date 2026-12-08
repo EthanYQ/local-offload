@@ -31,9 +31,15 @@ so `-Lines 200` and `-WaitSec 60` work; anything else must go through `--cmd`.
 | `chrome-start` | If CDP answers on `cdpPort`, prints its version and returns. Otherwise runs the `LocalOffload-ChromeCDP` scheduled task (interactive desktop session, so the GPU is used) and waits for CDP. | 0 ready / 1 task missing, `schtasks` failed, or timeout (prints `chrome-cdp.log` tail) |
 | `chrome-restart` | Stops only the Chrome processes using the debug `chromeProfileDir`, then `chrome-start`. The user's everyday Chrome is untouched. | as `chrome-start`; 1 if stopping failed |
 | `chrome-status` | Prints profile, executable, PIDs and `CDP : healthy` or `CDP : not available …`. | always 0: parse the text |
+| `chrome-gpu` | Opens a background `about:blank` tab over CDP, reads `WEBGL_debug_renderer_info`, closes the tab. Prints `WebGL`, `Vendor`, `Renderer`, `GPU : hardware` or `GPU : software …`. | 0 hardware / 2 SwiftShader or no WebGL / 1 CDP unreachable |
 | `dev-start` | If `devServerPort` already listens, does nothing. Otherwise launches the `dev-start` task command (default `npm run dev -- --port 5173 --host 127.0.0.1`) through WMI so it survives the SSH session, logging to `local/vite.log`, and waits up to `-WaitSec`. | 0 listening, or still compiling (process alive) / 1 process exited (prints log tail) |
 | `dev-stop` | Stops the tracked process tree, then anything else on the port whose command line mentions the project path or `vite`. | 0 stopped or nothing to stop / 1 port held by an unknown process, or still listening |
 | `dev-logs` | Prints the last `-Lines` lines of `local/vite.log`. | 0 |
+| `sync-status` | `mutagen sync list` for this project's session. | 0 watching / 2 conflicts / 1 paused, erroring, or no session |
+| `sync-resume` | `mutagen sync resume` + `flush` for that session, then as `sync-status`. Cannot create a missing session (that needs `start-bridge` on Windows). | as `sync-status` |
+| `sync-flush` | `mutagen sync flush` for that session (20 s timeout): edits made on the remote reach Windows now instead of at Mutagen's next 10 s rescan. | 0 synced / 1 paused, missing session, or timeout |
+| `chrome-task-repair` | Re-registers `LocalOffload-ChromeCDP` for this checkout, started through `conhost --headless` so no console flashes or takes focus. Needs no admin rights over SSH. | 0 / 1 registration failed |
+| `self-update` | `git pull --ff-only` of the Windows checkout that holds `run-task.ps1`. | 0 updated or already current / 2 local changes (lists them, touches nothing) / 1 git failed |
 
 ## Config tasks
 
@@ -46,6 +52,13 @@ The example config defines `typecheck`, `build` and `dev-start`. An unknown name
 every known task and exits 1; `win-task.sh --list` uses that and exits 0.
 
 The command's own exit code is returned (`$LASTEXITCODE`, or 1 if a cmdlet failed).
+
+Config tasks and `-CommandBase64` first run `mutagen sync flush` (never fatal: a paused
+session prints a warning and the command runs on the files as they are), so a check right
+after an edit on the remote sees that edit. `-NoFlush` skips it. Commands run inside
+run-task's own pwsh process, in a child scope with strict mode off and
+`$ErrorActionPreference = 'Continue'`; `-Isolated` uses a separate pwsh process instead
+(same exit codes; use it when the command changes process-wide state).
 Output is UTF-8, so Chinese text survives; Windows tools may still print ANSI colour codes.
 
 ## Ad-hoc commands: `-CommandBase64`
@@ -58,7 +71,17 @@ any of those layers treat specially.
 remote/win-task.sh --cmd 'Get-ChildItem src -Recurse -Filter *.tsx | Measure-Object | % Count'
 ```
 
-which is the same as:
+A command with single quotes or several lines goes on stdin as a quoted heredoc, which
+bash passes through untouched:
+
+```bash
+remote/win-task.sh --cmd - <<'PS'
+Get-Content 'a b.txt' | Select-String "x"
+[DateTime]::Now.ToString("o")
+PS
+```
+
+Either form is the same as:
 
 ```bash
 B64=$(printf '%s' "$CMD" | base64 -w0)       # UTF-8 bytes, no line wrapping
@@ -76,7 +99,10 @@ Notes:
 - Use `printf '%s'`, not `echo`, so no trailing newline is encoded; `-w0` keeps the
   Base64 on one line (GNU coreutils).
 - Interpolate bash values before encoding: `--cmd "Get-Content -Tail 20 '$file'"`, and
-  keep single quotes out of `$file` or double them (`''`).
+  keep single quotes out of `$file` or double them (`''`). An unquoted heredoc
+  (`<<PS`) also interpolates, but then escape every PowerShell `$` as `\$`; prefer `<<'PS'`.
+- Never call `ssh` directly in a loop that reads stdin without `ssh -n`: ssh swallows
+  the rest of the input. `win-task.sh` is safe except with `--cmd -`, which reads stdin.
 - Long-running processes started with `--cmd` die when SSH disconnects. Use `dev-start`
   for anything that must keep running, or add a config task.
 

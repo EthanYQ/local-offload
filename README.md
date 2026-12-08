@@ -1,80 +1,90 @@
 # local-offload
 
+[English](README.en.md) | 简体中文
+
 让**远程 Linux 服务器上的 Claude Code** 借用**本地 Windows 工作站的独显与内存**：Vite / `tsc` / 构建在 Windows 上跑，页面与 WebGL 在 Windows 的 GPU Chrome 里验证，远程只负责编辑代码。
 
 这个仓库有两种身份：
 
 - **部署工具**：`local/`（Windows 端 PowerShell）和 `remote/`（Linux 端 bash），负责搭桥。
-- **Claude Code Skill**：仓库根目录就是 skill 目录，克隆到远程 `~/.claude/skills/local-offload` 后，Claude Code 读取 `SKILL.md` 并按其中规则把重任务交给 Windows。
+- **Claude Code Skill**：仓库根目录就是 skill 目录，克隆到 `~/.claude/skills/local-offload` 即完成安装。远程的 Claude Code 按 `SKILL.md` 把重任务交给 Windows；Windows 上的 Claude Code 用它部署和修复桥接。
 
 无合规风险，只复用成熟组件，不自建代理：Windows OpenSSH Server、SSH 反向隧道、Mutagen、Chrome DevTools Protocol、Windows 计划任务、[chrome-devtools-mcp](https://github.com/ChromeDevTools/chrome-devtools-mcp)。
 
 ## 工作原理
 
-```text
-┌──────────── 本地 Windows（独显 / Chrome / Vite） ────────────┐
-│ start-bridge.ps1                                             │
-│   ├─ Mutagen  本地项目 ◀═══ 双向同步 ═══▶ 远程项目            │
-│   └─ ssh -N -R 2222:127.0.0.1:22 -R 9222:127.0.0.1:9222      │
-│ OpenSSH Server :22   ← run-task.ps1（构建 / Vite / Chrome）   │
-│ GPU Chrome     :9222 ← 计划任务在桌面会话中启动，独立 profile   │
-│ Vite           :5173 ← 只给本机 Chrome 访问                   │
-└──────────────────────────┬───────────────────────────────────┘
-                           │ 本地主动连出的反向隧道（只绑远程 127.0.0.1）
-┌──────────────────────────▼──── 远程 Linux 2C2G ──────────────┐
-│ ssh win-local (127.0.0.1:2222) → remote/win-task.sh           │
-│ http://127.0.0.1:9222          → chrome-devtools MCP          │
-│ Claude Code + SKILL.md：禁止本机跑 vite/tsc/build，全部 offload │
-└──────────────────────────────────────────────────────────────┘
-```
+<p align="center"><img src="docs/assets/architecture.zh.svg" alt="local-offload 工作原理：Windows 通过 SSH 反向隧道把 OpenSSH 与 GPU Chrome 暴露给远程 Linux，Mutagen 双向同步项目目录" width="100%"></p>
 
 设计细节（Session 0 与显卡、进程边界、引号策略、幂等性）见 [docs/architecture.md](docs/architecture.md)。
 
 ## 快速开始
 
-顺序很重要：远程端的配置脚本要通过 Windows 建立的隧道来验证，所以先配 Windows。
+### 方式一：让 Windows 上的 Claude Code 部署（推荐）
 
-### 1. Windows（PowerShell 7；MSI 或便携版，不要用 Store 版）
+前提：Windows 已装 Git 和 Claude Code，你能用 SSH 登录远程 Linux（有没有免密都行）。
 
 ```powershell
-git clone git@github.com:EthanYQ/local-offload.git; cd local-offload
-pwsh -NoProfile -File .\local\setup-host.ps1 -Install           # 需管理员：OpenSSH Server / Mutagen / Chrome / 计划任务
-Copy-Item .\local\config.example.json .\local\config.local.json  # 填 remoteHost / remoteProjectPath / localProjectPath
-ssh <remoteHost> echo ok                                         # 必须免密：Mutagen 和隧道都依赖它
-pwsh -NoProfile -File .\local\start-bridge.ps1 -WithChrome
+git clone git@github.com:EthanYQ/local-offload.git $env:USERPROFILE\.claude\skills\local-offload
 ```
 
-参数、配置字段、密钥、日志位置：[docs/setup-windows.md](docs/setup-windows.md)。
+然后在 Windows 的 Claude Code 里说：**“用 local-offload skill 部署桥接”**。它按 [references/deploy-local.md](references/deploy-local.md) 分阶段执行：先探测两台机器的现状，一次性问齐缺少的信息和安装许可，每进入一个阶段告诉你一声，然后：
 
-### 2. 远程 Linux
+1. 写 `local/config.local.json`；
+2. 确认 Windows → 远程免密 SSH（没有密钥时给你一条命令，需要你在自己的终端输一次远程密码）；
+3. 检查远程的 git / jq / node / Claude Code，把本仓库装到远程 `~/.claude/skills/local-offload`；
+4. 一次提权（弹一次 UAC）安装 OpenSSH Server / Mutagen / Chrome、注册计划任务、授权远程公钥；
+5. 启动桥接，确认 Chrome 用的是独显；
+6. 通过 SSH 配好远程（`remote.env`、`Host win-local`、浏览器 MCP）并跑完整验证；
+7. 输出一段交接消息。你在远程 `claude` 里粘贴它，远程 Claude Code 会在自己的会话里检查浏览器 MCP。
+
+你只需要做三件 agent 做不了的事：点 UAC、必要时输一次远程密码、首次在远程登录 Claude Code。
+
+已有的 Windows 工作副本不必重新克隆，建一个目录联接即可（不需要管理员）：
+`New-Item -ItemType Junction -Path $env:USERPROFILE\.claude\skills\local-offload -Target <工作副本>`。
+
+### 方式二：手动
+
+顺序很重要：远程端的脚本要通过 Windows 建立的隧道来验证，所以先配 Windows。
+
+Windows（PowerShell 7；MSI 或便携版，不要用 Store 版）：
+
+```powershell
+cd $env:USERPROFILE\.claude\skills\local-offload
+pwsh -NoProfile -File .\local\setup-host.ps1 -Install -Elevate      # OpenSSH Server / Mutagen / Chrome / 计划任务
+pwsh -NoProfile -File .\local\init-config.ps1 -RemoteHost <别名> -RemoteProjectPath <Linux 路径> -LocalProjectPath <Windows 路径>
+ssh <remoteHost> echo ok                                           # 必须免密：Mutagen 和隧道都依赖它
+pwsh -NoProfile -File .\local\start-bridge.ps1 -WithChrome
+pwsh -NoProfile -File .\local\handoff.ps1 -Format args            # 远程 setup-ssh-alias.sh 要用的参数
+```
+
+远程 Linux：
 
 ```bash
-# 克隆到 skills 目录即完成 skill 安装；已有工作副本也可以 ln -sfn <副本> ~/.claude/skills/local-offload
 git clone git@github.com:EthanYQ/local-offload.git ~/.claude/skills/local-offload
 cd ~/.claude/skills/local-offload
-
-remote/setup-ssh-alias.sh --user <windows用户名> \
-  --pwsh 'C:\Tools\PowerShell\pwsh.exe' \
-  --run-task 'D:\path\to\local-offload\local\run-task.ps1' \
-  --remote-project /root/dev/<project> --win-project 'D:\path\to\<project>'
+remote/setup-ssh-alias.sh <上一步 handoff.ps1 -Format args 输出的参数>
 remote/setup-mcp.sh       # 全局安装 chrome-devtools-mcp（不下载浏览器）并注册到 Claude Code
-remote/verify-bridge.sh   # 隧道端口 → ssh + run-task → CDP → Mutagen 往返
+remote/verify-bridge.sh   # 隧道端口 → ssh + run-task → CDP → Mutagen 往返 → 独显
 ```
 
-如果 Windows 还没授权这台主机的公钥，`setup-ssh-alias.sh` 会打印一条在 Windows 管理员 PowerShell 中执行的命令，然后等你确认。三个脚本都可重复执行；各脚本说明见 [remote/README.md](remote/README.md)。
+如果 Windows 还没授权这台主机的公钥，`setup-ssh-alias.sh` 会打印一条在 Windows 管理员 PowerShell 中执行的命令，然后等你确认。完成后重启 Claude Code，用 `/mcp` 确认 `chrome-devtools` 已连接。
 
-完成后重启 Claude Code，用 `/mcp` 确认 `chrome-devtools` 已连接。
+每一步的参数与细节：[docs/setup-windows.md](docs/setup-windows.md)、[remote/README.md](remote/README.md)。
+
+### 随时检查状态
+
+两边各有一个只读探针，几秒钟，失败项下面给出修复命令：
+
+```bash
+pwsh -NoProfile -File .\local\probe.ps1 -Remote   # Windows：本机 + 通过 SSH 检查远程
+remote/probe.sh                                    # 远程
+```
 
 ## 日常使用
 
-Windows（远程 Claude Code 开始工作前）：
+Windows 上只有一件事：开机或重新登录后，**双击桌面上的 “local-offload bridge”**（即 `local\start-bridge.cmd`；部署时会创建这个快捷方式，也可以用 `setup-host.ps1 -DesktopShortcut` 补建）。它启动同步和隧道（独显 Chrome 由远程的 Claude Code 在需要看页面时自己拉起），成功后窗口自动关闭，失败时停住显示原因；重复双击是安全的。要停止就双击 `local\stop-bridge.cmd`。
 
-```powershell
-pwsh -NoProfile -File .\local\start-bridge.ps1 -WithChrome   # 启动
-pwsh -NoProfile -File .\local\stop-bridge.ps1 -StopChrome    # 停止
-```
-
-远程上平时直接让 Claude Code 干活，skill 会自动选用正确的命令。手动操作时：
+只有 Windows 能启动桥接：它建立的隧道是远程访问 Windows 的唯一通道。隧道通了以后，其余的维护（Chrome 启动与重启、Vite 启停、Mutagen 恢复）都由远程的 Claude Code 通过 skill 自己完成；隧道断了它会请你再双击一次。手动操作时：
 
 ```bash
 remote/verify-bridge.sh                 # 出问题先跑这个
@@ -82,26 +92,31 @@ remote/win-task.sh dev-start            # 后台启动 Vite（脱离 SSH 会话�
 remote/win-task.sh typecheck            # config.local.json 里的任务
 remote/win-task.sh --cmd 'npm install'  # 临时 PowerShell 命令，自动 Base64
 remote/win-task.sh chrome-restart       # WebGL Context Lost 时恢复
+remote/win-task.sh chrome-gpu           # WebGL 走独显时退出码 0
 ```
 
 全部任务与退出码：[references/quoting-and-tasks.md](references/quoting-and-tasks.md)。
 
-更新：两台机器各自在仓库里 `git pull`。
+更新：两台机器各自在仓库里 `git pull --ff-only`。两边必须是同一版本（远程脚本调用的是 Windows 上的 `run-task.ps1`），两个 probe 都会比对版本。
 
 ## 文档地图
 
 | 文件 | 读者 | 内容 |
 | --- | --- | --- |
-| `README.md` | 人 | 是什么、怎么装、日常命令 |
+| `README.md` / `README.en.md` | 人 | 是什么、怎么装、日常命令（中文 / 英文） |
 | `docs/setup-windows.md` | 人 | Windows 端每一步的细节与可选参数 |
 | `docs/troubleshooting.md` | 人 | 故障排查 |
 | `docs/architecture.md` | 人 | 设计说明 |
 | `remote/README.md` | 人 | 远程脚本一览 |
-| `SKILL.md` | Claude | 规则、编辑→同步→验证循环、恢复手册 |
+| `SKILL.md` | Claude | 判断本机角色；远程规则、编辑→同步→验证循环、恢复手册 |
+| `references/deploy-local.md` | Claude（Windows） | 从 Windows 端部署全流程（分阶段、先探测后执行） |
+| `references/deploy-remote.md` | Claude（远程） | 远程端收尾、MCP 冒烟测试、远程先行时如何交接 |
 | `references/quoting-and-tasks.md` | Claude（人也可查） | `run-task.ps1` 任务、参数、退出码、Base64 |
 | `references/webgl-verification.md` | Claude | Three.js / WebGL 真 GPU 验证步骤 |
 
 `references/` 只放 `SKILL.md` 按需加载的资料；给人看的文档放 `docs/`。
+
+架构图是生成的：修改 `docs/assets/gen_architecture_svg.py` 后运行 `python3 docs/assets/gen_architecture_svg.py docs/assets`，中英文两张图一起更新。
 
 ## 安全
 

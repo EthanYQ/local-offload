@@ -448,3 +448,30 @@ function Get-MutagenSessionName {
     }
     return 'local-offload-' + $hash.Substring(0, 8)
 }
+
+# Register (or re-register) the scheduled task that starts the debug Chrome in the user's
+# desktop session. Used by setup-host.ps1 and by run-task.ps1 -Task chrome-task-repair.
+# Returns the action's argument line.
+function Register-ChromeCdpTask {
+    $pwshPath = Get-PwshExecutable
+    $cdpScript = Join-Path (Get-LocalOffloadDir) 'chrome-cdp.ps1'
+    if (-not (Test-Path -LiteralPath $cdpScript)) { throw "找不到 chrome-cdp.ps1：$cdpScript" }
+
+    # conhost --headless: no console window at all. `pwsh -WindowStyle Hidden` still opens one
+    # (a Windows Terminal window when that is the default terminal) and hides it ~0.3 s later,
+    # which takes keyboard focus away from whatever the user is typing in.
+    $argument = "--headless `"$pwshPath`" -NoProfile -NonInteractive -File `"$cdpScript`" -Action start"
+    $action = New-ScheduledTaskAction -Execute (Join-Path $env:SystemRoot 'System32\conhost.exe') -Argument $argument -WorkingDirectory (Get-LocalOffloadDir)
+    # Interactive 登录类型：只在当前用户真实桌面会话中运行，避免 Session 0 失去 GPU。
+    $principal = New-ScheduledTaskPrincipal -UserId (Get-UserIdentityName) -LogonType Interactive -RunLevel Limited
+    $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew
+
+    try {
+        Register-ScheduledTask -TaskName (Get-ScheduledTaskName) -Action $action -Principal $principal `
+            -Settings $settings -Description 'LocalOffload: 在交互式桌面会话中启动带 CDP 的独立调试 Chrome（保留 GPU/WebGL 加速）。' `
+            -Force | Out-Null
+    } catch {
+        throw "注册计划任务失败：$($_.Exception.Message)`n请尝试以管理员身份运行，或手动创建任务（仅当用户登录时运行）。"
+    }
+    return $argument
+}

@@ -37,6 +37,9 @@ so `-Lines 200` and `-WaitSec 60` work; anything else must go through `--cmd`.
 | `dev-logs` | Prints the last `-Lines` lines of `local/vite.log`. | 0 |
 | `sync-status` | `mutagen sync list` for this project's session. | 0 watching / 2 conflicts / 1 paused, erroring, or no session |
 | `sync-resume` | `mutagen sync resume` + `flush` for that session, then as `sync-status`. Cannot create a missing session (that needs `start-bridge` on Windows). | as `sync-status` |
+| `sync-flush` | `mutagen sync flush` for that session (20 s timeout): edits made on the remote reach Windows now instead of at Mutagen's next 10 s rescan. | 0 synced / 1 paused, missing session, or timeout |
+| `chrome-task-repair` | Re-registers `LocalOffload-ChromeCDP` for this checkout, started through `conhost --headless` so no console flashes or takes focus. Needs no admin rights over SSH. | 0 / 1 registration failed |
+| `self-update` | `git pull --ff-only` of the Windows checkout that holds `run-task.ps1`. | 0 updated or already current / 2 local changes (lists them, touches nothing) / 1 git failed |
 
 ## Config tasks
 
@@ -49,6 +52,13 @@ The example config defines `typecheck`, `build` and `dev-start`. An unknown name
 every known task and exits 1; `win-task.sh --list` uses that and exits 0.
 
 The command's own exit code is returned (`$LASTEXITCODE`, or 1 if a cmdlet failed).
+
+Config tasks and `-CommandBase64` first run `mutagen sync flush` (never fatal: a paused
+session prints a warning and the command runs on the files as they are), so a check right
+after an edit on the remote sees that edit. `-NoFlush` skips it. Commands run inside
+run-task's own pwsh process, in a child scope with strict mode off and
+`$ErrorActionPreference = 'Continue'`; `-Isolated` uses a separate pwsh process instead
+(same exit codes; use it when the command changes process-wide state).
 Output is UTF-8, so Chinese text survives; Windows tools may still print ANSI colour codes.
 
 ## Ad-hoc commands: `-CommandBase64`

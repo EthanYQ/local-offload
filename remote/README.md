@@ -14,4 +14,4 @@
 
 环境变量覆盖：`LOCAL_OFFLOAD_ENV`（env 文件路径）、`SSH_CONFIG`（ssh 配置路径）、`NO_COLOR`、`WIN_SSH_MUX=0`（关闭 SSH 连接复用）。
 
-`win-task.sh` 第一次调用时在后台建立一条到 `win-local` 的 SSH 主连接（`ControlPersist` 10 分钟），之后的调用复用它，省掉每次的 TCP、密钥交换和 Windows 登录。主连接与调用方的输入输出完全分离，不会让 `$(...)` 卡住。
+`win-task.sh` 第一次调用时在后台建立一条到 `win-local` 的 SSH 主连接（`ControlPersist` 30 分钟），之后的调用复用它，省掉每次的 TCP、密钥交换和 Windows 登录。主连接与调用方的输入输出完全分离，不会让 `$(...)` 卡住。

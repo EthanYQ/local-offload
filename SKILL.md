@@ -57,6 +57,8 @@ returns the task's exit code (255 means SSH itself failed).
    it in front. Use `new_page` normally (it switches the tab, not the user's window).
 4. The dev server URL is `http://127.0.0.1:5173` **as seen from Windows**. Open it in the
    MCP browser; do not `curl` it from this host (the tunnel does not forward 5173).
+   Vite is also started on demand: just open or reload the page. Only when that fails with
+   `net::ERR_CONNECTION_REFUSED` run `$WIN dev-start`, then retry.
 
 ## Tasks
 
@@ -71,10 +73,17 @@ $WIN dev-stop                 # stop that Vite
 $WIN dev-logs [-Lines 200]    # tail local/vite.log
 $WIN sync-status              # Mutagen: exit 0 watching, 2 conflicts, 1 paused/broken
 $WIN sync-resume              # resume a paused session and flush once
+$WIN sync-flush               # push edits made here to Windows now (else Mutagen takes up to ~10 s)
+$WIN chrome-task-repair       # re-register the Chrome scheduled task (headless, takes no focus)
+$WIN self-update              # git pull --ff-only the Windows checkout (refuses if it has local changes)
 $WIN typecheck                # project tasks from config.local.json (also: build)
 $WIN --list                   # every task name Windows knows
 $WIN --cmd 'npm run lint -- --fix'   # ad hoc PowerShell, runs in the project root
 ```
+
+Config tasks (`typecheck`, `build`, ...) and `--cmd` flush Mutagen first, so they always see
+the edits you just made here; `--cmd '…' -NoFlush` skips that (~0.2 s) when the command
+does not read project files. `-Isolated` runs `--cmd` in its own pwsh process.
 
 Full task contract and exit codes:
 [references/quoting-and-tasks.md](references/quoting-and-tasks.md).
@@ -86,13 +95,15 @@ There are two channels to Windows, with very different costs:
 | Channel | Cost per call | Use it for |
 | --- | --- | --- |
 | Browser MCP (CDP straight through the tunnel) | ~0.1-0.5 s | everything you can see in the page: reload, console, `evaluate_script`, screenshots |
-| `$WIN` (SSH + PowerShell on Windows) | ~2-3 s fixed, before the command itself runs | starting things, type checks, builds, file operations |
+| `$WIN` (SSH + PowerShell on Windows) | ~1-1.5 s fixed (one reused SSH connection), before the command itself runs | starting things, type checks, builds, file operations |
 
 So:
 
-- **Iterate through the browser, not through `$WIN`.** Start Vite once (`$WIN dev-start`),
-  then each try is: edit → ~2 s for Mutagen + HMR → `list_console_messages` /
-  `evaluate_script` / `take_screenshot`. No `$WIN` call per iteration.
+- **Iterate through the browser, not through `$WIN`.** Each try is: edit → Mutagen + HMR
+  → `list_console_messages` / `evaluate_script` / `take_screenshot`. No `$WIN` call per
+  iteration. Mutagen picks up an edit here within ~1-8 s (it rescans fully only every
+  10 s); if the page still shows the old version, `$WIN sync-flush` and reload rather
+  than waiting.
 - **Run `$WIN typecheck` / `$WIN build` at checkpoints**, after a batch of related edits,
   not after every edit. Vite's overlay already shows syntax and import errors.
 - **One `$WIN --cmd` for several steps** (separate with `;`), never one call per step.
@@ -103,12 +114,12 @@ So:
 ## Edit → sync → verify loop
 
 1. Edit files in the project directory on this host.
-2. Wait for Mutagen: `sleep 2` is enough for a few files. After a large change (branch
-   switch, many files) check that the last file you touched has arrived:
-   `$WIN --cmd "Get-Item 'src/App.tsx' | Select-Object LastWriteTime"`.
+2. Nothing to wait for before `$WIN` checks: they flush Mutagen first. Before looking at
+   the page, give HMR a moment; if it still shows the old version, `$WIN sync-flush`.
 3. Verify on Windows:
    - types: `$WIN typecheck`; production build: `$WIN build`.
-   - running app: make sure Vite is up (`$WIN dev-start`, idempotent), then with the MCP:
+   - running app: with the MCP (Chrome: `chrome-ready.sh` first; Vite: started on
+     `ERR_CONNECTION_REFUSED` only, see rule 4):
      `list_pages` → reuse the tab on `127.0.0.1:5173` with `navigate_page` (`type: "reload"`)
      or open one with `new_page` (`url: "http://127.0.0.1:5173", timeout: 60000`; the
      first cold Vite load can exceed the 10 s default).
@@ -130,8 +141,10 @@ For 3D scenes also confirm the page renders on the real GPU before judging visua
 | `dev-start` says the port is busy but the page will not load | `$WIN dev-stop` then `$WIN dev-start`. |
 | Console shows `WebGL: CONTEXT_LOST_WEBGL`, `THREE.WebGLRenderer: Context Lost`, or the canvas goes black / MCP calls hang | `$WIN chrome-restart`, then reopen the page with `new_page`. Old `pageId`s are gone after a restart. |
 | Renderer is SwiftShader / `software: true` | Chrome was started outside the desktop session. `$WIN chrome-restart`; if it persists, tell the user (they must be logged in at the Windows desktop). |
-| `chrome-start` times out | The Windows user is not logged in interactively, or the `LocalOffload-ChromeCDP` scheduled task is missing; tell the user. |
-| Edited file not visible on Windows after ~10 s | `$WIN sync-status`. Exit 1 (paused/erroring): `$WIN sync-resume`. Exit 2 (conflicts): show the user the conflicting paths and ask which side wins. No session at all: ask for the desktop double-click. |
+| `chrome-start` times out | The Windows user is not logged in interactively, or the `LocalOffload-ChromeCDP` scheduled task is missing: `$WIN chrome-task-repair`, retry, then tell the user. |
+| User says windows lose focus while you work | `$WIN chrome-task-repair` (an old task flashes a console). Never use `bringToFront`. |
+| `probe.sh` warns `versions` (Windows checkout behind this one) | `$WIN self-update` (fast-forward only; exit 2 = Windows has local changes: tell the user, never overwrite them). If Windows is *ahead*, `git pull --ff-only` here instead. |
+| Edited file not visible on Windows after `$WIN sync-flush` | `$WIN sync-status`. Exit 1 (paused/erroring): `$WIN sync-resume`. Exit 2 (conflicts): show the user the conflicting paths and ask which side wins. No session at all: ask for the desktop double-click. |
 | `exit 255` from `WIN` | SSH failed (tunnel or key). Run `verify-bridge.sh`. |
 
 When something looks wrong, look before guessing: `remote/probe.sh` (read-only, ~5 s)

@@ -60,7 +60,7 @@ try {
     $tunnelNote = if ($tunnel -and $tunnel.pid -and (Get-Process -Id ([int]$tunnel.pid) -ErrorAction SilentlyContinue)) {
         "its reverse tunnel is running (PID $($tunnel.pid))."
     } else {
-        'its reverse tunnel is NOT running yet (start-bridge.ps1 -WithChrome).'
+        'its reverse tunnel is NOT running yet (double-click local\start-bridge.cmd on Windows).'
     }
 
     switch ($Format) {

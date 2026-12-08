@@ -473,26 +473,7 @@ function Test-AuthorizedKeys {
 # ---------------------------------------------------------------- 计划任务
 function Register-ChromeTask {
     Write-Section "计划任务 $(Get-ScheduledTaskName)"
-    $pwshPath = Get-PwshExecutable
-    $cdpScript = Join-Path $PSScriptRoot 'chrome-cdp.ps1'
-    if (-not (Test-Path -LiteralPath $cdpScript)) { throw "找不到 chrome-cdp.ps1：$cdpScript" }
-
-    # conhost --headless: no console window at all. `pwsh -WindowStyle Hidden` still opens one
-    # (a Windows Terminal window when that is the default terminal) and hides it ~0.3 s later,
-    # which takes keyboard focus away from whatever the user is typing in.
-    $argument = "--headless `"$pwshPath`" -NoProfile -NonInteractive -File `"$cdpScript`" -Action start"
-    $action = New-ScheduledTaskAction -Execute (Join-Path $env:SystemRoot 'System32\conhost.exe') -Argument $argument -WorkingDirectory (Get-LocalOffloadDir)
-    # Interactive 登录类型：只在当前用户真实桌面会话中运行，避免 Session 0 失去 GPU。
-    $principal = New-ScheduledTaskPrincipal -UserId (Get-UserIdentityName) -LogonType Interactive -RunLevel Limited
-    $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew
-
-    try {
-        Register-ScheduledTask -TaskName (Get-ScheduledTaskName) -Action $action -Principal $principal `
-            -Settings $settings -Description 'LocalOffload: 在交互式桌面会话中启动带 CDP 的独立调试 Chrome（保留 GPU/WebGL 加速）。' `
-            -Force | Out-Null
-    } catch {
-        throw "注册计划任务失败：$($_.Exception.Message)`n请尝试以管理员身份运行，或手动创建任务（仅当用户登录时运行）。"
-    }
+    $argument = Register-ChromeCdpTask
 
     $task = Get-ScheduledTask -TaskName (Get-ScheduledTaskName)
     Write-Check -Name '计划任务' -Ok $true -Detail "State=$($task.State)"

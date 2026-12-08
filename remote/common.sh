@@ -71,7 +71,7 @@ win_run_task_cmdline() {
 ssh_mux_ensure() {
   [[ "${WIN_SSH_MUX:-1}" == 1 ]] || return 0
   ssh -O check "$WIN_ALIAS" >/dev/null 2>&1 && return 0
-  ssh -f -N -M -o ControlPersist=10m "$WIN_ALIAS" </dev/null >/dev/null 2>&1 || true
+  ssh -f -N -M -o ControlPersist=30m "$WIN_ALIAS" </dev/null >/dev/null 2>&1 || true
 }
 
 # ssh options for a call to $WIN_ALIAS (empty, or disables multiplexing).

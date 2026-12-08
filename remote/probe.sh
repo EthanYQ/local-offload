@@ -86,7 +86,7 @@ for pair in "ssh:$WIN_SSH_PORT" "cdp:$CDP_PORT"; do
     add "listen-${pair%%:*}" ok "127.0.0.1:${pair#*:}"
   else
     tunnel=0
-    add "listen-${pair%%:*}" fail "nothing listens on 127.0.0.1:${pair#*:}" "the Windows side must run start-bridge.ps1 -WithChrome (ask the user)"
+    add "listen-${pair%%:*}" fail "nothing listens on 127.0.0.1:${pair#*:}" "ask the user to double-click \"local-offload bridge\" on the Windows desktop (local\\start-bridge.cmd)"
   fi
 done
 

@@ -2,11 +2,14 @@
 # Run a local/run-task.ps1 task on the Windows workstation over the reverse tunnel.
 #
 #   win-task.sh <task> [-Lines N] [-WaitSec N]   built-in or config.local.json task
-#   win-task.sh --cmd '<powershell command>'      ad-hoc command, sent as UTF-8 Base64
+#   win-task.sh --cmd '<powershell command>' [-NoFlush] [-Isolated]
+#                                                 ad-hoc command, sent as UTF-8 Base64
 #   win-task.sh --list                            print the task names Windows knows
 #
 # The exit code is run-task.ps1's exit code (255 = SSH itself failed).
-# Ad-hoc commands run in the Windows project directory (localProjectPath).
+# Ad-hoc commands run in the Windows project directory (localProjectPath). Before them and
+# before config tasks (typecheck, build...) Windows flushes Mutagen once, so they see the
+# edits just made here; -NoFlush skips that. -Isolated runs the command in its own pwsh.
 set -euo pipefail
 source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/common.sh"
 load_env
@@ -23,9 +26,16 @@ case "$1" in
     args=(-Task __list__)
     ;;
   --cmd)
-    (($# == 2)) || die "--cmd takes exactly one argument (quote the whole PowerShell command)."
+    (($# >= 2)) || die "--cmd takes one argument (quote the whole PowerShell command)."
     b64="$(printf '%s' "$2" | base64 -w0)"
     args=(-CommandBase64 "$b64")
+    shift 2
+    for a in "$@"; do
+      case "$a" in
+        -NoFlush|-Isolated) args+=("$a") ;;
+        *) die "--cmd takes one argument plus -NoFlush / -Isolated (quote the whole PowerShell command)." ;;
+      esac
+    done
     ;;
   -*)
     die "Unknown option: $1"

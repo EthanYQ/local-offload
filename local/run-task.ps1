@@ -14,6 +14,13 @@
       dev-logs        查看 vite.log 最近 N 行（-Lines）
       sync-status     查看本项目的 Mutagen 会话；Watching 退出 0，有冲突退出 2，其他退出 1
       sync-resume     恢复暂停的 Mutagen 会话并 flush 一次，然后同 sync-status
+      sync-flush      立即同步一轮（远程刚改完文件时用，比等 Mutagen 的 10 秒轮询快）
+      chrome-task-repair  重新注册 LocalOffload-ChromeCDP 计划任务（conhost --headless，不抢焦点）
+      self-update     git pull --ff-only 本仓库；有本地改动时不动，退出 2
+
+    配置任务（typecheck、build 等）和 -CommandBase64 运行前会先 flush 一次 Mutagen，
+    保证 Windows 看到远程刚做的修改；-NoFlush 跳过。临时命令默认在本进程内运行，
+    -Isolated 改为新开一个 pwsh 进程（命令会改动进程级状态时使用）。
 
     其余任务名从 config.local.json 的 tasks 表读取。临时命令用 -CommandBase64。
 
@@ -36,7 +43,13 @@ param(
     [int]$Lines = 50,
 
     [ValidateRange(1, 120)]
-    [int]$WaitSec = 20
+    [int]$WaitSec = 20,
+
+    # Skip the Mutagen flush that runs before config tasks and -CommandBase64.
+    [switch]$NoFlush,
+
+    # Run -CommandBase64 / config tasks in a separate pwsh process instead of in-process.
+    [switch]$Isolated
 )
 
 $ErrorActionPreference = 'Stop'
@@ -70,6 +83,7 @@ function Invoke-ChildCommand {
     if (-not (Test-Path -LiteralPath $WorkingDirectory)) {
         throw "工作目录不存在：$WorkingDirectory"
     }
+    if (-not $Isolated) { return (Invoke-InProcessCommand -Command $Command -WorkingDirectory $WorkingDirectory) }
     $pwsh = Get-PwshExecutable
     $wrapper = @"
 [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new(`$false)
@@ -349,6 +363,80 @@ function Show-DevLogs {
     return 0
 }
 
+# Runs the command in this process (saves a second pwsh start, ~0.5 s). The command gets a
+# clean child scope: no strict mode, errors do not stop the script. `exit N` inside it ends
+# run-task with N, which is what the caller gets anyway.
+function Invoke-InProcessCommand {
+    param([string]$Command, [string]$WorkingDirectory)
+    $block = [scriptblock]::Create($Command)
+    Push-Location -LiteralPath $WorkingDirectory
+    try {
+        $global:LASTEXITCODE = 0
+        $script:InProcessOk = $true
+        try {
+            # Same structure as the -Isolated wrapper: `& { <command> }; $ok = $?`.
+            & {
+                Set-StrictMode -Off
+                $ErrorActionPreference = 'Continue'
+                & $block
+                $script:InProcessOk = $?
+            } 2>&1 | Out-Host
+        } catch {
+            Write-Host $_
+            return 1
+        }
+        if ($null -ne $global:LASTEXITCODE -and $global:LASTEXITCODE -ne 0) { return [int]$global:LASTEXITCODE }
+        if (-not $script:InProcessOk) { return 1 }
+        return 0
+    } finally {
+        Pop-Location
+    }
+}
+
+# Push the remote's latest edits to Windows before a check runs (Mutagen's Linux side only
+# rescans every 10 s). Never fatal: a paused or missing session only prints a warning.
+function Invoke-SyncFlush {
+    param($Config, [int]$TimeoutSec = 20, [switch]$Verbose)
+    $mutagen = Get-MutagenExecutable
+    if (-not $mutagen) { if ($Verbose) { Write-Host 'Mutagen 未安装。' }; return 1 }
+    $session = Get-MutagenSessionName -LocalProjectPath $Config.localProjectPath
+    $psi = [System.Diagnostics.ProcessStartInfo]::new($mutagen)
+    foreach ($a in @('sync', 'flush', $session)) { $psi.ArgumentList.Add($a) }
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $psi.UseShellExecute = $false
+    $process = [System.Diagnostics.Process]::Start($psi)
+    $stdout = $process.StandardOutput.ReadToEndAsync()
+    $stderr = $process.StandardError.ReadToEndAsync()
+    if (-not $process.WaitForExit($TimeoutSec * 1000)) {
+        try { $process.Kill($true) } catch { }
+        Write-Host "警告：Mutagen flush 超过 $TimeoutSec 秒未完成，按当前文件继续（sync-status 查看）。"
+        return 1
+    }
+    if ($process.ExitCode -ne 0) {
+        $message = ($stderr.Result + $stdout.Result).Trim()
+        Write-Host "警告：Mutagen flush 失败，按当前文件继续：$message"
+        return 1
+    }
+    if ($Verbose) { Write-Host "已同步（会话 $session）。" }
+    return 0
+}
+
+function Update-SelfCheckout {
+    $repo = Split-Path -Parent $PSScriptRoot
+    $dirty = @(& git -C $repo status --porcelain 2>&1)
+    if ($LASTEXITCODE -ne 0) { Write-Host "git status 失败：$($dirty -join ' ')"; return 1 }
+    if ($dirty.Count -gt 0) {
+        Write-Host "$repo 有本地改动，未更新："
+        $dirty | Out-Host
+        return 2
+    }
+    & git -C $repo pull --ff-only 2>&1 | Out-Host
+    if ($LASTEXITCODE -ne 0) { return 1 }
+    & git -C $repo log --oneline -1 2>&1 | Out-Host
+    return 0
+}
+
 function Invoke-SyncTask {
     param([ValidateSet('status', 'resume')][string]$Action)
     $config = Get-RequiredConfig
@@ -381,7 +469,7 @@ function Invoke-NamedTask {
     $definition = Get-TaskDefinition -Config $Config -Name $Name
     if (-not $definition -or [string]::IsNullOrWhiteSpace($definition.command)) {
         Write-Host "未知任务：$Name"
-        Write-Host '内置任务：chrome-start, chrome-restart, chrome-status, chrome-gpu, dev-start, dev-stop, dev-logs, sync-status, sync-resume'
+        Write-Host '内置任务：chrome-start, chrome-restart, chrome-status, chrome-gpu, dev-start, dev-stop, dev-logs, sync-status, sync-resume, sync-flush, chrome-task-repair, self-update'
         $names = @($Config.tasks.PSObject.Properties.Name)
         if ($names.Count -gt 0) { Write-Host "配置任务：$($names -join ', ')" }
         Write-Host '临时命令：-CommandBase64 <base64>'
@@ -394,6 +482,7 @@ function Invoke-NamedTask {
         $Config.localProjectPath
     }
     $command = Expand-TaskCommand -Command $definition.command -Config $Config
+    if (-not $NoFlush) { [void](Invoke-SyncFlush -Config $Config) }
     Write-Host "任务: $Name"
     Write-Host "目录: $workingDirectory"
     Write-Host "命令: $command"
@@ -413,6 +502,7 @@ try {
         }
         $command = [System.Text.Encoding]::UTF8.GetString($bytes)
         if ([string]::IsNullOrWhiteSpace($command)) { throw '解码后的命令为空。' }
+        if (-not $NoFlush) { [void](Invoke-SyncFlush -Config $config) }
         exit (Invoke-ChildCommand -Command $command -WorkingDirectory $config.localProjectPath)
     }
 
@@ -427,6 +517,13 @@ try {
         'dev-logs' { exit (Show-DevLogs) }
         'sync-status' { exit (Invoke-SyncTask -Action status) }
         'sync-resume' { exit (Invoke-SyncTask -Action resume) }
+        'sync-flush' { exit (Invoke-SyncFlush -Config $config -Verbose) }
+        'self-update' { exit (Update-SelfCheckout) }
+        'chrome-task-repair' {
+            $argument = Register-ChromeCdpTask
+            Write-Host "已重新注册 $(Get-ScheduledTaskName)：conhost.exe $argument"
+            exit 0
+        }
         default { exit (Invoke-NamedTask -Name $Task -Config $config) }
     }
 } catch {

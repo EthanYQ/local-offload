@@ -90,12 +90,12 @@ ssh <remoteHost> echo ok                  # 不应再要求密码
 等价的命令行：
 
 ```powershell
-pwsh -NoProfile -File .\local\start-bridge.ps1 -WithChrome
+pwsh -NoProfile -File .\local\start-bridge.ps1
 ```
 
 1. 创建或恢复 Mutagen 会话（`two-way-resolved`，忽略 `node_modules` / `.git` / `dist` / `.claude`），等待进入 watching；
 2. 启动保活 SSH 反向隧道：远程 `127.0.0.1:<sshReversePort>` → 本机 22，远程 `127.0.0.1:<cdpPort>` → 本机 `<cdpPort>`；
-3. `-WithChrome`：通过计划任务唤醒调试 Chrome；
+3. 可选 `-WithChrome`：顺便通过计划任务拉起调试 Chrome（平时不需要，远程会按需拉起）；
 4. 从远程侧探测端口监听。
 
 其他参数：`-SkipMutagen`、`-SkipTunnel`、`-ConfigPath`。重复运行不会叠加进程。

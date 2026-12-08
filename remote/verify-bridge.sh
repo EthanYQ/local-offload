@@ -36,7 +36,7 @@ for port in "$WIN_SSH_PORT" "$CDP_PORT"; do
   if tcp_listening "$port"; then
     ok "127.0.0.1:$port is listening"
   else
-    die "127.0.0.1:$port is not listening. On Windows run: start-bridge.ps1 -WithChrome"
+    die "127.0.0.1:$port is not listening. Ask the user to double-click \"local-offload bridge\" on the Windows desktop (local\\start-bridge.cmd)."
   fi
 done
 

@@ -89,7 +89,7 @@ if (-not $task) {
     if ($arguments.IndexOf($expected, [StringComparison]::OrdinalIgnoreCase) -lt 0) {
         Add-Result 'schtask' 'fail' "points elsewhere: $arguments" "pwsh -NoProfile -File `"$setupHost`"  (re-registers it for this checkout)"
     } elseif (-not $headless) {
-        Add-Result 'schtask' 'warn' 'starts with a visible console that takes focus for a moment' "pwsh -NoProfile -File `"$setupHost`"  (re-registers it headless)"
+        Add-Result 'schtask' 'warn' 'starts with a visible console that takes focus for a moment' "pwsh -NoProfile -File `"$(Join-Path $here 'run-task.ps1')`" -Task chrome-task-repair  (remote: win-task.sh chrome-task-repair)"
     } else {
         Add-Result 'schtask' 'ok' "$($task.State), runs $expected"
     }
@@ -142,7 +142,7 @@ if ($state -and $state.pid -and (Get-Process -Id ([int]$state.pid) -ErrorAction 
     $tunnelUp = $true
     Add-Result 'tunnel' 'ok' "PID $($state.pid) -> $($state.remoteHost)"
 } else {
-    Add-Result 'tunnel' 'fail' 'reverse tunnel not running' "pwsh -NoProfile -File `"$(Join-Path $here 'start-bridge.ps1')`" -WithChrome"
+    Add-Result 'tunnel' 'fail' 'reverse tunnel not running' "double-click $(Join-Path $here 'start-bridge.cmd')  (an agent runs: pwsh -NoProfile -File `"$(Join-Path $here 'start-bridge.ps1')`")"
 }
 
 if ($mutagen -and $config -and $config.localProjectPath) {
@@ -228,7 +228,7 @@ echo __LOCAL_OFFLOAD_END__
         $listenSsh = (& $get 'listen.ssh') -eq '1'
         $listenCdp = (& $get 'listen.cdp') -eq '1'
         if ($listenSsh -and $listenCdp) { Add-Result 'remote-listen' 'ok' "127.0.0.1:$sshPort and :$cdpPort listen on the remote" }
-        else { Add-Result 'remote-listen' 'fail' "ssh port $(if ($listenSsh) { 'up' } else { 'down' }), cdp port $(if ($listenCdp) { 'up' } else { 'down' })" "pwsh -NoProfile -File `"$(Join-Path $here 'start-bridge.ps1')`" -WithChrome" }
+        else { Add-Result 'remote-listen' 'fail' "ssh port $(if ($listenSsh) { 'up' } else { 'down' }), cdp port $(if ($listenCdp) { 'up' } else { 'down' })" "double-click $(Join-Path $here 'start-bridge.cmd')  (an agent runs: pwsh -NoProfile -File `"$(Join-Path $here 'start-bridge.ps1')`")" }
 
         $towin = & $get 'towin'
         if ($towin -eq 'win-ok') { Add-Result 'remote-to-win' 'ok' "remote can ssh -p $sshPort $user@127.0.0.1" }

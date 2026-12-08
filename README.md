@@ -98,7 +98,9 @@ reasoning/probe.sh                                       # 推理端
 
 只有工作端能启动桥接：它建立的隧道是推理端访问工作端的唯一通道。隧道通了以后，其余的维护（Chrome 启动与重启、Vite 启停、Mutagen 恢复）都由推理端的 Claude Code 通过 skill 自己完成；隧道断了它会请你再双击一次。这些操作都在后台进行，不会弹出窗口或抢走焦点；调试 Chrome 被其他窗口挡住时也照常渲染。
 
-同步的范围：Mutagen 双向同步项目目录，但不同步 `node_modules`、`.git`、`dist`、`.claude`。依赖装在工作端（`reasoning/work-task.sh --cmd 'npm install'`），git 操作在推理端做。
+同步的范围：Mutagen 双向同步项目目录，但不同步 `node_modules`、`.git`、`dist`、`.claude`。依赖装在工作端（`reasoning/work-task.sh --cmd 'npm install'`）。
+
+git：两端各有自己的仓库，指向同一份（同步的）文件，所以哪一端都可以提交、切分支、推送，比如你在工作端用 SourceTree，Claude 在推理端提交。一端移动了 HEAD 之后，`reasoning/git-align.sh` 把另一端的分支和暂存区移到同一个提交，不改任何文件；历史分叉或像是有意的 reset 时它会停下来问你。两端仓库都设为 `core.autocrlf=input`（`git-align.sh --eol`），检出的换行完全相同，提交时 CRLF 转为 LF；你自己的项目也可以提交一个 `.gitattributes` 把规则固定下来。
 
 手动操作时（在推理端）：
 
@@ -113,6 +115,7 @@ PS
 reasoning/work-task.sh sync-flush            # 刚改的文件立刻同步到工作端（typecheck/build/--cmd 会自动先做）
 reasoning/work-task.sh chrome-restart        # WebGL Context Lost 时恢复
 reasoning/work-task.sh chrome-gpu            # WebGL 走独显时退出码 0
+reasoning/git-align.sh                       # 两端项目仓库对齐到同一提交（--check 只看）
 ```
 
 全部任务与退出码：[references/quoting-and-tasks.md](references/quoting-and-tasks.md)。

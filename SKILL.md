@@ -147,6 +147,27 @@ So:
 For 3D scenes also confirm the page renders on the real GPU before judging visuals:
 [references/webgl-verification.md](references/webgl-verification.md).
 
+## Git: one working tree, two repositories
+
+Each side has its own `.git`; Mutagen syncs the files but not `.git`. So a commit, branch
+switch or reset on one side leaves the other side's repository behind, and that side then
+shows the changes as uncommitted. `reasoning/git-align.sh` (in `~/.claude/skills/local-offload`)
+moves the side that is behind to the same commit and branch without touching any file.
+
+- Run git here, as usual (it is fast and native). Run `git-align.sh`:
+  - **before you commit**: the user may have committed on the working side (an IDE,
+    SourceTree); committing here first would record their changes a second time;
+  - **after every git command that moves HEAD** here: commit, switch/checkout, pull, merge,
+    rebase, reset, `stash pop`.
+- A `$WORK` result starting with `[local-offload] 两端 git HEAD 不同` means the two
+  repositories differ: run `git-align.sh` before trusting a check that depends on history.
+- Exit 2 means a decision for the user: the histories diverged, the behind side moved
+  more recently (a deliberate reset aligning would undo), or the side to move has staged
+  changes. Show them its message; never force it.
+- Both repositories use `core.autocrlf=input`, so checkouts have identical bytes and CRLF
+  becomes LF on commit. `probe.sh` warns `git-eol` when that is missing: `git-align.sh --eol`.
+- Push from either side; each side fetches `origin` itself.
+
 ## Recovery playbook
 
 | Symptom | Do this |
@@ -160,6 +181,7 @@ For 3D scenes also confirm the page renders on the real GPU before judging visua
 | User says windows lose focus while you work | `$WORK host-repair` (an old task flashes a console). Never use `bringToFront`. |
 | `probe.sh` warns `versions` (working-side checkout behind this one) | `$WORK self-update` (fast-forward only; exit 2 = the working side has uncommitted changes: tell the user, never overwrite them). If the working side is *ahead*, `git pull --ff-only` here instead. |
 | Edited file not visible on the working side after `$WORK sync-flush` | `$WORK sync-status`. Exit 1 (paused/erroring): `$WORK sync-resume`. Exit 2 (conflicts): show the user the conflicting paths and ask which side wins. No session at all: ask for the desktop double-click. |
+| `probe.sh` warns `git` (project repositories differ) | `reasoning/git-align.sh`. Exit 2: show the user its message and ask. |
 | `exit 255` from `$WORK` | SSH failed (tunnel or key). Run `verify-bridge.sh`. |
 
 When something looks wrong, look before guessing: `reasoning/probe.sh` (read-only, ~5 s)

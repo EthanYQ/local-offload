@@ -4,6 +4,33 @@ Notable changes, newest first. Each entry says what changed and what an existing
 has to do. Terms: the **working side** is the user's workstation (Windows today), the
 **reasoning side** is where Claude Code runs (a small Linux server today).
 
+## Git on both sides
+
+Each side keeps its own `.git` for the project (Mutagen syncs the files, never `.git`), so
+the user can commit on the working side (IDE, SourceTree) and Claude on the reasoning side.
+
+- New `reasoning/git-align.sh`: moves the side that is behind to the other side's commit
+  and branch (fast-forward only) without touching files. It stops with exit 2 when the
+  histories diverged, when the behind side's HEAD moved more recently (a deliberate
+  reset), or when the side to move has staged changes. `--check` only reports.
+- Commits travel over the working side's existing SSH access to the reasoning host, as
+  `refs/local-offload/{working,reasoning}/HEAD` in both repositories.
+- Line endings: `git-align.sh --eol` sets `core.autocrlf=input` in both repositories, so a
+  checkout has the same bytes on both sides and CRLF becomes LF on commit. A Windows
+  checkout with `core.autocrlf=true` used to show every CRLF file as modified on the
+  reasoning side. It also refreshes files that differed only in line endings (nothing new
+  is staged).
+- New run-task tasks `git-state`, `git-adopt`, `git-eol` (the working-side halves).
+- `work-task.sh` passes the reasoning side's HEAD to project tasks and `--cmd`; the working
+  side prints a `[local-offload] 两端 git HEAD 不同` line when the repositories differ.
+  Built-in tasks never get the extra argument, so `self-update` still works against an
+  older working side.
+- `work-task.sh` accepts `/` in task arguments (branch names).
+- `probe.sh` adds `git` (same commit on both sides) and `git-eol` checks.
+
+**Upgrade:** pull on the reasoning side, `reasoning/work-task.sh self-update`, then
+`reasoning/git-align.sh --eol` once per project.
+
 ## Working side / reasoning side names
 
 "Local" and "remote" meant opposite machines to the user and to Claude, so the project now

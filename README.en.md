@@ -98,7 +98,9 @@ On the working side there is one thing to do: after a reboot or a new logon, **d
 
 Only the working side can start the bridge: the tunnel it opens is the reasoning side's only way in. Once the tunnel is up, the rest of the maintenance (starting and restarting Chrome, starting and stopping Vite, resuming Mutagen) is done by Claude Code on the reasoning side through the skill; if the tunnel drops, it asks you to double-click again. All of this runs in the background: no window opens and nothing takes your focus, and the debug Chrome keeps rendering while other windows cover it.
 
-What is synced: Mutagen syncs the project folder both ways, except `node_modules`, `.git`, `dist` and `.claude`. Dependencies are installed on the working side (`reasoning/work-task.sh --cmd 'npm install'`), and git is used on the reasoning side.
+What is synced: Mutagen syncs the project folder both ways, except `node_modules`, `.git`, `dist` and `.claude`. Dependencies are installed on the working side (`reasoning/work-task.sh --cmd 'npm install'`).
+
+Git: each side has its own repository over the same (synced) files, so either side can commit, switch branches and push; for example you in SourceTree on the working side and Claude on the reasoning side. After one side moves HEAD, `reasoning/git-align.sh` moves the other side's branch and index to the same commit without changing any file; it stops and asks when the histories diverged or a reset looks deliberate. Both repositories use `core.autocrlf=input` (`git-align.sh --eol`), so checkouts have identical line endings and CRLF becomes LF on commit; in your own projects you can also commit a `.gitattributes` to pin the rules.
 
 By hand (on the reasoning side):
 
@@ -113,6 +115,7 @@ PS
 reasoning/work-task.sh sync-flush            # push the latest edits to the working side now (typecheck/build/--cmd do this first)
 reasoning/work-task.sh chrome-restart        # recover from WebGL context loss
 reasoning/work-task.sh chrome-gpu            # exit 0 if WebGL uses the hardware GPU
+reasoning/git-align.sh                       # put both project repositories on the same commit (--check only reports)
 ```
 
 All tasks and exit codes: [references/quoting-and-tasks.md](references/quoting-and-tasks.md).

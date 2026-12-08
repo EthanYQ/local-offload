@@ -39,6 +39,9 @@ so `-Lines 200` and `-WaitSec 60` work; anything else must go through `--cmd`.
 | `sync-resume` | `mutagen sync resume` + `flush` for that session, then as `sync-status`. Cannot create a missing session (that needs `start-bridge` on the working side). | as `sync-status` |
 | `sync-flush` | `mutagen sync flush` for that session (20 s timeout): edits made on the reasoning side reach the working side now instead of at Mutagen's next 10 s rescan. | 0 synced / 1 paused, missing session, or timeout |
 | `host-repair` | Re-registers `LocalOffload-ChromeCDP` for this checkout, started through `conhost --headless` so no console flashes or takes focus; re-creates the desktop shortcut; rewrites config keys from before the working/reasoning rename. Old name: `chrome-task-repair`. Needs no admin rights over SSH. | 0 / 1 registration failed |
+| `git-state` | Project repository: prints `HEAD=`, `BRANCH=`, `STAGED=` (0/1), `MOVED=` (unix time of the last HEAD reflog entry), `AUTOCRLF=`. With `-ReasoningHead <sha> [-Branch <name>]` that differ, first pushes its HEAD to the reasoning-side repository and fetches the given commit, as `refs/local-offload/{working,reasoning}/HEAD`. Used by `reasoning/git-align.sh`. | 0 / 1 not a repository or transfer failed |
+| `git-adopt` | `-Sha <sha> [-Branch <name>]`: moves the project repository's branch (fast-forward only), HEAD and index to that commit; files are not touched. | 0 / 2 not a fast-forward / 3 staged changes (nothing moved) / 1 error |
+| `git-eol` | Sets `core.autocrlf=input` in the project repository and refreshes files that differ from the index only in line endings (nothing new is staged). | 0 / 1 |
 | `self-update` | `git pull --ff-only` of the working-side checkout that holds `run-task.ps1`. | 0 updated or already current / 2 uncommitted changes there (lists them, touches nothing) / 1 git failed |
 
 ## Config tasks
@@ -55,7 +58,10 @@ The command's own exit code is returned (`$LASTEXITCODE`, or 1 if a cmdlet faile
 
 Config tasks and `-CommandBase64` first run `mutagen sync flush` (never fatal: a paused
 session prints a warning and the command runs on the files as they are), so a check right
-after an edit on the reasoning side sees that edit. `-NoFlush` skips it. Commands run inside
+after an edit on the reasoning side sees that edit. `-NoFlush` skips it. `work-task.sh` also
+passes `-ReasoningHead <sha>` (this side's project HEAD) to config tasks and `--cmd`; when the
+working-side repository is on another commit, the output starts with a
+`[local-offload] 两端 git HEAD 不同` line (run `reasoning/git-align.sh`). Commands run inside
 run-task's own pwsh process, in a child scope with strict mode off and
 `$ErrorActionPreference = 'Continue'`; `-Isolated` uses a separate pwsh process instead
 (same exit codes; use it when the command changes process-wide state).

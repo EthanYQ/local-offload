@@ -22,6 +22,19 @@
 4. 推理端 Claude Code 通过 `chrome-devtools` MCP（连 `127.0.0.1:9222` 的 CDP）控制该 Chrome，执行截图、控制台检查、WebGL 验证。
 5. 推理端通过 `reasoning/work-task.sh`（`ssh working-side`，即 `127.0.0.1:2222`）回连工作端的 SSH，调用 `run-task.ps1` 触发类型检查、构建、重启等任务。
 
+## git：一份工作区，两个仓库
+
+Mutagen 只同步文件，不同步 `.git`（两端同时写 `.git` 会损坏它）。所以两端各有一个仓库，指向同一份文件：工作端的你可以用 IDE / SourceTree 提交，推理端的 Claude 直接用 git。代价是一端移动 HEAD 后另一端的仓库落后，会把这些改动显示为“未提交”。
+
+`reasoning/git-align.sh` 负责让两个仓库指向同一提交：
+
+1. 两端各报告 HEAD、分支、是否有暂存改动、HEAD 最后一次移动的时间（reflog 条目的时间，而不是提交时间）。
+2. 不同时，由工作端发起传输（它本来就能 SSH 到推理端）：把自己的 HEAD 推到推理端仓库的 `refs/local-offload/working/HEAD`，再取回推理端的 HEAD 到 `refs/local-offload/reasoning/HEAD`。推理端不需要能 SSH 回工作端执行 git。
+3. 谁的 HEAD 是对方的祖先，谁就落后；落后一端用 `update-ref` + `symbolic-ref` + `git reset`（mixed）移动分支、HEAD 和暂存区。文件已经由 Mutagen 同步好，所以不碰工作区。
+4. 不猜：历史分叉、落后一端的 HEAD 反而更晚移动过（像是有意 reset，对齐会撤销它）、要移动的一端有暂存改动，都停下来（退出 2）交给用户决定。
+
+换行：Windows 上常见的 `core.autocrlf=true` 会把文件检出成 CRLF，同步到推理端后，推理端的 git 认为每个文件都被改过。两端仓库都设 `core.autocrlf=input`：检出不转换（两端字节相同），提交时 CRLF 转 LF。项目自己的 `.gitattributes`（例如 `*.cmd eol=crlf`）在两端照样生效，结果仍然一致。
+
 ## Session 0 与显卡隔离
 
 Windows 服务（包括 OpenSSH Server 的 `sshd`）运行在 Session 0。Session 0 没有交互式桌面，图形驱动通常无法提供完整硬件加速，WebGL 会回退到软件渲染。

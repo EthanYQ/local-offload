@@ -6,21 +6,34 @@
 | --- | --- | --- |
 | Windows OpenSSH Server | 接受推理端反向隧道转发的 SSH 连接 | 不启动图形程序 |
 | SSH 反向隧道 | 把推理端 `127.0.0.1:2222/9222` 转发到工作端 | 不承载项目数据 |
-| Mutagen | 工作端与推理端项目目录双向同步 | 不处理端口转发 |
+| Mutagen | 每个已配对项目一个会话，两端项目目录双向同步 | 不处理端口转发 |
 | 计划任务 `LocalOffload-ChromeCDP` | 在用户桌面会话中启动 Chrome | 不常驻、不自启 |
 | Chrome CDP | 页面渲染、WebGL、自动化调试 | 不使用日常主力 profile |
 | `run-task.ps1` | 推理端调用工作端能力的稳定入口 | 不引入自定义协议 |
-| `reasoning/work-task.sh` | 推理端对 `ssh working-side … run-task.ps1` 的封装，临时命令自动 Base64 | 不在推理端执行任何构建 |
+| `reasoning/work-task.sh` | 推理端对 `ssh working-side … run-task.ps1` 的封装，临时命令自动 Base64，带上调用方所在的项目目录 | 不在推理端执行任何构建 |
+| `reasoning/pair.sh` | 把推理端的项目目录和工作端的一个目录配对（克隆、对齐文件、登记、建会话） | 不覆盖任何一端未提交的改动 |
 | `chrome-devtools-mcp` | 推理端 Claude Code 通过 `--browserUrl http://127.0.0.1:9222` 控制工作端的 Chrome | 不在推理端下载或启动浏览器 |
 | `SKILL.md` | 约束推理端 Claude Code：禁止在推理端跑重负载，规定编辑→同步→验证流程 | 不包含部署步骤 |
 
 ## 数据流
 
 1. 推理端 Claude Code 修改推理端项目目录。
-2. Mutagen 把变更同步到工作端的 `workingProjectPath`。
+2. Mutagen 把变更同步到该项目在工作端的目录（`projects[].workingPath`）。
 3. 工作端的 Vite（`dev-start` 启动）热更新；Chrome（工作端桌面会话）加载 `http://127.0.0.1:5173`。
 4. 推理端 Claude Code 通过 `chrome-devtools` MCP（连 `127.0.0.1:9222` 的 CDP）控制该 Chrome，执行截图、控制台检查、WebGL 验证。
 5. 推理端通过 `reasoning/work-task.sh`（`ssh working-side`，即 `127.0.0.1:2222`）回连工作端的 SSH，调用 `run-task.ps1` 触发类型检查、构建、重启等任务。
+
+## 多项目与配对
+
+一个项目 = 推理端一个目录 + 工作端一个目录 + 一个 Mutagen 会话（会话名取工作端路径的哈希）。配置里只存这张表（`projects`）和两端的开发目录；`run-task.ps1` 按推理端调用方所在目录（`work-task.sh` 传 git 顶层目录）选项目，最长前缀匹配，所以在项目的任何子目录里调用都对。没有配对的目录不会落到某个“默认项目”上：项目任务退出 4，临时命令改在用户主目录运行，避免在错误的项目里构建或安装依赖。
+
+配对的难点是两边可能各有不同的文件，而 Mutagen 的 `two-way-resolved` 在第一次同步时会让工作端赢下所有冲突。所以 `pair.sh` 在建会话之前先让两边文件一致：
+
+1. 用临时索引把一端的工作区（已跟踪 + 未跟踪未忽略的文件，原始字节）记成一个以 HEAD 为父的“快照”提交，不碰真正的索引和文件。
+2. 两边快照的 tree 相同就直接配对；不同时由用户选保留哪边。让步的一端先 `stash -u`，会丢的分支头留一个备份分支，再把分支 / HEAD 移到快照的父提交，用 `read-tree -u --reset` 写入快照的文件，`reset` 回 HEAD 的索引。结果：两端提交、分支、未提交改动、未跟踪文件都相同。
+3. 被 git 忽略的文件（`.env` 等）不在快照里，第一次同步用 `two-way-safe`：两端都有且不同的文件报冲突而不是被覆盖；没有冲突再换成 `two-way-resolved`。
+
+快照提交通过工作端已有的 SSH（到推理端的 `git push/fetch`）传输，与 `git-align.sh` 交换提交的方式相同。新克隆优先从 origin 拉（不占推理端的带宽），失败时从推理端仓库克隆。
 
 ## git：一份工作区，两个仓库
 
@@ -116,5 +129,6 @@ Vite 使用 WMI 而不是普通 `Start-Process`，是因为 Windows OpenSSH 会�
 | 回连 SSH 端口 | `sshReversePort`（默认 2222） | `WORK_SSH_PORT`（`setup-ssh-alias.sh --port`） |
 | CDP 端口 | `cdpPort`（默认 9222） | `CDP_PORT`（直接编辑 `reasoning.env`） |
 | Vite 端口 | `devServerPort`（默认 5173） | `DEV_SERVER_PORT`（同上） |
-| 推理端项目目录 | `reasoningProjectPath` | `REASONING_PROJECT`（`--reasoning-project`） |
-| 工作端项目目录 | `workingProjectPath` | `WORK_PROJECT`（`--working-project`，仅作记录） |
+| 开发目录 | `workingDevRoot`、`reasoningDevRoot` | 不需要 |
+| 已配对的项目 | `projects[]`（`name`、`workingPath`、`reasoningPath`，可选 `devServerPort`、`tasks`），由 `pair.sh` 维护 | 不需要：项目按调用方所在目录选 |
+| 默认项目（在项目目录之外运行脚本时） | 第一个项目 | `REASONING_PROJECT`、`WORK_PROJECT`（`--reasoning-project`、`--working-project`） |

@@ -34,8 +34,8 @@ Run the probe and pick the path:
   1. `git clone <origin URL of $SKILL> %USERPROFILE%\.claude\skills\local-offload`
   2. open Claude Code on Windows and say: *Use the local-offload skill to deploy the
      working side. Reasoning host: `<how Windows reaches this host>`, reasoning-side
-     project: `<path>`.* Fill in what you know (`id -un`, the project path you are in) and ask the
-     user for the address and port they use to SSH here.
+     dev folder: `<path>`.* Fill in what you know (`id -un`, the parent of the project
+     folder you are in) and ask the user for the address and port they use to SSH here.
   Then stop.
 - **`versions` warns:** both sides must run the same revision. `git -C $SKILL pull --ff-only`
   if this side is behind; if the working side is behind, `$WORK self-update`.
@@ -60,7 +60,15 @@ $SKILL/reasoning/verify-bridge.sh
 
 Five checks, stops at the first failure: tunnel ports, `run-task.ps1` over
 `ssh working-side`, CDP, a Mutagen round trip both ways, hardware GPU (`chrome-gpu`).
-The recovery playbook in SKILL.md covers each failure.
+The recovery playbook in SKILL.md covers each failure. Step 4 needs a paired project: if
+it says the folder is not paired, pair it first (R2b), then re-run.
+
+## R2b. Pair the project
+
+In the project folder the user works in: `$SKILL/reasoning/pair.sh --status`, then follow
+"Projects: pair before you work" in SKILL.md (ask the user when a same-named folder already
+exists on the working side; clone when there is none). Details:
+[projects.md](projects.md).
 
 ## R3. Browser MCP smoke test
 
@@ -74,7 +82,7 @@ With the tools available:
 1. `list_pages`, then `new_page { url: "about:blank" }`, `list_pages` again for its `pageId`.
 2. `evaluate_script` with the probe from references/webgl-verification.md, section 3.
    Expect `software: false` and the working side's GPU in `renderer`.
-3. If the project has a dev server: `$WORK dev-start`, then `navigate_page` to
+3. If the project has a dev server (and `npm install` ran on the working side): `$WORK dev-start`, then `navigate_page` to
    `http://127.0.0.1:5173` with `timeout: 60000`, `list_console_messages`, and
    `take_screenshot { filePath: "/tmp/local-offload-smoke.jpeg" }`; Read the file.
 4. Close the pages you opened (`close_page`).

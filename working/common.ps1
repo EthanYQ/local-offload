@@ -45,6 +45,8 @@ function Move-LegacyLocalFiles {
                 Move-Item -LiteralPath $item.FullName -Destination $target -ErrorAction Stop
             } elseif ($item.Extension -eq '.log') {
                 Remove-Item -LiteralPath $item.FullName -Force -ErrorAction Stop   # a newer log already exists here
+            } else {
+                continue  # the same name already exists here: left in place
             }
             $moved.Add($item.Name)
         } catch { }
@@ -119,33 +121,137 @@ function Read-LocalOffloadConfig {
     } catch {
         throw "配置文件不是合法 JSON：$fullPath`n$($_.Exception.Message)"
     }
-    return [pscustomobject]@{
-        configPath        = $fullPath
-        configDir         = Split-Path -Parent $fullPath
-        # Keys before the working/reasoning rename: remoteHost, remoteProjectPath, localProjectPath.
-        reasoningHost        = [string](Get-ConfigProperty $raw 'reasoningHost' (Get-ConfigProperty $raw 'remoteHost' ''))
-        reasoningProjectPath = [string](Get-ConfigProperty $raw 'reasoningProjectPath' (Get-ConfigProperty $raw 'remoteProjectPath' ''))
-        workingProjectPath   = [string](Get-ConfigProperty $raw 'workingProjectPath' (Get-ConfigProperty $raw 'localProjectPath' ''))
-        sshReversePort    = [int](Get-ConfigProperty $raw 'sshReversePort' 2222)
-        cdpPort           = [int](Get-ConfigProperty $raw 'cdpPort' 9222)
-        devServerPort     = [int](Get-ConfigProperty $raw 'devServerPort' 5173)
-        chromePath        = [string](Get-ConfigProperty $raw 'chromePath' '')
-        chromeProfileDir  = [string](Get-ConfigProperty $raw 'chromeProfileDir' 'C:\Temp\chrome-remote-dev')
-        tasks             = Get-ConfigProperty $raw 'tasks' ([pscustomobject]@{})
+    # Keys before the working/reasoning rename: remoteHost, remoteProjectPath, localProjectPath.
+    $legacyReasoning = [string](Get-ConfigProperty $raw 'reasoningProjectPath' (Get-ConfigProperty $raw 'remoteProjectPath' ''))
+    $legacyWorking = [string](Get-ConfigProperty $raw 'workingProjectPath' (Get-ConfigProperty $raw 'localProjectPath' ''))
+    $projects = New-Object System.Collections.Generic.List[object]
+    foreach ($entry in @(Get-ConfigProperty $raw 'projects' @())) {
+        if ($null -eq $entry) { continue }
+        $workingPath = [string](Get-ConfigProperty $entry 'workingPath' '')
+        $reasoningPath = [string](Get-ConfigProperty $entry 'reasoningPath' '')
+        if (-not $workingPath -or -not $reasoningPath) { continue }
+        $name = [string](Get-ConfigProperty $entry 'name' (Split-Path -Leaf $workingPath.TrimEnd('\')))
+        $projects.Add((New-ProjectEntry $name $workingPath $reasoningPath ([int](Get-ConfigProperty $entry 'devServerPort' 0)) (Get-ConfigProperty $entry 'tasks' $null)))
     }
+    if ($projects.Count -eq 0 -and $legacyWorking -and $legacyReasoning) {
+        # Single-project config from before the project list: it becomes the first project.
+        $projects.Add((New-ProjectEntry (Split-Path -Leaf $legacyWorking.TrimEnd('\')) $legacyWorking $legacyReasoning 0 $null))
+    }
+    $first = if ($projects.Count -gt 0) { $projects[0] } else { $null }
+    $workingDevRoot = [string](Get-ConfigProperty $raw 'workingDevRoot' '')
+    if (-not $workingDevRoot -and $first) { $workingDevRoot = Split-Path -Parent $first.workingPath.TrimEnd('\') }
+    $reasoningDevRoot = [string](Get-ConfigProperty $raw 'reasoningDevRoot' '')
+    if (-not $reasoningDevRoot -and $first) { $reasoningDevRoot = ($first.reasoningPath.TrimEnd('/') -replace '/[^/]+$', '') }
+    $globalTasks = Get-ConfigProperty $raw 'tasks' ([pscustomobject]@{})
+    $devServerPort = [int](Get-ConfigProperty $raw 'devServerPort' 5173)
+    return [pscustomobject]@{
+        configPath           = $fullPath
+        configDir            = Split-Path -Parent $fullPath
+        reasoningHost        = [string](Get-ConfigProperty $raw 'reasoningHost' (Get-ConfigProperty $raw 'remoteHost' ''))
+        workingDevRoot       = $workingDevRoot
+        reasoningDevRoot     = $reasoningDevRoot
+        projects             = $projects
+        # The active project (Use-ConfigProject); the first project until one is chosen.
+        project              = if ($first) { $first.name } else { '' }
+        reasoningProjectPath = if ($first) { $first.reasoningPath } else { '' }
+        workingProjectPath   = if ($first) { $first.workingPath } else { '' }
+        sshReversePort       = [int](Get-ConfigProperty $raw 'sshReversePort' 2222)
+        cdpPort              = [int](Get-ConfigProperty $raw 'cdpPort' 9222)
+        globalDevServerPort  = $devServerPort
+        devServerPort        = if ($first -and $first.devServerPort) { $first.devServerPort } else { $devServerPort }
+        chromePath           = [string](Get-ConfigProperty $raw 'chromePath' '')
+        chromeProfileDir     = [string](Get-ConfigProperty $raw 'chromeProfileDir' 'C:\Temp\chrome-remote-dev')
+        globalTasks          = $globalTasks
+        tasks                = Merge-TaskTables $globalTasks $(if ($first) { $first.tasks } else { $null })
+    }
+}
+
+function New-ProjectEntry {
+    param([string]$Name, [string]$WorkingPath, [string]$ReasoningPath, [int]$DevServerPort = 0, $Tasks = $null)
+    return [pscustomobject]@{
+        name          = $Name
+        workingPath   = $WorkingPath.TrimEnd('\')
+        reasoningPath = $(if ($ReasoningPath -eq '/') { '/' } else { $ReasoningPath.TrimEnd('/') })
+        devServerPort = $DevServerPort
+        tasks         = $Tasks
+    }
+}
+
+function Merge-TaskTables {
+    param($Global, $Project)
+    $merged = [ordered]@{}
+    foreach ($table in @($Global, $Project)) {
+        if ($null -eq $table) { continue }
+        foreach ($property in $table.PSObject.Properties) { $merged[$property.Name] = $property.Value }
+    }
+    return [pscustomobject]$merged
+}
+
+# The project whose reasoningPath contains $ReasoningPath (longest match), or the one named
+# $Name. $null when none matches.
+function Select-ConfigProject {
+    param([Parameter(Mandatory)]$Config, [string]$Name, [string]$ReasoningPath)
+    if ($Name) {
+        return ($Config.projects | Where-Object { $_.name -eq $Name } | Select-Object -First 1)
+    }
+    if ($ReasoningPath) {
+        $path = $ReasoningPath.TrimEnd('/')
+        $best = $null
+        foreach ($project in $Config.projects) {
+            $root = $project.reasoningPath
+            if ($path -eq $root -or $path.StartsWith("$root/", [StringComparison]::Ordinal)) {
+                if (-not $best -or $root.Length -gt $best.reasoningPath.Length) { $best = $project }
+            }
+        }
+        return $best
+    }
+    return $null
+}
+
+# Make $Project the active one: paths, dev server port and task table follow it.
+function Use-ConfigProject {
+    param([Parameter(Mandatory)]$Config, [Parameter(Mandatory)]$Project)
+    $Config.project = $Project.name
+    $Config.workingProjectPath = $Project.workingPath
+    $Config.reasoningProjectPath = $Project.reasoningPath
+    $Config.devServerPort = if ($Project.devServerPort) { $Project.devServerPort } else { $Config.globalDevServerPort }
+    $Config.tasks = Merge-TaskTables $Config.globalTasks $Project.tasks
+}
+
+# Write the project list (and dev roots) back to config.local.json, keeping every other
+# field. The single-project keys from before the list are dropped once it exists.
+function Save-ConfigProjects {
+    param([Parameter(Mandatory)]$Config)
+    $raw = Get-Content -LiteralPath $Config.configPath -Raw -Encoding utf8 | ConvertFrom-Json
+    $list = @(foreach ($project in $Config.projects) {
+            $entry = [ordered]@{ name = $project.name; workingPath = $project.workingPath; reasoningPath = $project.reasoningPath }
+            if ($project.devServerPort) { $entry.devServerPort = $project.devServerPort }
+            if ($null -ne $project.tasks) { $entry.tasks = $project.tasks }
+            [pscustomobject]$entry
+        })
+    foreach ($legacy in 'reasoningProjectPath', 'workingProjectPath', 'remoteProjectPath', 'localProjectPath') {
+        $raw.PSObject.Properties.Remove($legacy)
+    }
+    foreach ($pair in @(@('workingDevRoot', $Config.workingDevRoot), @('reasoningDevRoot', $Config.reasoningDevRoot), @('projects', $list))) {
+        if ($raw.PSObject.Properties[$pair[0]]) { $raw.($pair[0]) = $pair[1] }
+        else { $raw | Add-Member -NotePropertyName $pair[0] -NotePropertyValue $pair[1] }
+    }
+    $json = ConvertTo-Json -InputObject $raw -Depth 10
+    [System.IO.File]::WriteAllText($Config.configPath, $json + "`n", [System.Text.UTF8Encoding]::new($false))
 }
 
 function Assert-BridgeConfig {
     param([Parameter(Mandatory)]$Config)
-    $missing = New-Object System.Collections.Generic.List[string]
-    if ([string]::IsNullOrWhiteSpace($Config.reasoningHost)) { $missing.Add('reasoningHost') }
-    if ([string]::IsNullOrWhiteSpace($Config.reasoningProjectPath)) { $missing.Add('reasoningProjectPath') }
-    if ([string]::IsNullOrWhiteSpace($Config.workingProjectPath)) { $missing.Add('workingProjectPath') }
-    if ($missing.Count -gt 0) {
-        throw "配置缺少字段：$($missing -join ', ')（$($Config.configPath)）"
+    if ([string]::IsNullOrWhiteSpace($Config.reasoningHost)) {
+        throw "配置缺少字段：reasoningHost（$($Config.configPath)）"
     }
-    if (-not (Test-Path -LiteralPath $Config.workingProjectPath)) {
-        throw "工作端项目目录不存在：$($Config.workingProjectPath)"
+    if ($Config.projects.Count -eq 0) {
+        Write-Host "配置里还没有项目（只建隧道，不同步）。在推理端的项目目录里运行 reasoning/pair.sh 配对。" -ForegroundColor Yellow
+    }
+    foreach ($project in $Config.projects) {
+        if (-not (Test-Path -LiteralPath $project.workingPath)) {
+            throw "工作端项目目录不存在：$($project.workingPath)（项目 $($project.name)）"
+        }
     }
 }
 
@@ -492,6 +598,73 @@ function Get-MutagenSessionName {
         $sha.Dispose()
     }
     return 'local-offload-' + $hash.Substring(0, 8)
+}
+
+# Create or resume the Mutagen session of one project and wait until it watches. Works from
+# the SSH session too: the daemon (started in the desktop session) makes the connection.
+# -SyncMode two-way-safe reports conflicts instead of resolving them (first pairing).
+function Ensure-ProjectSync {
+    param([Parameter(Mandatory)]$Config, [Parameter(Mandatory)]$Project, [string]$SyncMode = 'two-way-resolved',
+        # From the SSH session (pairing) the folder already exists, and ssh.exe can hang there.
+        [switch]$SkipRemoteMkdir)
+
+    $mutagen = Get-MutagenExecutable
+    if (-not $mutagen) {
+        throw 'Mutagen 未安装。请运行 working/setup-host.ps1 -Install，或参考 https://github.com/mutagen-io/mutagen/releases'
+    }
+    $session = Get-MutagenSessionName -WorkingProjectPath $Project.workingPath
+
+    $existingOutput = (& $mutagen sync list $session 2>&1 | Out-String)
+    $exists = ($LASTEXITCODE -eq 0)
+
+    if ($exists) {
+        Write-Host "Mutagen 会话已存在：$session"
+        if ($existingOutput -match 'Paused|paused') {
+            Write-Host '会话处于暂停状态，正在恢复 ...'
+            & $mutagen sync resume $session 2>&1 | Out-Host
+            if ($LASTEXITCODE -ne 0) { throw "恢复 Mutagen 会话失败：$session" }
+        }
+    } else {
+        $remotePath = $Project.reasoningPath.Replace("'", "'\''")
+        if (-not $SkipRemoteMkdir) {
+            Write-Host "确保推理端目录存在：$($Config.reasoningHost):$($Project.reasoningPath)"
+            & ssh -n -o BatchMode=yes -o ConnectTimeout=10 $Config.reasoningHost "mkdir -p -- '$remotePath'" 2>&1 | Out-Host
+            if ($LASTEXITCODE -ne 0) {
+                Write-Host '警告：无法预先创建推理端目录（Mutagen 可能仍会尝试创建）。' -ForegroundColor Yellow
+            }
+        }
+
+        Write-Host "创建 Mutagen 双向同步会话：$session（项目 $($Project.name)，$SyncMode）"
+        $arguments = @(
+            'sync', 'create',
+            '--name', $session,
+            "--sync-mode=$SyncMode",
+            '--ignore=node_modules',
+            '--ignore=.git',
+            '--ignore=dist',
+            '--ignore=.claude',
+            $Project.workingPath,
+            "$($Config.reasoningHost):$($Project.reasoningPath)"
+        )
+        & $mutagen @arguments 2>&1 | Out-Host
+        if ($LASTEXITCODE -ne 0) { throw "创建 Mutagen 会话失败：$session" }
+    }
+
+    $deadline = (Get-Date).AddSeconds(60)
+    $lastOutput = ''
+    while ((Get-Date) -lt $deadline) {
+        $lastOutput = (& $mutagen sync list $session 2>&1 | Out-String)
+        if ($lastOutput -match 'Watching for changes|Watching') {
+            Write-Host "Mutagen 状态：watching（会话 $session）"
+            return $session
+        }
+        if ($lastOutput -match 'Unable to connect|connection refused|Permission denied|error') { break }
+        Start-Sleep -Seconds 1
+    }
+
+    Write-Host '警告：未在 60 秒内确认 Mutagen 进入 watching 状态，当前输出如下：' -ForegroundColor Yellow
+    Write-Host $lastOutput
+    return $session
 }
 
 # Register (or re-register) the scheduled task that starts the debug Chrome in the user's

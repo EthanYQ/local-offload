@@ -65,8 +65,8 @@ function Stop-ReverseTunnel {
 
 function Stop-MutagenSync {
     param($Config, [switch]$Terminate)
-    if (-not $Config -or [string]::IsNullOrWhiteSpace($Config.workingProjectPath)) {
-        Write-Host '未找到有效配置，跳过 Mutagen。'
+    if (-not $Config -or $Config.projects.Count -eq 0) {
+        Write-Host '配置里没有项目，跳过 Mutagen。'
         return
     }
 
@@ -75,19 +75,27 @@ function Stop-MutagenSync {
         Write-Host 'Mutagen 未安装，跳过。'
         return
     }
-    $session = Get-MutagenSessionName -WorkingProjectPath $Config.workingProjectPath
+    foreach ($project in $Config.projects) {
+        Stop-ProjectSync -Mutagen $mutagen -Project $project -Terminate:$Terminate
+    }
+}
+
+function Stop-ProjectSync {
+    param($Mutagen, $Project, [switch]$Terminate)
+    $mutagen = $Mutagen
+    $session = Get-MutagenSessionName -WorkingProjectPath $Project.workingPath
 
     & $mutagen sync list $session *> $null
     if ($LASTEXITCODE -ne 0) {
-        Write-Host "Mutagen 会话不存在：$session"
+        Write-Host "Mutagen 会话不存在：$session（项目 $($Project.name)）"
         return
     }
 
     if ($Terminate) {
-        Write-Host "终止 Mutagen 会话：$session"
+        Write-Host "终止 Mutagen 会话：$session（项目 $($Project.name)）"
         & $mutagen sync terminate $session 2>&1 | Out-Host
     } else {
-        Write-Host "暂停 Mutagen 会话：$session（下次 start-bridge 会恢复）"
+        Write-Host "暂停 Mutagen 会话：$session（项目 $($Project.name)；下次 start-bridge 会恢复）"
         & $mutagen sync pause $session 2>&1 | Out-Host
     }
     if ($LASTEXITCODE -ne 0) {
@@ -111,7 +119,7 @@ function Stop-DebugChrome {
 try {
     $config = Read-LocalOffloadConfig -Path $ConfigPath -AllowMissing
     if ($config) {
-        Write-Host "桥接目标：$($config.reasoningHost) ←→ $($config.workingProjectPath)"
+        Write-Host "桥接目标：$($config.reasoningHost)，$($config.projects.Count) 个项目"
     } else {
         Write-Host '未找到 config.local.json，仅按运行状态清理。'
     }

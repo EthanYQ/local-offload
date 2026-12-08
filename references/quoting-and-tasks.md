@@ -20,9 +20,31 @@ ssh working-side "<WORK_PWSH>" -NoProfile -NonInteractive -File "<WORK_RUN_TASK>
 | `-Lines <1-5000>` | Lines of log to show (`dev-logs`, and failure output of `dev-start`). Default 50 |
 | `-WaitSec <1-120>` | How long `dev-start` waits for the port; `chrome-start` waits `max(30, WaitSec)`. Default 20 |
 | `-ConfigPath <path>` | Alternative config file (rarely needed) |
+| `-Project <name>` | Run a project task in that paired project (`work-task.sh --project <name>`) |
+| `-ReasoningPathB64 <b64url>` | The reasoning-side folder the caller is in; picks the project. `work-task.sh` passes it |
+| `-NoFlush`, `-Isolated` | Skip the Mutagen flush before config tasks and `-CommandBase64`; run the command in its own pwsh |
+| `-ReasoningHead <sha>`, `-Sha <sha>`, `-Branch <name>` | `git-state`, `git-adopt`, `project-apply`, and the HEAD check before project tasks |
+| `-WorkingPathB64`, `-CloneUrlB64`, `-Push` | `project-*` tasks (pairing, driven by `reasoning/pair.sh`) |
+| `-SyncMode two-way-resolved\|two-way-safe` | `sync-create`. Default `two-way-resolved` |
 
-`work-task.sh <task> [args…]` only forwards extra arguments made of `[-A-Za-z0-9_.:]`,
-so `-Lines 200` and `-WaitSec 60` work; anything else must go through `--cmd`.
+Paths and URLs travel as base64url without padding (`b64url` in `reasoning/common.sh`),
+because `cmd.exe` passes `[-A-Za-z0-9_]` through untouched. `work-task.sh <task> [args…]`
+only forwards extra arguments made of `[-A-Za-z0-9_.:/]`, so `-Lines 200` and
+`-WaitSec 60` work; anything else must go through `--cmd`.
+
+## Which project a task runs in
+
+Project tasks are config tasks, `-CommandBase64`, `dev-*`, `sync-*` and `git-*`. They run
+in `-Project <name>` if given, else in the paired project whose `reasoningPath` contains
+`-ReasoningPathB64` (longest match), else (an older caller that passes neither) in the
+first project of `projects`. `work-task.sh` passes `-Project` for `--project <name>` or
+`$LOCAL_OFFLOAD_PROJECT`, otherwise the git top level of the current directory (or the
+directory itself; `$LOCAL_OFFLOAD_PROJECT_DIR` overrides it).
+
+When the folder is in no paired project, project tasks print `UNPAIRED=<folder>` and a
+hint, and exit **4**; run `reasoning/pair.sh` there. `-CommandBase64` still runs, in the
+user's home folder, after the same `UNPAIRED=` line. The other tasks (`chrome-*`,
+`self-update`, `host-repair`, `projects`, `project-*`) need no project.
 
 ## Built-in tasks
 
@@ -32,24 +54,34 @@ so `-Lines 200` and `-WaitSec 60` work; anything else must go through `--cmd`.
 | `chrome-restart` | Stops only the Chrome processes using the debug `chromeProfileDir`, then `chrome-start`. The user's everyday Chrome is untouched. | as `chrome-start`; 1 if stopping failed |
 | `chrome-status` | Prints profile, executable, PIDs and `CDP : healthy` or `CDP : not available …`. | always 0: parse the text |
 | `chrome-gpu` | Opens a background `about:blank` tab over CDP, reads `WEBGL_debug_renderer_info`, closes the tab. Prints `WebGL`, `Vendor`, `Renderer`, `GPU : hardware` or `GPU : software …`. | 0 hardware / 2 SwiftShader or no WebGL / 1 CDP unreachable |
-| `dev-start` | If `devServerPort` already listens, does nothing. Otherwise launches the `dev-start` task command (default `npm run dev -- --port 5173 --host 127.0.0.1`) through WMI so it survives the SSH session, logging to `working/vite.log`, and waits up to `-WaitSec`. | 0 listening, or still compiling (process alive) / 1 process exited (prints log tail) |
+| `dev-start` | One project's dev server at a time: one started for another project is stopped first. If the project's `devServerPort` already listens, does nothing. Otherwise launches the `dev-start` task command (default `npm run dev -- --port 5173 --host 127.0.0.1`) through WMI so it survives the SSH session, logging to `working/vite.log`, and waits up to `-WaitSec`. | 0 listening, or still compiling (process alive) / 1 process exited (prints log tail) |
 | `dev-stop` | Stops the tracked process tree, then anything else on the port whose command line mentions the project path or `vite`. | 0 stopped or nothing to stop / 1 port held by an unknown process, or still listening |
 | `dev-logs` | Prints the last `-Lines` lines of `working/vite.log`. | 0 |
-| `sync-status` | `mutagen sync list` for this project's session. | 0 watching / 2 conflicts / 1 paused, erroring, or no session |
-| `sync-resume` | `mutagen sync resume` + `flush` for that session, then as `sync-status`. Cannot create a missing session (that needs `start-bridge` on the working side). | as `sync-status` |
+| `sync-status` | `mutagen sync list` for this project's session; with conflicts, also the conflicting paths (`(alpha)` = working side, `(beta)` = reasoning side). | 0 watching / 2 conflicts / 1 paused, erroring, or no session |
+| `sync-resume` | `mutagen sync resume` + `flush` for that session, then as `sync-status`. | as `sync-status` |
+| `sync-create` | Creates the project's session (replacing an existing one) with `-SyncMode`, waits for it to watch, flushes; then as `sync-status`. Works over SSH: the Mutagen daemon in the desktop session makes the connection. | as `sync-status` |
+| `sync-pause` | `mutagen sync pause` for that session. | 0 / 1 |
 | `sync-flush` | `mutagen sync flush` for that session (20 s timeout): edits made on the reasoning side reach the working side now instead of at Mutagen's next 10 s rescan. | 0 synced / 1 paused, missing session, or timeout |
 | `host-repair` | Re-registers `LocalOffload-ChromeCDP` for this checkout, started through `conhost --headless` so no console flashes or takes focus; re-creates the desktop shortcut; rewrites config keys from before the working/reasoning rename. Old name: `chrome-task-repair`. Needs no admin rights over SSH. | 0 / 1 registration failed |
 | `git-state` | Project repository: prints `HEAD=`, `BRANCH=`, `STAGED=` (0/1), `MOVED=` (unix time of the last HEAD reflog entry), `AUTOCRLF=`. With `-ReasoningHead <sha> [-Branch <name>]` that differ, first pushes its HEAD to the reasoning-side repository and fetches the given commit, as `refs/local-offload/{working,reasoning}/HEAD`. Used by `reasoning/git-align.sh`. | 0 / 1 not a repository or transfer failed |
 | `git-adopt` | `-Sha <sha> [-Branch <name>]`: moves the project repository's branch (fast-forward only), HEAD and index to that commit; files are not touched. | 0 / 2 not a fast-forward / 3 staged changes (nothing moved) / 1 error |
 | `git-eol` | Sets `core.autocrlf=input` in the project repository and refreshes files that differ from the index only in line endings (nothing new is staged). | 0 / 1 |
 | `self-update` | `git pull --ff-only` of the working-side checkout that holds `run-task.ps1`. | 0 updated or already current / 2 uncommitted changes there (lists them, touches nothing) / 1 git failed |
+| `projects` | Prints `WORKING_DEV_ROOT=`, `REASONING_DEV_ROOT=` and one `PROJECT=<name>⇥<reasoning path>⇥<working path>⇥<port>` line per project. | 0 |
+| `project-lookup` | `-ReasoningPathB64 [-WorkingPathB64]`: `PAIRED=` (project containing that folder), the candidate working-side folder (`-WorkingPathB64`, else `workingDevRoot\<folder name>`) and what it holds: `EXISTS`, `EMPTY`, `IS_GIT`, `ORIGIN`, `HEAD`, `BRANCH`, `DIRTY`, `USED_BY`, `NAME_TAKEN`. | 0 |
+| `project-clone` | `-WorkingPathB64 -ReasoningPathB64 [-CloneUrlB64]`: clones with `core.autocrlf=input` into a missing or empty folder: from the URL (origin) first, else from the reasoning-side repository over SSH (remote `reasoning`; origin is then added with the URL). | 0 / 1 |
+| `project-snapshot` | `-WorkingPathB64 [-ReasoningPathB64 -Push]`: records the folder's files (tracked and untracked, not ignored; exact bytes) as a commit whose parent is HEAD, using a temporary index. Prints `TREE=`, `SNAPSHOT=`, `HEAD=`, `BRANCH=`; `-Push` sends it to the reasoning side as `refs/local-offload/working/snapshot`. | 0 / 1 |
+| `project-apply` | `-WorkingPathB64 -ReasoningPathB64 -Sha <snapshot> [-Branch]`: fetches the reasoning side's snapshot, stashes uncommitted work (`local-offload: before pairing`), keeps a branch tip that is not an ancestor as `local-offload-backup/<branch>-<time>`, moves branch and HEAD to the snapshot's parent and writes its files. Prints `STASHED=`, `BACKUP=`. | 0 / 1 |
+| `project-add` | `-Project <name> -WorkingPathB64 -ReasoningPathB64`: adds the pair to `projects` in `config.local.json`. | 0 added or already there / 1 conflicts with another project |
+| `project-remove` | `-Project <name>`: terminates its Mutagen session and removes it from the config; both folders stay. | 0 / 1 |
 
 ## Config tasks
 
-Any other name is looked up in `tasks` in `working/config.local.json` on the working side, either
+Any other name is looked up in `tasks` in `working/config.local.json` on the working side
+(the top-level table, overridden by the project's own `tasks`), either
 `"name": "command"` or `"name": { "command": "…", "cwd": "relative/or/absolute" }`.
-The default `cwd` is `workingProjectPath`. Placeholders `{{devServerPort}}`,
-`{{workingProjectPath}}` and `{{reasoningProjectPath}}` are expanded.
+The default `cwd` is the project's working-side folder. Placeholders `{{devServerPort}}`,
+`{{workingProjectPath}}` and `{{reasoningProjectPath}}` are expanded for the project.
 
 The example config defines `typecheck`, `build` and `dev-start`. An unknown name prints
 every known task and exits 1; `work-task.sh --list` uses that and exits 0.
@@ -99,8 +131,8 @@ Notes:
 - The command is **PowerShell**, not bash: `;` separates statements, `$env:NAME` reads
   environment variables, `Test-Path`, `Get-Content -Tail`, `Select-String` replace
   `test`, `tail`, `grep`.
-- It runs in `workingProjectPath` (the working side's copy of the synced project), so relative
-  paths work.
+- It runs in the project's working-side folder (see "Which project"), so relative paths
+  work. Outside a paired project it runs in the user's home folder.
 - `work-task.sh` exits with the command's exit code; `--cmd 'exit 7'` exits 7.
 - Use `printf '%s'`, not `echo`, so no trailing newline is encoded; `-w0` keeps the
   Base64 on one line (GNU coreutils).
@@ -114,5 +146,6 @@ Notes:
 
 ## Timing
 
-Each call starts two PowerShell processes (`run-task.ps1` and its child): about 3 s
-before your command runs. Combine steps into one `--cmd` where you can.
+Each call costs about 1-1.5 s before your command runs: one reused SSH connection
+(`ControlPersist=30m`) and one pwsh start for `run-task.ps1`; commands run in that process
+unless `-Isolated`. Combine steps into one `--cmd` where you can.

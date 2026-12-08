@@ -55,7 +55,7 @@ else
 fi
 
 env_missing=()
-for name in WORK_USER WORK_PWSH WORK_RUN_TASK REASONING_PROJECT WORK_PROJECT; do
+for name in WORK_USER WORK_PWSH WORK_RUN_TASK; do
   [[ -n "${!name:-}" ]] || env_missing+=("$name")
 done
 if [[ ! -f "$LOCAL_OFFLOAD_ENV" ]]; then
@@ -63,15 +63,18 @@ if [[ ! -f "$LOCAL_OFFLOAD_ENV" ]]; then
 elif ((${#env_missing[@]})); then
   add env fail "missing ${env_missing[*]} in $LOCAL_OFFLOAD_ENV" "reasoning/setup-ssh-alias.sh --<flag> <value> (see working/handoff.ps1 -Format args)"
 else
-  add env ok "$WORK_USER@$WORK_ALIAS, project $REASONING_PROJECT"
+  add env ok "$WORK_USER@$WORK_ALIAS"
 fi
 
-if [[ -n "${REASONING_PROJECT:-}" ]]; then
-  if [[ -d "$REASONING_PROJECT" ]]; then add project ok "$REASONING_PROJECT"
-  else add project fail "$REASONING_PROJECT does not exist" "start-bridge.ps1 on the working side creates it when it starts Mutagen"; fi
+# The project checked below: the one this directory is in, else the default from reasoning.env.
+if [[ -n "${LOCAL_OFFLOAD_PROJECT_DIR:-}" ]] || git rev-parse --show-toplevel >/dev/null 2>&1; then
+  PROJECT_DIR="$(caller_project_dir)"
 else
-  add project skip "needs REASONING_PROJECT"
+  PROJECT_DIR="${REASONING_PROJECT:-}"
 fi
+if [[ -n "$PROJECT_DIR" && -d "$PROJECT_DIR" ]]; then add project info "$PROJECT_DIR"
+elif [[ -n "$PROJECT_DIR" ]]; then add project fail "$PROJECT_DIR does not exist" "run this from a project folder, or fix REASONING_PROJECT in $LOCAL_OFFLOAD_ENV"
+else add project skip "not in a project folder"; fi
 
 if grep -qxF "# >>> local-offload $WORK_ALIAS >>>" "${SSH_CONFIG:-$HOME/.ssh/config}" 2>/dev/null; then
   add ssh-alias ok "Host $WORK_ALIAS block in ${SSH_CONFIG:-$HOME/.ssh/config}"
@@ -96,7 +99,9 @@ if ((tunnel)) && [[ -n "${WORK_RUN_TASK:-}" ]] && grep -qxF "# >>> local-offload
   [[ "${SSH_CONFIG:-$HOME/.ssh/config}" == "$HOME/.ssh/config" ]] || ssh_opts=(-F "$SSH_CONFIG")
   # It runs in the working-side project directory, so plain `git` reads the project repo.
   b64="$(printf "git -C '%s' rev-parse --short HEAD 2>\$null; \"PROJ_HEAD=\$(git rev-parse -q --verify HEAD 2>\$null)\"; \"PROJ_EOL=\$(git config --get core.autocrlf 2>\$null)\"; 'run-task-ok'" "${WORK_RUN_TASK%\\*\\run-task.ps1}" | base64 -w0)"
-  out="$(timeout 30 ssh "${ssh_opts[@]}" -n "$WORK_ALIAS" "$(work_run_task_cmdline -CommandBase64 "$b64" -NoFlush)" 2>&1 | tr -d '\r')"
+  path_args=()
+  [[ -n "$PROJECT_DIR" ]] && path_args=(-ReasoningPathB64 "$(b64url "$PROJECT_DIR")")
+  out="$(timeout 30 ssh "${ssh_opts[@]}" -n "$WORK_ALIAS" "$(work_run_task_cmdline -CommandBase64 "$b64" -NoFlush "${path_args[@]}")" 2>&1 | tr -d '\r')"
   if grep -q '^run-task-ok$' <<<"$out"; then
     add working-ssh ok "ssh $WORK_ALIAS -> run-task.ps1"
     work_rev="$(grep -E '^[0-9a-f]{7,}$' <<<"$out" | head -1)"
@@ -107,9 +112,12 @@ if ((tunnel)) && [[ -n "${WORK_RUN_TASK:-}" ]] && grep -qxF "# >>> local-offload
     # The project's two git repositories (Mutagen syncs files, not .git).
     proj_head="$(sed -n 's/^PROJ_HEAD=//p' <<<"$out" | head -1)"
     proj_eol="$(sed -n 's/^PROJ_EOL=//p' <<<"$out" | head -1)"
-    if [[ -n "${REASONING_PROJECT:-}" ]] && git -C "$REASONING_PROJECT" rev-parse -q --verify HEAD >/dev/null 2>&1; then
-      r_head="$(git -C "$REASONING_PROJECT" rev-parse HEAD)"
-      r_eol="$(git -C "$REASONING_PROJECT" config --get core.autocrlf || true)"
+    if grep -q '^UNPAIRED=' <<<"$out"; then
+      add paired warn "$PROJECT_DIR is not paired with a working-side folder" "reasoning/pair.sh --status (in that folder), see references/projects.md"
+    elif [[ -n "$PROJECT_DIR" ]] && git -C "$PROJECT_DIR" rev-parse -q --verify HEAD >/dev/null 2>&1; then
+      add paired ok "$PROJECT_DIR"
+      r_head="$(git -C "$PROJECT_DIR" rev-parse HEAD)"
+      r_eol="$(git -C "$PROJECT_DIR" config --get core.autocrlf || true)"
       if [[ -z "$proj_head" ]]; then add git warn "the working-side project is not a git repository (or has no commits)" "clone it there, see references/projects.md"
       elif [[ "$proj_head" == "$r_head" ]]; then add git ok "both project repositories at ${r_head:0:12}"
       else add git warn "project repositories differ: reasoning ${r_head:0:12}, working ${proj_head:0:12}" "reasoning/git-align.sh"; fi

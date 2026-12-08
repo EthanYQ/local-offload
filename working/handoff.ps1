@@ -46,6 +46,7 @@ try {
         DEV_SERVER_PORT = [string]$config.devServerPort
         WORK_PWSH        = (Get-PwshExecutable)
         WORK_RUN_TASK    = (Join-Path (Get-LocalOffloadDir) 'run-task.ps1')
+        # The first project: a default for scripts run outside any project folder.
         REASONING_PROJECT  = $config.reasoningProjectPath
         WORK_PROJECT     = $config.workingProjectPath
     }
@@ -79,7 +80,7 @@ try {
         'text' {
             $lines = @(
                 'Use the local-offload skill: run the remote phase in references/deploy-reasoning.md.',
-                "The Windows side ($env:COMPUTERNAME) is set up; $tunnelNote",
+                "The working side ($env:COMPUTERNAME) is set up; $tunnelNote",
                 'If ~/.config/local-offload/reasoning.env is missing, write it with exactly these lines:',
                 ''
             )

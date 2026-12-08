@@ -39,7 +39,7 @@
 | 现象 | 处理 |
 | --- | --- |
 | 推理端的改动约 10 秒后仍未出现在工作端 | 推理端 `reasoning/work-task.sh sync-status`（0 正常 / 1 暂停或出错 / 2 有冲突）；暂停时 `sync-resume`。有冲突时在工作端 `mutagen sync list` 查看冲突路径 |
-| 会话一直进不了 watching | 确认 Windows 能免密 `ssh <reasoningHost>`（Mutagen 会在远端自动部署 agent），且 `reasoningProjectPath` 可写 |
+| 会话一直进不了 watching | 确认 Windows 能免密 `ssh <reasoningHost>`（Mutagen 会在远端自动部署 agent），且该项目的 `reasoningPath` 可写 |
 
 ## 焦点
 

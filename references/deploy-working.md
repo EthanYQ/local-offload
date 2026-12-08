@@ -63,24 +63,32 @@ skips the checks that go over SSH. Check ids used below are in `code`.
 3. Ask, in one question, for what is still unknown:
    - **Reasoning host** as this machine reaches it: an alias from `~/.ssh/config` (list the
      `Host` entries as options) or `user@host` plus port.
-   - **Reasoning-side project path** (absolute Linux path) and **working-side project
-     path** (Windows; offer the current working directory if it is a project).
+   - **Dev folders**, one per side: where projects live on the **working side** (Windows;
+     offer the parent of the current directory if it holds projects) and on the
+     **reasoning side** (absolute Linux path, e.g. `/root/dev` or `~/projects` expanded).
+     Projects are paired later, one at a time, by `reasoning/pair.sh` on the reasoning side:
+     it looks for a project's same-named folder under the working-side dev folder and
+     clones it there when there is none (see `references/projects.md`).
+   - Optionally a **first project** to pair now: its reasoning-side path and working-side
+     path. Skip it when the user will start from the reasoning side.
    - **Permissions** for what the probe says is missing: installing OpenSSH Server /
      Mutagen / Chrome here (winget, one UAC prompt), installing packages or Claude Code on
      the reasoning side, `npm install -g chrome-devtools-mcp` on the reasoning side.
-   - If both project directories exist and are non-empty and not obviously the same
-     project, which side is authoritative. Mutagen `two-way-resolved` merges them and
-     the working side wins conflicts; if the reasoning side should win, the user must copy
-     it over first.
+   - If a first project is given and both its folders exist with different contents,
+     which side's files to keep. Then pair it from the reasoning side with
+     `pair.sh --with '<working path>' --keep reasoning|working` after phase 6 instead of
+     passing it here: `pair.sh` stashes the other side's work instead of overwriting it.
 
 ## 1. Config
 
 ```bash
-pwsh -NoProfile -File "$SKILL/working/init-config.ps1" -ReasoningHost <alias> -ReasoningProjectPath <linux path> -WorkingProjectPath <windows path>
+pwsh -NoProfile -File "$SKILL/working/init-config.ps1" -ReasoningHost <alias> -WorkingDevRoot <windows dir> -ReasoningDevRoot <linux dir>
+# optional first project (only when its two folders hold the same files, or one is empty):
+pwsh -NoProfile -File "$SKILL/working/init-config.ps1" -ReasoningProjectPath <linux path> -WorkingProjectPath <windows path>
 ```
 
 Exit 0 complete, 2 still missing (prints `MISSING: …`), 1 invalid value. Only the fields
-you pass change.
+you pass change. A config from before the project list is rewritten as a list of one.
 
 If the reasoning side needs a port other than 22, add a `Host` alias to `%USERPROFILE%\.ssh\config`
 first (`HostName`, `User`, `Port`, `IdentityFile`) and use the alias as `reasoningHost`:
@@ -152,8 +160,9 @@ pwsh -NoProfile -File "$SKILL/working/start-bridge.ps1" -WithChrome
 pwsh -NoProfile -File "$SKILL/working/run-task.ps1" -Task chrome-gpu
 ```
 
-`start-bridge` creates or resumes the Mutagen session, starts the reverse tunnel and
-wakes the GPU Chrome; it is safe to re-run. `chrome-gpu` must print `GPU : hardware`
+`start-bridge` creates or resumes one Mutagen session per configured project (none yet is
+fine: projects are paired later), starts the reverse tunnel and wakes the GPU Chrome; it is
+safe to re-run. `chrome-gpu` must print `GPU : hardware`
 (exit 0); exit 2 means SwiftShader: the user must be at an unlocked desktop session.
 Tunnel errors are in `$SKILL/working/ssh-tunnel.err.log`; a `remote port forwarding failed`
 there means something else already holds 2222/9222 on the reasoning side (often a stale tunnel:
@@ -173,8 +182,9 @@ ssh -o BatchMode=yes <reasoningHost> "~/.claude/skills/local-offload/reasoning/v
 
 - `setup-ssh-alias.sh` says the key is not authorized: phase 4 did not add it; re-run it.
 - `verify-bridge.sh` checks tunnel ports, `run-task.ps1` over `ssh working-side`, CDP, a
-  Mutagen round trip both ways, and the hardware GPU. It stops at the first failure and
-  says which. Fix that, re-run.
+  Mutagen round trip both ways (in the first project; with no project yet it stops at
+  step 4, which is fine: pairing comes later), and the hardware GPU. It stops at the first
+  failure and says which. Fix that, re-run.
 
 ## 7. Verify and hand off
 
@@ -183,8 +193,9 @@ ssh -o BatchMode=yes <reasoningHost> "~/.claude/skills/local-offload/reasoning/v
    ```bash
    pwsh -NoProfile -File "$SKILL/working/handoff.ps1"
    ```
-3. Tell the user, in at most three lines: on the reasoning side, `cd <reasoning-side project>`,
-   run `claude` (log in if it asks; first time only), and paste the message. That agent
+3. Tell the user, in at most three lines: on the reasoning side, `cd` into a project under
+   the reasoning-side dev folder (cloning it there first if needed), run `claude` (log in
+   if it asks; first time only), and paste the message. That agent pairs the project. That agent
    checks the browser MCP from inside its session, which only it can do.
 4. Report: what was installed or changed on each machine, anything skipped, and the
    one thing to remember: after a reboot or logon, double-click **local-offload bridge**

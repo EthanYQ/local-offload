@@ -45,27 +45,30 @@ notepad .\working\config.local.json
 该文件已被 git 忽略。也可以用非交互方式生成或修改（只改传入的字段，没有变化就不写文件）：
 
 ```powershell
-pwsh -NoProfile -File .\working\init-config.ps1 -ReasoningHost my-server -ReasoningProjectPath /root/dev/app -WorkingProjectPath D:\src\app
+pwsh -NoProfile -File .\working\init-config.ps1 -ReasoningHost my-server -WorkingDevRoot D:\src -ReasoningDevRoot /root/dev
+pwsh -NoProfile -File .\working\init-config.ps1 -ReasoningProjectPath /root/dev/app -WorkingProjectPath D:\src\app   # 可选：直接登记一个项目
 pwsh -NoProfile -File .\working\init-config.ps1          # 只显示当前值；缺必填项时退出码 2 并打印 MISSING
 ```
 
-`start-bridge.ps1` 发现文件不存在时，也会在交互式终端里询问三个必填项。
+项目一般不在这里登记，而是由推理端的 `reasoning/pair.sh` 配对（它会处理两边文件不同的情况），见 [references/projects.md](../references/projects.md)。
+`start-bridge.ps1` 发现文件不存在时，也会在交互式终端里询问推理端主机和第一个项目的两个目录。
 
 推理端的 SSH 端口不是 22 时，先在工作端的 `~/.ssh/config` 里建一个 `Host` 别名，再把别名填进 `reasoningHost`：Mutagen 和隧道都原样使用 `reasoningHost`，无法携带端口。
 
 | 字段 | 必填 | 说明 |
 | --- | --- | --- |
 | `reasoningHost` | 是 | 工作端 `~/.ssh/config` 里的推理端别名，或 `user@ip` |
-| `reasoningProjectPath` | 是 | 推理端项目目录（Linux 绝对路径，不存在会自动创建） |
-| `workingProjectPath` | 是 | 工作端 项目目录（绝对路径） |
+| `workingDevRoot` | 是 | 工作端的开发目录：`pair.sh` 在这里找同名目录，没有就克隆到这里 |
+| `reasoningDevRoot` | 是 | 推理端的开发目录（Linux 绝对路径） |
+| `projects` | 否 | 已配对的项目：`{ "name", "workingPath", "reasoningPath" }`，可选 `devServerPort`、`tasks`（覆盖顶层同名任务）。由 `pair.sh` 维护；旧版的顶层 `reasoningProjectPath` / `workingProjectPath` 会被读成只有一个项目的列表 |
 | `sshReversePort` | 否 | 推理端 `127.0.0.1` 上回连工作端 22 的端口，默认 `2222` |
 | `cdpPort` | 否 | Chrome CDP 端口（工作端与推理端相同），默认 `9222` |
-| `devServerPort` | 否 | Vite 端口，默认 `5173` |
+| `devServerPort` | 否 | Vite 端口，默认 `5173`（项目可单独设置） |
 | `chromePath` | 否 | 留空自动查找 Chrome |
 | `chromeProfileDir` | 否 | 调试 Chrome 的独立数据目录，默认 `C:\Temp\chrome-remote-dev` |
 | `tasks` | 否 | 推理端可调用的任务表：`"name": "command"` 或 `"name": { "command": "…", "cwd": "…" }` |
 
-`tasks` 命令可用占位符 `{{devServerPort}}`、`{{workingProjectPath}}`、`{{reasoningProjectPath}}`。`cwd` 默认是 `workingProjectPath`。名为 `dev-start` 的任务会替换内置 Vite 启动命令。
+`tasks` 命令可用占位符 `{{devServerPort}}`、`{{workingProjectPath}}`、`{{reasoningProjectPath}}`（都指当前项目的值）。`cwd` 默认是项目的工作端目录。名为 `dev-start` 的任务会替换内置 Vite 启动命令。
 
 端口改了以后，推理端 `~/.config/local-offload/reasoning.env` 要同步修改，见 [architecture.md](architecture.md#配置的两处来源)。
 
@@ -106,7 +109,7 @@ pwsh -NoProfile -File .\working\stop-bridge.ps1 -StopChrome        # 同时停�
 pwsh -NoProfile -File .\working\stop-bridge.ps1 -TerminateMutagen  # 删除 Mutagen 会话而不是暂停
 ```
 
-隧道、Mutagen、调试 Chrome 都是长期进程；重启电脑或注销后需要再双击一次 `start-bridge.cmd`。隧道通着的时候，推理端可以自己处理其余部分：`chrome-start` / `chrome-restart`、`dev-start` / `dev-stop`、`sync-status` / `sync-resume`。
+隧道、Mutagen、调试 Chrome 都是长期进程；重启电脑或注销后需要再双击一次 `start-bridge.cmd`。隧道通着的时候，推理端可以自己处理其余部分：`chrome-start` / `chrome-restart`、`dev-start` / `dev-stop`、`sync-status` / `sync-resume` / `sync-create`，以及新项目的配对（`pair.sh`）。
 
 ## 5. 检查与交接
 

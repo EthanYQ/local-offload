@@ -103,22 +103,29 @@ if (Test-Path -LiteralPath (Join-Path $skillLink 'SKILL.md')) {
     if ($same) { Add-Result 'skill' 'ok' "$skillLink -> $repo" }
     else { Add-Result 'skill' 'warn' "$skillLink is a different copy than $repo" "keep one copy: Remove-Item '$skillLink' -Recurse; New-Item -ItemType Junction -Path '$skillLink' -Target '$repo'" }
 } else {
-    Add-Result 'skill' 'info' "not installed for Claude Code on Windows (optional: only lets Claude Code here deploy or repair the bridge; add it with New-Item -ItemType Junction -Path '$skillLink' -Target '$repo')"
+    Add-Result 'skill' 'info' "not installed for Claude Code on the working side (optional: only lets Claude Code here deploy or repair the bridge; add it with New-Item -ItemType Junction -Path '$skillLink' -Target '$repo')"
 }
 
 # ---------------------------------------------------------------- config + bridge
 if (-not $config) {
-    Add-Result 'config' 'fail' 'working/config.local.json missing' "pwsh -NoProfile -File `"$(Join-Path $here 'init-config.ps1')`" -ReasoningHost <host> -ReasoningProjectPath <linux path> -WorkingProjectPath <windows path>"
+    Add-Result 'config' 'fail' 'working/config.local.json missing' "pwsh -NoProfile -File `"$(Join-Path $here 'init-config.ps1')`" -ReasoningHost <host> -WorkingDevRoot <windows dir> -ReasoningDevRoot <linux dir>"
 } else {
     $missing = @()
     if (-not $config.reasoningHost) { $missing += 'reasoningHost' }
-    if (-not $config.reasoningProjectPath) { $missing += 'reasoningProjectPath' }
-    if (-not $config.workingProjectPath) { $missing += 'workingProjectPath' }
-    elseif (-not (Test-Path -LiteralPath $config.workingProjectPath)) { $missing += 'workingProjectPath (path does not exist)' }
+    if (-not $config.workingDevRoot -or -not (Test-Path -LiteralPath $config.workingDevRoot)) { $missing += 'workingDevRoot' }
+    if (-not $config.reasoningDevRoot) { $missing += 'reasoningDevRoot' }
+    foreach ($project in $config.projects) {
+        if (-not (Test-Path -LiteralPath $project.workingPath)) { $missing += "project $($project.name): $($project.workingPath) does not exist" }
+    }
     if ($missing.Count) {
         Add-Result 'config' 'fail' "missing: $($missing -join ', ')" "pwsh -NoProfile -File `"$(Join-Path $here 'init-config.ps1')`" -<Field> <value>"
     } else {
-        Add-Result 'config' 'ok' "$($config.reasoningHost):$($config.reasoningProjectPath) <-> $($config.workingProjectPath)"
+        Add-Result 'config' 'ok' "$($config.reasoningHost); dev folders $($config.workingDevRoot) <-> $($config.reasoningDevRoot)"
+    }
+    if ($config.projects.Count -eq 0) {
+        Add-Result 'projects' 'info' 'no project paired yet; run reasoning/pair.sh in a project folder on the reasoning side'
+    } else {
+        Add-Result 'projects' 'ok' (($config.projects | ForEach-Object { "$($_.name) ($($_.reasoningPath) <-> $($_.workingPath))" }) -join '; ')
     }
 }
 
@@ -145,20 +152,23 @@ if ($state -and $state.pid -and (Get-Process -Id ([int]$state.pid) -ErrorAction 
     Add-Result 'tunnel' 'fail' 'reverse tunnel not running' "double-click $(Join-Path $here 'start-bridge.cmd')  (an agent runs: pwsh -NoProfile -File `"$(Join-Path $here 'start-bridge.ps1')`")"
 }
 
-if ($mutagen -and $config -and $config.workingProjectPath) {
-    $session = Get-MutagenSessionName -WorkingProjectPath $config.workingProjectPath
-    $listing = (& $mutagen sync list $session 2>&1 | Out-String)
-    if ($LASTEXITCODE -ne 0) {
-        Add-Result 'sync' 'fail' "no Mutagen session $session" "pwsh -NoProfile -File `"$(Join-Path $here 'start-bridge.ps1')`""
-    } else {
+if ($mutagen -and $config -and $config.projects.Count) {
+    foreach ($project in $config.projects) {
+        $id = "sync:$($project.name)"
+        $session = Get-MutagenSessionName -WorkingProjectPath $project.workingPath
+        $listing = (& $mutagen sync list $session 2>&1 | Out-String)
+        if ($LASTEXITCODE -ne 0) {
+            Add-Result $id 'fail' "no Mutagen session $session" "run-task.ps1 -Task sync-create -Project $($project.name)  (or double-click start-bridge.cmd)"
+            continue
+        }
         $status = ([regex]::Match($listing, '(?m)^\s*Status:\s*(.+)$')).Groups[1].Value.Trim()
         $conflicts = $listing -match '(?m)^\s*Conflicts:'
-        if ($status -match 'Watching' -and -not $conflicts) { Add-Result 'sync' 'ok' "$session $status" }
-        elseif ($conflicts) { Add-Result 'sync' 'fail' "$session has conflicts" "mutagen sync list $session  (resolve, then mutagen sync flush $session)" }
-        else { Add-Result 'sync' 'fail' "$session status: $status" "pwsh -NoProfile -File `"$(Join-Path $here 'start-bridge.ps1')`"" }
+        if ($status -match 'Watching' -and -not $conflicts) { Add-Result $id 'ok' "$session $status" }
+        elseif ($conflicts) { Add-Result $id 'fail' "$session has conflicts" "mutagen sync list $session  (resolve, then mutagen sync flush $session)" }
+        else { Add-Result $id 'fail' "$session status: $status" "run-task.ps1 -Task sync-resume -Project $($project.name)" }
     }
 } else {
-    Add-Result 'sync' 'skip' 'needs mutagen and config'
+    Add-Result 'sync' 'skip' 'needs mutagen and at least one paired project'
 }
 
 $cdpPort = if ($config) { $config.cdpPort } else { 9222 }

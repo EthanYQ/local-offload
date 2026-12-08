@@ -1,7 +1,7 @@
 #Requires -Version 7.0
 <#
 .SYNOPSIS
-    启动 LocalOffload 桥接：Mutagen 双向同步 + 保活 SSH 反向隧道（22/9222）。
+    启动 LocalOffload 桥接：每个已配对项目一个 Mutagen 双向同步会话 + 保活 SSH 反向隧道（22/9222）。
 
 .EXAMPLE
     pwsh -NoProfile -File .\working\start-bridge.ps1
@@ -23,7 +23,7 @@ function New-ConfigFromPrompt {
     param([string]$TargetPath)
     if (-not $TargetPath) { $TargetPath = Join-Path (Get-LocalOffloadDir) 'config.local.json' }
     if ([Console]::IsInputRedirected) {
-        throw "缺少 $TargetPath，且当前不是交互式终端。`n请运行：pwsh -NoProfile -File `"$(Join-Path (Get-LocalOffloadDir) 'init-config.ps1')`" -ReasoningHost <host> -ReasoningProjectPath <linux path> -WorkingProjectPath <windows path>"
+        throw "缺少 $TargetPath，且当前不是交互式终端。`n请运行：pwsh -NoProfile -File `"$(Join-Path (Get-LocalOffloadDir) 'init-config.ps1')`" -ReasoningHost <host> -ReasoningProjectPath <linux path> -WorkingProjectPath <windows path> -WorkingDevRoot <windows dir> -ReasoningDevRoot <linux dir>"
     }
 
     $examplePath = Join-Path (Get-LocalOffloadDir) 'config.example.json'
@@ -43,8 +43,13 @@ function New-ConfigFromPrompt {
     $workingProjectPath = (Resolve-Path -LiteralPath $workingProjectPath).Path
 
     $template.reasoningHost = $reasoningHost
-    $template.reasoningProjectPath = $reasoningProjectPath
-    $template.workingProjectPath = $workingProjectPath
+    $template.workingDevRoot = Split-Path -Parent $workingProjectPath
+    $template.reasoningDevRoot = ($reasoningProjectPath.TrimEnd('/') -replace '/[^/]+$', '')
+    $template.projects = @([pscustomobject]@{
+            name          = Split-Path -Leaf $workingProjectPath
+            workingPath   = $workingProjectPath
+            reasoningPath = $reasoningProjectPath.TrimEnd('/')
+        })
 
     $directory = Split-Path -Parent $TargetPath
     if ($directory -and -not (Test-Path -LiteralPath $directory)) {
@@ -54,66 +59,6 @@ function New-ConfigFromPrompt {
     [System.IO.File]::WriteAllText($TargetPath, $json, [System.Text.UTF8Encoding]::new($false))
     Write-Host "已生成配置：$TargetPath"
     Write-Host '如需调整端口、Chrome 路径或任务表，请编辑该文件后重新运行。'
-}
-
-function Ensure-MutagenSession {
-    param([Parameter(Mandatory)]$Config)
-
-    $mutagen = Get-MutagenExecutable
-    if (-not $mutagen) {
-        throw 'Mutagen 未安装。请运行 working/setup-host.ps1 -Install，或参考 https://github.com/mutagen-io/mutagen/releases'
-    }
-    $session = Get-MutagenSessionName -WorkingProjectPath $Config.workingProjectPath
-
-    $existingOutput = (& $mutagen sync list $session 2>&1 | Out-String)
-    $exists = ($LASTEXITCODE -eq 0)
-
-    if ($exists) {
-        Write-Host "Mutagen 会话已存在：$session"
-        if ($existingOutput -match 'Paused|paused') {
-            Write-Host '会话处于暂停状态，正在恢复 ...'
-            & $mutagen sync resume $session 2>&1 | Out-Host
-            if ($LASTEXITCODE -ne 0) { throw "恢复 Mutagen 会话失败：$session" }
-        }
-    } else {
-        $remotePath = $Config.reasoningProjectPath.Replace("'", "'\''")
-        Write-Host "确保推理端目录存在：$($Config.reasoningHost):$($Config.reasoningProjectPath)"
-        & ssh -n -o BatchMode=yes -o ConnectTimeout=10 $Config.reasoningHost "mkdir -p -- '$remotePath'" 2>&1 | Out-Host
-        if ($LASTEXITCODE -ne 0) {
-            Write-Host '警告：无法预先创建推理端目录（Mutagen 可能仍会尝试创建）。' -ForegroundColor Yellow
-        }
-
-        Write-Host "创建 Mutagen 双向同步会话：$session"
-        $arguments = @(
-            'sync', 'create',
-            '--name', $session,
-            '--sync-mode=two-way-resolved',
-            '--ignore=node_modules',
-            '--ignore=.git',
-            '--ignore=dist',
-            '--ignore=.claude',
-            $Config.workingProjectPath,
-            "$($Config.reasoningHost):$($Config.reasoningProjectPath)"
-        )
-        & $mutagen @arguments 2>&1 | Out-Host
-        if ($LASTEXITCODE -ne 0) { throw "创建 Mutagen 会话失败：$session" }
-    }
-
-    $deadline = (Get-Date).AddSeconds(60)
-    $lastOutput = ''
-    while ((Get-Date) -lt $deadline) {
-        $lastOutput = (& $mutagen sync list $session 2>&1 | Out-String)
-        if ($lastOutput -match 'Watching for changes|Watching') {
-            Write-Host "Mutagen 状态：watching（会话 $session）"
-            return $session
-        }
-        if ($lastOutput -match 'Unable to connect|connection refused|Permission denied|error') { break }
-        Start-Sleep -Seconds 1
-    }
-
-    Write-Host '警告：未在 60 秒内确认 Mutagen 进入 watching 状态，当前输出如下：' -ForegroundColor Yellow
-    Write-Host $lastOutput
-    return $session
 }
 
 function Start-ReverseTunnel {
@@ -239,13 +184,16 @@ try {
     Write-Host ''
     Write-Host '=== LocalOffload 桥接启动 ===' -ForegroundColor Cyan
     Write-Host "推理端主机 : $($config.reasoningHost)"
-    Write-Host "工作端项目 : $($config.workingProjectPath)"
-    Write-Host "推理端项目 : $($config.reasoningProjectPath)"
+    foreach ($project in $config.projects) {
+        Write-Host "项目       : $($project.name)  $($project.workingPath) <-> $($project.reasoningPath)"
+    }
     Write-Host ''
 
-    $session = $null
+    $sessions = @()
     if (-not $SkipMutagen) {
-        $session = Ensure-MutagenSession -Config $config
+        foreach ($project in $config.projects) {
+            $sessions += Ensure-ProjectSync -Config $config -Project $project
+        }
     }
 
     if (-not $SkipTunnel) {
@@ -262,7 +210,7 @@ try {
 
     Write-Host ''
     Write-Host '桥接已就绪。' -ForegroundColor Green
-    if ($session) { Write-Host "  Mutagen 会话：$session" }
+    if ($sessions) { Write-Host "  Mutagen 会话：$($sessions -join ', ')" }
     Write-Host '  推理端首次配置所需的参数与交接消息：'
     Write-Host "    pwsh -NoProfile -File `"$(Join-Path (Get-LocalOffloadDir) 'handoff.ps1')`""
     if (-not $chromeReady) {

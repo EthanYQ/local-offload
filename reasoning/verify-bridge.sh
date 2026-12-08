@@ -6,12 +6,13 @@
 #   1. TCP listeners on 127.0.0.1:$WORK_SSH_PORT (SSH) and :$CDP_PORT (CDP)
 #   2. ssh working-side -> run-task.ps1 -Task chrome-status (chrome-start if CDP is down)
 #   3. curl /json/version through the tunnel
-#   4. Mutagen round trip: reasoning -> working side, working -> reasoning side, delete -> working side
+#   4. Mutagen round trip: reasoning -> working side, working -> reasoning side, delete -> working side,
+#      in the paired project of the current directory (else REASONING_PROJECT from reasoning.env)
 #   5. chrome-gpu: WebGL in the debug Chrome renders on the hardware GPU, not SwiftShader
 set -euo pipefail
 source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/common.sh"
 load_env
-require_env WORK_ALIAS WORK_PWSH WORK_RUN_TASK REASONING_PROJECT
+require_env WORK_ALIAS WORK_PWSH WORK_RUN_TASK
 
 WAKE=1
 GPU=1
@@ -21,13 +22,21 @@ while (($#)); do
     --no-wake) WAKE=0; shift ;;
     --no-gpu) GPU=0; shift ;;
     --sync-timeout) SYNC_TIMEOUT="$2"; shift 2 ;;
-    -h|--help) sed -n '2,11s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"; exit 0 ;;
+    -h|--help) sed -n '2,12s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"; exit 0 ;;
     *) die "Unknown argument: $1" ;;
   esac
 done
 [[ "$SYNC_TIMEOUT" =~ ^[0-9]+$ ]] || die "--sync-timeout must be a number of seconds."
 
 WORK_TASK="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/work-task.sh"
+
+# The project for step 4: the one this directory is in, else the default from reasoning.env.
+if [[ -n "${LOCAL_OFFLOAD_PROJECT_DIR:-}" ]] || git rev-parse --show-toplevel >/dev/null 2>&1; then
+  PROJECT_DIR="$(caller_project_dir)"
+else
+  PROJECT_DIR="${REASONING_PROJECT:-$(pwd -P)}"
+fi
+export LOCAL_OFFLOAD_PROJECT_DIR="$PROJECT_DIR"
 started=$SECONDS
 
 # ------------------------------------------------------------------ 1
@@ -67,13 +76,15 @@ fi
 ok "Browser: $(jq -r '.Browser' <<<"$version" 2>/dev/null || grep -o '"Browser"[^,]*' <<<"$version")"
 
 # ------------------------------------------------------------------ 4
-echo "== 4/5 Mutagen sync ($REASONING_PROJECT)"
-[[ -d "$REASONING_PROJECT" ]] || die "REASONING_PROJECT $REASONING_PROJECT does not exist."
+echo "== 4/5 Mutagen sync ($PROJECT_DIR)"
+[[ -d "$PROJECT_DIR" ]] || die "$PROJECT_DIR does not exist."
+set +e; "$WORK_TASK" sync-status >/dev/null 2>&1; code=$?; set -e
+((code != 4)) || die "$PROJECT_DIR is not a paired project. Run reasoning/pair.sh there, or run this from a paired project's folder."
 token="$(date +%s)-$$-$RANDOM"
 up=".local-offload-probe-up-$token.txt"
 down=".local-offload-probe-down-$token.txt"
 cleanup() {
-  rm -f "$REASONING_PROJECT/$up" "$REASONING_PROJECT/$down"
+  rm -f "$PROJECT_DIR/$up" "$PROJECT_DIR/$down"
 }
 trap cleanup EXIT
 
@@ -99,7 +110,7 @@ Write-Output 'SYNC-TIMEOUT'; exit 3"
 }
 
 t0=$SECONDS
-printf '%s\n' "$token" >"$REASONING_PROJECT/$up"
+printf '%s\n' "$token" >"$PROJECT_DIR/$up"
 work_wait present "$up" "$token" || die "Reasoning -> working side: $up did not arrive within ${SYNC_TIMEOUT}s. Check 'mutagen sync list' on the working side."
 ok "Reasoning -> working side in ~$((SECONDS - t0))s"
 
@@ -107,7 +118,7 @@ t0=$SECONDS
 "$WORK_TASK" --cmd "Set-Content -NoNewline -Encoding utf8NoBOM -LiteralPath '$down' -Value '$token'" >/dev/null 2>&1 \
   || die "Could not write $down on the working side."
 deadline=$((SECONDS + SYNC_TIMEOUT))
-until [[ -f "$REASONING_PROJECT/$down" && "$(cat "$REASONING_PROJECT/$down" 2>/dev/null)" == "$token" ]]; do
+until [[ -f "$PROJECT_DIR/$down" && "$(cat "$PROJECT_DIR/$down" 2>/dev/null)" == "$token" ]]; do
   ((SECONDS < deadline)) || die "Working -> reasoning side: $down did not arrive within ${SYNC_TIMEOUT}s."
   sleep 0.25
 done

@@ -4,6 +4,52 @@ Notable changes, newest first. Each entry says what changed and what an existing
 has to do. Terms: the **working side** is the user's workstation (Windows today), the
 **reasoning side** is where Claude Code runs (a small Linux server today).
 
+## Several projects, and pairing
+
+The bridge used to serve one project, fixed at deployment. It now serves any number, each
+a folder on the reasoning side paired with a folder on the working side.
+
+- Config (`working/config.local.json`): `workingDevRoot` and `reasoningDevRoot` (where
+  projects live on each side) and `projects`, a list of `{ name, workingPath,
+  reasoningPath }` with optional per-project `devServerPort` and `tasks` (merged over the
+  top-level `tasks`). A config with the old top-level `reasoningProjectPath` /
+  `workingProjectPath` is read as a one-project list; `init-config.ps1` (and therefore
+  `host-repair`) rewrites it, and takes `-WorkingDevRoot` / `-ReasoningDevRoot`.
+- Deployment asks for the two dev folders; a first project is optional.
+- New `reasoning/pair.sh`: `--status` (0 paired, 10 a same-named folder exists under the
+  working-side dev folder, 11 none), `--clone` (from origin, else from the reasoning-side
+  repository; the clone then gets this side's branch and uncommitted files), `--with
+  <path>`, and `--keep reasoning|working` when both folders hold different files. The side
+  that gives way has its uncommitted work stashed (`local-offload: before pairing`) and a
+  branch tip that would be lost kept as `local-offload-backup/<branch>-<time>`. The first
+  sync runs in Mutagen `two-way-safe` mode, so a git-ignored file that differs on both sides
+  (`.env`) is reported (exit 13) instead of overwritten; then the session switches to
+  `two-way-resolved`.
+- SKILL.md: at the start of a task in a project folder, `pair.sh --status`; ask the user
+  when a same-named folder exists, clone (and say so) when none does.
+- `work-task.sh` passes the caller's folder (git top level of the current directory), so
+  project tasks run in that project; `--project <name>` / `$LOCAL_OFFLOAD_PROJECT` pick
+  one by name. A folder in no paired project makes project tasks exit 4 with
+  `UNPAIRED=<folder>`; `--cmd` then runs in the user's home folder. `git-align.sh`,
+  `probe.sh` and `verify-bridge.sh` use the current folder's project too.
+- New run-task tasks: `projects`, `project-lookup`, `project-clone`, `project-snapshot`,
+  `project-apply`, `project-add`, `project-remove`, `sync-create` (sessions can now be
+  created from the reasoning side: the Mutagen daemon in the desktop session makes the
+  connection), `sync-pause`. `sync-status` names the conflicting files.
+- `start-bridge.ps1` and `stop-bridge.ps1` handle every project's session; the working-side
+  probe reports `projects` and one `sync:<name>` check per project. A bridge with no
+  project yet still opens the tunnel.
+- One project's dev server at a time: `dev-start` in another project stops the previous
+  one (they share `vite.log` and usually the port).
+- `REASONING_PROJECT` / `WORK_PROJECT` in `reasoning.env` are now only the default for
+  scripts run outside a project folder.
+
+**Upgrade:** pull on the reasoning side, `reasoning/work-task.sh self-update`, then
+`reasoning/work-task.sh host-repair` (rewrites the config as a project list). Check the dev
+folders it guessed (the parents of the existing project) with `reasoning/work-task.sh
+projects`; change them with `init-config.ps1 -WorkingDevRoot … -ReasoningDevRoot …` on the
+working side.
+
 ## Git on both sides
 
 Each side keeps its own `.git` for the project (Mutagen syncs the files, never `.git`), so

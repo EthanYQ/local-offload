@@ -15,6 +15,8 @@
       sync-status     查看本项目的 Mutagen 会话；Watching 退出 0，有冲突退出 2，其他退出 1
       sync-resume     恢复暂停的 Mutagen 会话并 flush 一次，然后同 sync-status
       sync-flush      立即同步一轮（推理端刚改完文件时用，比等 Mutagen 的 10 秒轮询快）
+      sync-create     （重新）创建本项目的 Mutagen 会话，-SyncMode two-way-resolved|two-way-safe
+      sync-pause      暂停本项目的 Mutagen 会话
       host-repair     把计划任务（conhost --headless，不抢焦点）和桌面快捷方式重新指向本仓库；
                       改名前的配置键一并改写。chrome-task-repair 是它的旧名
       self-update     git pull --ff-only 本仓库；有未提交的改动时不动，退出 2
@@ -25,11 +27,30 @@
       git-eol         项目仓库设 core.autocrlf=input：检出不转换换行，提交时 CRLF 转 LF，
                       两端检出的字节相同
 
+    项目（多项目与配对，见 references/projects.md；参数里的路径和 URL 用 base64url 传递）：
+      projects        列出已配对的项目和两端的开发目录
+      project-lookup  -ReasoningPathB64 [-WorkingPathB64]：该推理端目录是否已配对；工作端候选
+                      目录（默认 workingDevRoot\<同名>）是否存在、是否 git 仓库、origin、HEAD、
+                      分支、有无未提交改动（key=value）
+      project-clone   -WorkingPathB64 -ReasoningPathB64 [-CloneUrlB64]：克隆到工作端候选目录
+                      （先试 origin，失败再从推理端仓库克隆），core.autocrlf=input
+      project-snapshot -WorkingPathB64 [-ReasoningPathB64 -Push]：把工作区（含未跟踪、未忽略的
+                      文件）记成一个提交，不动工作区和暂存区；-Push 推到推理端仓库
+      project-apply   -WorkingPathB64 -ReasoningPathB64 -Sha <推理端快照提交> [-Branch]：工作端
+                      改成推理端的状态。先 stash 未提交的改动，被覆盖的分支留备份分支
+      project-add     -Project <name> -WorkingPathB64 -ReasoningPathB64：登记到 config.local.json
+      project-remove  -Project <name>：结束该项目的 Mutagen 会话并从配置删除（两端目录保留）
+
+    项目任务（配置任务、临时命令、dev-*、sync-*、git-*）在哪个项目里运行：-Project <name>，
+    否则是 -ReasoningPathB64（推理端调用方所在目录）所在的项目，都没给时是第一个项目。
+    给了目录却没有配对的项目时打印 UNPAIRED=<目录> 并退出 4；临时命令则改在用户主目录运行。
+
     配置任务（typecheck、build 等）和 -CommandBase64 运行前会先 flush 一次 Mutagen，
     保证工作端看到推理端刚做的修改；-NoFlush 跳过。临时命令默认在本进程内运行，
     -Isolated 改为新开一个 pwsh 进程（命令会改动进程级状态时使用）。
 
-    其余任务名从 config.local.json 的 tasks 表读取。临时命令用 -CommandBase64。
+    其余任务名从 config.local.json 的 tasks 表（全局，加上项目自己的 tasks）读取。
+    临时命令用 -CommandBase64。
 
 .EXAMPLE
     pwsh -NoProfile -File .\working\run-task.ps1 -Task chrome-start
@@ -61,22 +82,62 @@ param(
     # git-state / git-adopt, and the HEAD check before project tasks (see reasoning/git-align.sh).
     [ValidatePattern('^([0-9a-f]{40})?$')][string]$ReasoningHead = '',
     [ValidatePattern('^[0-9a-f]{40}$')][string]$Sha,
-    [ValidatePattern('^[A-Za-z0-9._/-]*$')][string]$Branch = ''
+    [ValidatePattern('^[A-Za-z0-9._/-]*$')][string]$Branch = '',
+
+    # The project a project task runs in, by name or by the reasoning-side directory the caller
+    # is in (reasoning/work-task.sh passes it). Paths and URLs travel as base64url: cmd.exe
+    # passes them through untouched.
+    [ValidatePattern('^[A-Za-z0-9._-]*$')][string]$Project = '',
+    [ValidatePattern('^[A-Za-z0-9_-]*$')][string]$ReasoningPathB64 = '',
+    [ValidatePattern('^[A-Za-z0-9_-]*$')][string]$WorkingPathB64 = '',
+    [ValidatePattern('^[A-Za-z0-9_-]*$')][string]$CloneUrlB64 = '',
+    [ValidateSet('two-way-resolved', 'two-way-safe')][string]$SyncMode = 'two-way-resolved',
+    [switch]$Push
 )
 
 $ErrorActionPreference = 'Stop'
+$script:Config = $null
 . (Join-Path $PSScriptRoot 'common.ps1')
 Initialize-Utf8Console
 
+# The config, read once; for project tasks main() has already made the task's project active.
 function Get-RequiredConfig {
-    $config = Read-LocalOffloadConfig -Path $ConfigPath
-    if ([string]::IsNullOrWhiteSpace($config.workingProjectPath)) {
-        throw 'config.local.json 缺少 workingProjectPath。'
+    if (-not $script:Config) { $script:Config = Read-LocalOffloadConfig -Path $ConfigPath }
+    return $script:Config
+}
+
+function ConvertFrom-Base64Url {
+    param([string]$Value)
+    if (-not $Value) { return '' }
+    $text = $Value.Replace('-', '+').Replace('_', '/')
+    switch ($text.Length % 4) { 2 { $text += '==' } 3 { $text += '=' } }
+    return [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String($text))
+}
+
+# Make the task's project active: -Project, else the project containing the caller's
+# reasoning-side directory, else (no directory given: an older caller) the first project.
+# Returns $false after printing UNPAIRED=<dir> when the directory is in no paired project.
+function Select-TaskProject {
+    param($Config, [switch]$Quiet)
+    $callerPath = ConvertFrom-Base64Url $ReasoningPathB64
+    $selected = if ($Project) { Select-ConfigProject -Config $Config -Name $Project }
+    elseif ($callerPath) { Select-ConfigProject -Config $Config -ReasoningPath $callerPath }
+    elseif ($Config.projects.Count -gt 0) { $Config.projects[0] }
+    if (-not $selected) {
+        if ($Quiet) { return $false }
+        $what = if ($Project) { "项目 $Project" } elseif ($callerPath) { $callerPath } else { '（配置里没有项目）' }
+        Write-Host "UNPAIRED=$(if ($Project) { $Project } else { $callerPath })"
+        if ($Project) { Write-Host "[local-offload] 没有名为 $Project 的已配对项目。" }
+        else { Write-Host "[local-offload] $what 没有配对的工作端目录。在推理端该目录运行 reasoning/pair.sh 配对，或用 --project <name> 指定。" }
+        $names = @($Config.projects | ForEach-Object { $_.name })
+        if ($names.Count) { Write-Host "已配对：$($names -join ', ')" }
+        return $false
     }
-    if (-not (Test-Path -LiteralPath $config.workingProjectPath)) {
-        throw "workingProjectPath 不存在：$($config.workingProjectPath)"
+    Use-ConfigProject -Config $Config -Project $selected
+    if (-not (Test-Path -LiteralPath $Config.workingProjectPath)) {
+        throw "项目 $($Config.project) 的工作端目录不存在：$($Config.workingProjectPath)"
     }
-    return $config
+    return $true
 }
 
 function Expand-TaskCommand {
@@ -204,6 +265,20 @@ function Start-DevServer {
     $config = Get-RequiredConfig
     $port = $config.devServerPort
 
+    # One dev server at a time: another project's is stopped first (they share vite.log and,
+    # usually, the port).
+    $previous = Read-StateJson -Name 'vite.json'
+    if ($previous -and $previous.project -and $previous.project -ne $config.project) {
+        $other = Assert-TrackedProcess -State $previous -Config $config
+        if ($other) {
+            Write-Host "停止项目 $($previous.project) 的 dev server（PID $($other.Id)；一次只运行一个项目的）..."
+            [void](Stop-ProcessTree -ProcessId $other.Id)
+            $deadline = (Get-Date).AddSeconds(10)
+            while ((Test-TcpPort -Port ([int]$previous.port)) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 300 }
+        }
+        Remove-StateJson -Name 'vite.json'
+    }
+
     if (Test-TcpPort -Port $port) {
         Write-Host "端口 $port 已在监听，dev server 可能已在运行（未重复启动）。"
         return 0
@@ -288,6 +363,7 @@ exit 0
 
     $processId = [int]$result.ProcessId
     Write-StateJson -Name 'vite.json' -Value ([pscustomobject]@{
+            project   = $config.project
             pid       = $processId
             port      = $port
             command   = $command
@@ -327,7 +403,8 @@ function Stop-DevServer {
     $state = Read-StateJson -Name 'vite.json'
     $tracked = Assert-TrackedProcess -State $state -Config $config
     if ($tracked) {
-        Write-Host "停止 dev 进程树（PID $($tracked.Id)）..."
+        $label = if ($state.project) { "，项目 $($state.project)" } else { '' }
+        Write-Host "停止 dev 进程树（PID $($tracked.Id)$label）..."
         [void](Stop-ProcessTree -ProcessId $tracked.Id)
         $stopped = $true
     } elseif ($state) {
@@ -584,7 +661,7 @@ function Update-SelfCheckout {
 }
 
 function Invoke-SyncTask {
-    param([ValidateSet('status', 'resume')][string]$Action)
+    param([ValidateSet('status', 'resume', 'pause', 'create')][string]$Action)
     $config = Get-RequiredConfig
     $mutagen = Get-MutagenExecutable
     if (-not $mutagen) {
@@ -592,20 +669,49 @@ function Invoke-SyncTask {
         return 1
     }
     $session = Get-MutagenSessionName -WorkingProjectPath $config.workingProjectPath
-    if ($Action -eq 'resume') {
-        # 会话不存在时只能由 Windows 端 start-bridge.ps1 创建（需要桌面会话里的 ssh）。
-        & $mutagen sync resume $session 2>&1 | Out-Host
-        if ($LASTEXITCODE -ne 0) {
-            Write-Host "无法恢复会话 $session。若会话不存在，请在 Windows 上运行 start-bridge.cmd。"
-            return 1
+    $project = Select-ConfigProject -Config $config -Name $config.project
+    switch ($Action) {
+        'create' {
+            # Replaces an existing session (to change its mode). The Mutagen daemon runs in the
+            # desktop session and makes the connection, so this works over SSH too.
+            & $mutagen sync list $session *> $null
+            if ($LASTEXITCODE -eq 0) {
+                & $mutagen sync terminate $session 2>&1 | Out-Host
+                if ($LASTEXITCODE -ne 0) { Write-Host "无法结束旧会话 $session。"; return 1 }
+            }
+            try {
+                [void](Ensure-ProjectSync -Config $config -Project $project -SyncMode $SyncMode -SkipRemoteMkdir)
+            } catch {
+                Write-Host $_.Exception.Message
+                return 1
+            }
+            & $mutagen sync flush $session 2>&1 | Out-Host
         }
-        & $mutagen sync flush $session 2>&1 | Out-Host
+        'pause' {
+            & $mutagen sync pause $session 2>&1 | Out-Host
+            if ($LASTEXITCODE -ne 0) { return 1 }
+        }
+        'resume' {
+            & $mutagen sync resume $session 2>&1 | Out-Host
+            if ($LASTEXITCODE -ne 0) {
+                Write-Host "无法恢复会话 $session。会话不存在时运行 sync-create 创建。"
+                return 1
+            }
+            & $mutagen sync flush $session 2>&1 | Out-Host
+        }
     }
     $listing = (& $mutagen sync list $session 2>&1 | Out-String)
     $code = $LASTEXITCODE
     Write-Host $listing.TrimEnd()
     if ($code -ne 0) { return 1 }
-    if ($listing -match '(?m)^\s*Conflicts:') { return 2 }
+    if ($Action -eq 'pause') { return 0 }
+    if ($listing -match '(?m)^\s*Conflicts:') {
+        # The short listing only counts them; the long one names the files.
+        $long = (& $mutagen sync list -l $session 2>&1 | Out-String)
+        $at = $long.IndexOf('Conflicts:')
+        if ($at -ge 0) { Write-Host $long.Substring($at).TrimEnd() }
+        return 2
+    }
     if ($listing -match 'Watching for changes') { return 0 }
     return 1
 }
@@ -625,12 +731,290 @@ function Invoke-HostRepair {
     return 0
 }
 
+# ---------------------------------------------------------------- projects
+# Several projects, each a folder pair with its own Mutagen session. Pairing is driven by
+# reasoning/pair.sh; these are its working-side steps (see references/projects.md).
+
+function Get-ArgumentPath {
+    param([string]$Value, [string]$What)
+    $path = ConvertFrom-Base64Url $Value
+    if (-not $path) { throw "缺少参数 $What" }
+    return $path
+}
+
+function Get-FullWorkingPath {
+    param([string]$Path)
+    return [System.IO.Path]::GetFullPath([Environment]::ExpandEnvironmentVariables($Path)).TrimEnd('\')
+}
+
+function Set-NonInteractiveGit {
+    # Never wait for a password prompt or a credential dialog in the SSH session.
+    $env:GIT_TERMINAL_PROMPT = '0'
+    $env:GCM_INTERACTIVE = 'never'
+}
+
+# commit-tree and stash need a committer; a repository without user.email gets a neutral one.
+function Set-FallbackGitIdentity {
+    param([string]$Repo)
+    if ((Invoke-ProjectGit $Repo config --get user.email).Code -eq 0) { return }
+    foreach ($kind in 'AUTHOR', 'COMMITTER') {
+        Set-Item "env:GIT_$($kind)_NAME" 'local-offload'
+        Set-Item "env:GIT_$($kind)_EMAIL" 'local-offload@localhost'
+    }
+}
+
+function Test-GitTopLevel {
+    param([string]$Path)
+    $top = Invoke-ProjectGit $Path rev-parse --show-toplevel
+    return ($top.Code -eq 0 -and (Get-FullWorkingPath $top.Text.Replace('/', '\')) -ieq (Get-FullWorkingPath $Path))
+}
+
+function Show-Projects {
+    $config = Get-RequiredConfig
+    Write-Host "WORKING_DEV_ROOT=$($config.workingDevRoot)"
+    Write-Host "REASONING_DEV_ROOT=$($config.reasoningDevRoot)"
+    foreach ($project in $config.projects) {
+        $port = if ($project.devServerPort) { $project.devServerPort } else { $config.globalDevServerPort }
+        Write-Host "PROJECT=$($project.name)`t$($project.reasoningPath)`t$($project.workingPath)`t$port"
+    }
+    return 0
+}
+
+function Invoke-ProjectLookup {
+    $config = Get-RequiredConfig
+    $reasoningPath = (Get-ArgumentPath $ReasoningPathB64 '-ReasoningPathB64').TrimEnd('/')
+    $leaf = $reasoningPath -replace '^.*/', ''
+    $paired = Select-ConfigProject -Config $config -ReasoningPath $reasoningPath
+    $candidate = ConvertFrom-Base64Url $WorkingPathB64
+    if ($candidate) { $candidate = Get-FullWorkingPath $candidate }
+    elseif ($config.workingDevRoot) { $candidate = Join-Path $config.workingDevRoot $leaf }
+    $values = [ordered]@{
+        PAIRED            = if ($paired) { $paired.name } else { '' }
+        PAIRED_REASONING  = if ($paired) { $paired.reasoningPath } else { '' }
+        PAIRED_WORKING    = if ($paired) { $paired.workingPath } else { '' }
+        WORKING_DEV_ROOT  = $config.workingDevRoot
+        NAME_TAKEN        = if (Select-ConfigProject -Config $config -Name $leaf) { '1' } else { '0' }
+        CANDIDATE         = $candidate
+        USED_BY           = ''
+        EXISTS            = '0'
+        EMPTY             = '0'
+        IS_GIT            = '0'
+        ORIGIN            = ''
+        HEAD              = ''
+        BRANCH            = ''
+        DIRTY             = '0'
+    }
+    if ($candidate) {
+        $user = $config.projects | Where-Object { $_.workingPath -ieq $candidate.TrimEnd('\') } | Select-Object -First 1
+        if ($user) { $values.USED_BY = $user.name }
+        if (Test-Path -LiteralPath $candidate -PathType Container) {
+            $values.EXISTS = '1'
+            if (-not (Get-ChildItem -LiteralPath $candidate -Force | Select-Object -First 1)) { $values.EMPTY = '1' }
+            elseif (Test-GitTopLevel $candidate) {
+                $values.IS_GIT = '1'
+                $origin = Invoke-ProjectGit $candidate remote get-url origin
+                if ($origin.Code -eq 0) { $values.ORIGIN = $origin.Text }
+                $head = Invoke-ProjectGit $candidate rev-parse -q --verify HEAD
+                if ($head.Code -eq 0) { $values.HEAD = $head.Text }
+                $branch = Invoke-ProjectGit $candidate symbolic-ref -q --short HEAD
+                if ($branch.Code -eq 0) { $values.BRANCH = $branch.Text }
+                if ((Invoke-ProjectGit $candidate status --porcelain).Text) { $values.DIRTY = '1' }
+            }
+        } elseif (Test-Path -LiteralPath $candidate) {
+            $values.EXISTS = '1'  # a file of that name
+        }
+    }
+    foreach ($key in $values.Keys) { Write-Host "$key=$($values[$key])" }
+    return 0
+}
+
+function Invoke-ProjectClone {
+    $config = Get-RequiredConfig
+    $target = Get-FullWorkingPath (Get-ArgumentPath $WorkingPathB64 '-WorkingPathB64')
+    $reasoningPath = (Get-ArgumentPath $ReasoningPathB64 '-ReasoningPathB64').TrimEnd('/')
+    $url = ConvertFrom-Base64Url $CloneUrlB64
+    if ((Test-Path -LiteralPath $target) -and (Get-ChildItem -LiteralPath $target -Force | Select-Object -First 1)) {
+        Write-Host "目录已存在且不为空，没有克隆：$target"
+        return 1
+    }
+    $parent = Split-Path -Parent $target
+    if (-not (Test-Path -LiteralPath $parent)) { New-Item -ItemType Directory -Path $parent -Force | Out-Null }
+    Set-NonInteractiveGit
+    $from = ''
+    if ($url) {
+        Write-Host "从 origin 克隆：$url -> $target"
+        $clone = Invoke-ProjectGit $parent clone -q -c core.autocrlf=input $url $target
+        if ($clone.Code -eq 0) { $from = 'origin' }
+        else { Write-Host "从 origin 克隆失败（改从推理端仓库克隆）：$($clone.Text)" }
+    }
+    if (-not $from) {
+        $source = "$($config.reasoningHost):$reasoningPath"
+        Write-Host "从推理端仓库克隆：$source -> $target"
+        $clone = Invoke-ProjectGit $parent clone -q -c core.autocrlf=input --origin reasoning $source $target
+        if ($clone.Code -ne 0) { Write-Host "克隆失败：$($clone.Text)"; return 1 }
+        $from = 'reasoning'
+        if ($url) {
+            # origin is the project's real remote, as on the reasoning side.
+            [void](Invoke-ProjectGit $target remote add origin $url)
+            $fetch = Invoke-ProjectGit $target fetch -q origin
+            if ($fetch.Code -ne 0) { Write-Host "警告：fetch origin 失败（之后在工作端手动 fetch）：$($fetch.Text)" }
+        }
+    }
+    Write-Host "CLONED_FROM=$from"
+    Write-Host "HEAD=$((Invoke-ProjectGit $target rev-parse -q --verify HEAD).Text)"
+    return 0
+}
+
+# The working tree (tracked files plus untracked, not ignored ones, byte for byte) as a commit
+# whose parent is HEAD. A temporary index is used, so the real index and the files stay as
+# they are.
+function New-WorktreeSnapshot {
+    param([string]$Repo)
+    $head = Invoke-ProjectGit $Repo rev-parse -q --verify HEAD
+    if ($head.Code -ne 0) { throw "仓库还没有提交：$Repo" }
+    $index = Join-Path (Get-StateDirectory) "snapshot-$PID.index"
+    $env:GIT_INDEX_FILE = $index
+    try {
+        $steps = @(@('read-tree', 'HEAD'), @('-c', 'core.autocrlf=false', '-c', 'core.safecrlf=false', 'add', '-A'))
+        foreach ($step in $steps) {
+            $result = Invoke-ProjectGit $Repo @step
+            if ($result.Code -ne 0) { throw "git $($step -join ' ') 失败：$($result.Text)" }
+        }
+        $tree = Invoke-ProjectGit $Repo write-tree
+        if ($tree.Code -ne 0) { throw "git write-tree 失败：$($tree.Text)" }
+    } finally {
+        Remove-Item Env:GIT_INDEX_FILE -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath $index -Force -ErrorAction SilentlyContinue
+    }
+    Set-FallbackGitIdentity $Repo
+    $commit = Invoke-ProjectGit $Repo commit-tree $tree.Text -p $head.Text -m 'local-offload: working-tree snapshot'
+    if ($commit.Code -ne 0) { throw "git commit-tree 失败：$($commit.Text)" }
+    return [pscustomobject]@{ Tree = $tree.Text; Commit = $commit.Text; Head = $head.Text }
+}
+
+function Invoke-ProjectSnapshot {
+    $config = Get-RequiredConfig
+    $repo = Get-FullWorkingPath (Get-ArgumentPath $WorkingPathB64 '-WorkingPathB64')
+    if (-not (Test-GitTopLevel $repo)) { Write-Host "不是 git 仓库：$repo"; return 1 }
+    $snapshot = New-WorktreeSnapshot $repo
+    [void](Invoke-ProjectGit $repo update-ref refs/local-offload/working/snapshot $snapshot.Commit)
+    if ($Push) {
+        $reasoningPath = (Get-ArgumentPath $ReasoningPathB64 '-ReasoningPathB64').TrimEnd('/')
+        $push = Invoke-ProjectGit $repo push -q --no-verify "$($config.reasoningHost):$reasoningPath" "+$($snapshot.Commit):refs/local-offload/working/snapshot"
+        if ($push.Code -ne 0) { Write-Host "推送快照到推理端失败：$($push.Text)"; return 1 }
+    }
+    $branch = Invoke-ProjectGit $repo symbolic-ref -q --short HEAD
+    Write-Host "TREE=$($snapshot.Tree)"
+    Write-Host "SNAPSHOT=$($snapshot.Commit)"
+    Write-Host "HEAD=$($snapshot.Head)"
+    Write-Host "BRANCH=$(if ($branch.Code -eq 0) { $branch.Text })"
+    return 0
+}
+
+# Make the working-side repository match the reasoning side's snapshot: HEAD and branch move
+# to the snapshot's parent, the files become the snapshot. Nothing is lost: uncommitted work
+# is stashed first, and a branch tip that is not an ancestor of the new HEAD keeps a backup
+# branch.
+function Invoke-ProjectApply {
+    $config = Get-RequiredConfig
+    $repo = Get-FullWorkingPath (Get-ArgumentPath $WorkingPathB64 '-WorkingPathB64')
+    $reasoningPath = (Get-ArgumentPath $ReasoningPathB64 '-ReasoningPathB64').TrimEnd('/')
+    if (-not $Sha) { Write-Host 'project-apply 需要 -Sha <推理端快照提交>'; return 1 }
+    if (-not (Test-GitTopLevel $repo)) { Write-Host "不是 git 仓库：$repo"; return 1 }
+    Set-NonInteractiveGit
+    $fetch = Invoke-ProjectGit $repo fetch -q --no-tags "$($config.reasoningHost):$reasoningPath" '+refs/local-offload/reasoning/snapshot:refs/local-offload/reasoning/snapshot'
+    if ($fetch.Code -ne 0) { Write-Host "从推理端 fetch 快照失败：$($fetch.Text)"; return 1 }
+    if ((Invoke-ProjectGit $repo rev-parse refs/local-offload/reasoning/snapshot).Text -ne $Sha) {
+        Write-Host "推理端的快照已经变了（不是 $Sha），重新运行 pair.sh。"
+        return 1
+    }
+    $target = Invoke-ProjectGit $repo rev-parse -q --verify "$Sha^1"
+    if ($target.Code -ne 0) { Write-Host "快照 $Sha 没有父提交。"; return 1 }
+    $target = $target.Text
+    Set-FallbackGitIdentity $repo
+    $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+    $message = 'local-offload: pair with the reasoning side'
+
+    $stashed = '0'
+    if ((Invoke-ProjectGit $repo status --porcelain).Text) {
+        $stash = Invoke-ProjectGit $repo stash push -q -u -m 'local-offload: before pairing'
+        if ($stash.Code -ne 0) { Write-Host "git stash 失败，没有改动：$($stash.Text)"; return 1 }
+        $stashed = '1'
+    }
+    $backup = ''
+    $oldHead = (Invoke-ProjectGit $repo rev-parse -q --verify HEAD).Text
+    $oldBranch = Invoke-ProjectGit $repo symbolic-ref -q --short HEAD
+    $keep = if ($Branch) { (Invoke-ProjectGit $repo rev-parse -q --verify "refs/heads/$Branch").Text }
+    elseif ($oldBranch.Code -ne 0) { $oldHead }  # detached: the old HEAD is on no branch
+    if ($keep -and $keep -ne $target -and (Invoke-ProjectGit $repo merge-base --is-ancestor $keep $target).Code -ne 0) {
+        $backup = "local-offload-backup/$(if ($Branch) { $Branch } else { 'detached' })-$stamp"
+        $made = Invoke-ProjectGit $repo branch $backup $keep
+        if ($made.Code -ne 0) { Write-Host "建备份分支失败，没有改动 HEAD：$($made.Text)"; return 1 }
+    }
+    $steps = @(if ($Branch) {
+            @(@('update-ref', '-m', $message, "refs/heads/$Branch", $target), @('symbolic-ref', '-m', $message, 'HEAD', "refs/heads/$Branch"))
+        } else {
+            @(, @('update-ref', '-m', $message, '--no-deref', 'HEAD', $target))
+        })
+    $steps += @(@('-c', 'core.autocrlf=false', 'read-tree', '-u', '--reset', $Sha), @('reset', '-q'))
+    foreach ($step in $steps) {
+        $result = Invoke-ProjectGit $repo @step
+        if ($result.Code -ne 0) { Write-Host "git $($step -join ' ') 失败：$($result.Text)"; return 1 }
+    }
+    Write-Host "STASHED=$stashed"
+    Write-Host "BACKUP=$backup"
+    Write-Host "HEAD=$target"
+    Write-Host "BRANCH=$Branch"
+    return 0
+}
+
+function Invoke-ProjectAdd {
+    $config = Get-RequiredConfig
+    if (-not $Project) { Write-Host 'project-add 需要 -Project <name>'; return 1 }
+    $workingPath = Get-FullWorkingPath (Get-ArgumentPath $WorkingPathB64 '-WorkingPathB64')
+    $reasoningPath = (Get-ArgumentPath $ReasoningPathB64 '-ReasoningPathB64').TrimEnd('/')
+    if (-not (Test-Path -LiteralPath $workingPath -PathType Container)) { Write-Host "工作端目录不存在：$workingPath"; return 1 }
+    foreach ($other in $config.projects) {
+        $same = ($other.name -eq $Project), ($other.reasoningPath -eq $reasoningPath), ($other.workingPath -ieq $workingPath)
+        if ($same -notcontains $false) { Write-Host "项目已登记：$Project"; return 0 }
+        if ($same -contains $true) {
+            Write-Host "与已登记的项目 $($other.name)（$($other.reasoningPath) <-> $($other.workingPath)）冲突，没有改动。"
+            return 1
+        }
+    }
+    $config.projects.Add((New-ProjectEntry $Project $workingPath $reasoningPath 0 $null))
+    if (-not $config.workingDevRoot) { $config.workingDevRoot = Split-Path -Parent $workingPath }
+    if (-not $config.reasoningDevRoot) { $config.reasoningDevRoot = $reasoningPath -replace '/[^/]+$', '' }
+    Save-ConfigProjects -Config $config
+    Write-Host "项目已登记：$Project  $reasoningPath <-> $workingPath"
+    return 0
+}
+
+function Invoke-ProjectRemove {
+    $config = Get-RequiredConfig
+    $entry = if ($Project) { Select-ConfigProject -Config $config -Name $Project }
+    if (-not $entry) { Write-Host "没有这个项目：$Project"; return 1 }
+    $mutagen = Get-MutagenExecutable
+    if ($mutagen) {
+        $session = Get-MutagenSessionName -WorkingProjectPath $entry.workingPath
+        & $mutagen sync list $session *> $null
+        if ($LASTEXITCODE -eq 0) {
+            & $mutagen sync terminate $session 2>&1 | Out-Host
+            if ($LASTEXITCODE -ne 0) { Write-Host "无法结束会话 $session，配置没有改动。"; return 1 }
+        }
+    }
+    [void]$config.projects.Remove($entry)
+    Save-ConfigProjects -Config $config
+    Write-Host "项目已删除：$($entry.name)（两端目录都保留）"
+    return 0
+}
+
 function Invoke-NamedTask {
     param([string]$Name, $Config)
     $definition = Get-TaskDefinition -Config $Config -Name $Name
     if (-not $definition -or [string]::IsNullOrWhiteSpace($definition.command)) {
         Write-Host "未知任务：$Name"
-        Write-Host '内置任务：chrome-start, chrome-restart, chrome-status, chrome-gpu, dev-start, dev-stop, dev-logs, sync-status, sync-resume, sync-flush, host-repair, self-update, git-state, git-adopt, git-eol'
+        Write-Host '内置任务：chrome-start, chrome-restart, chrome-status, chrome-gpu, dev-start, dev-stop, dev-logs, sync-status, sync-resume, sync-flush, sync-create, sync-pause, host-repair, self-update, git-state, git-adopt, git-eol, projects, project-lookup, project-clone, project-snapshot, project-apply, project-add, project-remove'
         $names = @($Config.tasks.PSObject.Properties.Name)
         if ($names.Count -gt 0) { Write-Host "配置任务：$($names -join ', ')" }
         Write-Host '临时命令：-CommandBase64 <base64>'
@@ -653,9 +1037,9 @@ function Invoke-NamedTask {
 # ---------------------------------------------------------------- main
 try {
     if ($ConfigPath) { $ConfigPath = (Resolve-Path -LiteralPath $ConfigPath).Path }
+    $config = Get-RequiredConfig
 
     if ($PSCmdlet.ParameterSetName -eq 'Base64') {
-        $config = Get-RequiredConfig
         try {
             $bytes = [System.Convert]::FromBase64String($CommandBase64)
         } catch {
@@ -663,25 +1047,52 @@ try {
         }
         $command = [System.Text.Encoding]::UTF8.GetString($bytes)
         if ([string]::IsNullOrWhiteSpace($command)) { throw '解码后的命令为空。' }
-        if (-not $NoFlush) { [void](Invoke-SyncFlush -Config $config) }
-        Write-GitHeadWarning -Config $config
-        exit (Invoke-ChildCommand -Command $command -WorkingDirectory $config.workingProjectPath)
+        if ($Project -and -not (Select-TaskProject -Config $config)) { exit 4 }
+        if (Select-TaskProject -Config $config -Quiet) {
+            if (-not $NoFlush) { [void](Invoke-SyncFlush -Config $config) }
+            Write-GitHeadWarning -Config $config
+            $directory = $config.workingProjectPath
+        } else {
+            # Not in a paired project: run where nothing project-specific can go wrong.
+            $directory = $env:USERPROFILE
+            Write-Host "UNPAIRED=$(ConvertFrom-Base64Url $ReasoningPathB64)"
+            Write-Host "[local-offload] $(ConvertFrom-Base64Url $ReasoningPathB64) 不在已配对的项目里；命令在 $directory 运行。"
+        }
+        exit (Invoke-ChildCommand -Command $command -WorkingDirectory $directory)
     }
 
-    $config = Get-RequiredConfig
-    switch ($Task.ToLowerInvariant()) {
+    $name = $Task.ToLowerInvariant()
+    switch ($name) {
         'chrome-start' { exit (Start-ChromeViaTask) }
         'chrome-restart' { exit (Restart-Chrome) }
         'chrome-status' { exit (Invoke-ChromeCdpScript -Action status) }
         'chrome-gpu' { exit (Invoke-ChromeCdpScript -Action gpu) }
+        'self-update' { exit (Update-SelfCheckout) }
+        { $_ -in 'host-repair', 'chrome-task-repair' } { exit (Invoke-HostRepair) }
+        'projects' { exit (Show-Projects) }
+        'project-lookup' { exit (Invoke-ProjectLookup) }
+        'project-clone' { exit (Invoke-ProjectClone) }
+        'project-snapshot' { exit (Invoke-ProjectSnapshot) }
+        'project-apply' { exit (Invoke-ProjectApply) }
+        'project-add' { exit (Invoke-ProjectAdd) }
+        'project-remove' { exit (Invoke-ProjectRemove) }
+        '__list__' {
+            [void](Select-TaskProject -Config $config -Quiet)
+            exit (Invoke-NamedTask -Name $name -Config $config)
+        }
+    }
+
+    # Everything else runs in a project.
+    if (-not (Select-TaskProject -Config $config)) { exit 4 }
+    switch ($name) {
         'dev-start' { exit (Start-DevServer) }
         'dev-stop' { exit (Stop-DevServer) }
         'dev-logs' { exit (Show-DevLogs) }
         'sync-status' { exit (Invoke-SyncTask -Action status) }
         'sync-resume' { exit (Invoke-SyncTask -Action resume) }
+        'sync-pause' { exit (Invoke-SyncTask -Action pause) }
+        'sync-create' { exit (Invoke-SyncTask -Action create) }
         'sync-flush' { exit (Invoke-SyncFlush -Config $config -Verbose) }
-        'self-update' { exit (Update-SelfCheckout) }
-        { $_ -in 'host-repair', 'chrome-task-repair' } { exit (Invoke-HostRepair) }
         'git-state' { exit (Invoke-GitState -Config $config) }
         'git-adopt' { exit (Invoke-GitAdopt -Config $config) }
         'git-eol' { exit (Invoke-GitEol -Config $config) }

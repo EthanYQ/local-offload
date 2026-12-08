@@ -7,18 +7,30 @@
 #   work-task.sh --cmd - [-NoFlush] [-Isolated] <<'PS'
 #                                                 same, script read from stdin (no bash quoting)
 #   work-task.sh --list                            print the task names the working side knows
+#   work-task.sh --project <name> <task|--cmd ...> run in that paired project, not the current one
 #
-# The exit code is run-task.ps1's exit code (255 = SSH itself failed).
-# Ad-hoc commands run in the working-side project directory (workingProjectPath). Before them and
-# before config tasks (typecheck, build...) the working side flushes Mutagen once, so they see the
-# edits just made here; -NoFlush skips that. -Isolated runs the command in its own pwsh.
+# The exit code is run-task.ps1's exit code (255 = SSH itself failed; 4 = the current
+# directory is in no paired project: run reasoning/pair.sh there, or pass --project).
+# Project tasks (config tasks, --cmd, dev-*, sync-*, git-*) run in the paired project that
+# contains the current directory (its git top level), or in $LOCAL_OFFLOAD_PROJECT /
+# --project. Ad-hoc commands run in that project's working-side folder (in the user's home
+# folder when the current directory is in no paired project). Before them and before config
+# tasks (typecheck, build...) the working side flushes Mutagen once, so they see the edits
+# just made here; -NoFlush skips that. -Isolated runs the command in its own pwsh.
 set -euo pipefail
 source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/common.sh"
 load_env
 require_env WORK_ALIAS WORK_PWSH WORK_RUN_TASK
 
-usage() { sed -n '2,12s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"; exit "${1:-2}"; }
+usage() { sed -n '2,20s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"; exit "${1:-2}"; }
 
+project="${LOCAL_OFFLOAD_PROJECT:-}"
+if [[ "${1:-}" == --project ]]; then
+  (($# >= 3)) || die "--project takes a project name, then the task."
+  project="$2"
+  shift 2
+fi
+[[ -z "$project" || "$project" =~ ^[A-Za-z0-9._-]+$ ]] || die "Bad project name: $project"
 (($#)) || usage
 args=()
 mode="$1"
@@ -59,14 +71,24 @@ case "$1" in
     ;;
 esac
 
-# Let the working side warn when the two git repositories are on different commits
-# (reasoning/git-align.sh fixes that). Costs one local rev-parse. Only for project tasks and
-# --cmd: built-in tasks, self-update above all, must keep working against an older
-# run-task.ps1 that does not know -ReasoningHead.
-builtin_re='^(self-update|host-repair|chrome-task-repair|chrome-.*|dev-.*|sync-.*|git-.*)$'
-if [[ "$mode" != --list && ! "$mode" =~ $builtin_re && " ${args[*]} " != *" -ReasoningHead "* && -n "${REASONING_PROJECT:-}" ]]; then
-  head="$(git -C "$REASONING_PROJECT" rev-parse -q --verify HEAD 2>/dev/null || true)"
-  [[ "$head" =~ ^[0-9a-f]{40}$ ]] && args+=(-ReasoningHead "$head")
+# Tasks that run in a project get the caller's project. Not the others: self-update above
+# all must keep working against an older run-task.ps1 that does not know these parameters,
+# and project-* tasks name their folders themselves.
+global_re='^(self-update|host-repair|chrome-task-repair|chrome-.*|projects|project-.*)$'
+if [[ ! "$mode" =~ $global_re ]]; then
+  if [[ -n "$project" ]]; then
+    args+=(-Project "$project")
+  else
+    dir="$(caller_project_dir)"
+    args+=(-ReasoningPathB64 "$(b64url "$dir")")
+    # Let the working side warn when the two git repositories are on different commits
+    # (reasoning/git-align.sh fixes that). Costs one local rev-parse.
+    builtin_re='^(--list|dev-.*|sync-.*|git-.*)$'
+    if [[ ! "$mode" =~ $builtin_re && " ${args[*]} " != *" -ReasoningHead "* ]]; then
+      head="$(git -C "$dir" rev-parse -q --verify HEAD 2>/dev/null || true)"
+      [[ "$head" =~ ^[0-9a-f]{40}$ ]] && args+=(-ReasoningHead "$head")
+    fi
+  fi
 fi
 
 ssh_mux_ensure

@@ -17,8 +17,8 @@
 
 | 名称 | 是什么 | 目前 | 仓库目录 | 脚本里的名字 |
 | --- | --- | --- | --- | --- |
-| **工作端**（working side） | 你的工作站：跑构建、开发服务器、GPU Chrome 等工具，并建立隧道 | Windows | `working/` | `$WORK`、`WORK_*`、`workingProjectPath` |
-| **推理端**（reasoning side） | Claude Code 运行、编辑代码、决定做什么的地方 | 小内存 Linux 服务器 | `reasoning/` | `REASONING_*`、`reasoningHost`、`reasoningProjectPath` |
+| **工作端**（working side） | 你的工作站：跑构建、开发服务器、GPU Chrome 等工具，并建立隧道 | Windows | `working/` | `$WORK`、`WORK_*`、`workingDevRoot`、`workingPath` |
+| **推理端**（reasoning side） | Claude Code 运行、编辑代码、决定做什么的地方 | 小内存 Linux 服务器 | `reasoning/` | `REASONING_*`、`reasoningHost`、`reasoningDevRoot`、`reasoningPath` |
 
 只有说平台本身的事（PowerShell、Windows 桌面、cmd.exe）时才写 Windows / Linux。从旧名称升级：见 [CHANGELOG.md](CHANGELOG.md)。
 
@@ -40,13 +40,13 @@ git clone git@github.com:EthanYQ/local-offload.git $env:USERPROFILE\.claude\skil
 
 然后在工作端的 Claude Code 里说：**“用 local-offload skill 部署桥接”**。它按 [references/deploy-working.md](references/deploy-working.md) 分阶段执行：先探测两台机器的现状，一次性问齐缺少的信息和安装许可，每进入一个阶段告诉你一声，然后：
 
-1. 写 `working/config.local.json`；
+1. 问你两端各自的**开发目录**（项目放在哪里），写 `working/config.local.json`；
 2. 确认工作端 → 推理端免密 SSH（没有密钥时给你一条命令，需要你在自己的终端输一次推理端的密码）；
 3. 检查推理端的 git / jq / node / Claude Code，把本仓库装到推理端的 `~/.claude/skills/local-offload`；
 4. 一次提权（弹一次 UAC）安装 OpenSSH Server / Mutagen / Chrome、注册计划任务、授权推理端的公钥；
 5. 启动桥接，确认 Chrome 用的是独显；
 6. 通过 SSH 配好推理端（`reasoning.env`、`Host working-side`、浏览器 MCP）并跑完整验证；
-7. 输出一段交接消息。你在推理端的 `claude` 里粘贴它，那边的 Claude Code 会在自己的会话里检查浏览器 MCP。
+7. 输出一段交接消息。你在推理端的某个项目目录里运行 `claude` 并粘贴它，那边的 Claude Code 会检查浏览器 MCP，并把这个项目和工作端配对。
 
 你只需要做三件 agent 做不了的事：点 UAC、必要时输一次推理端的密码、首次在推理端登录 Claude Code。
 
@@ -63,7 +63,7 @@ git clone git@github.com:EthanYQ/local-offload.git $env:USERPROFILE\.claude\skil
 ```powershell
 cd $env:USERPROFILE\.claude\skills\local-offload
 pwsh -NoProfile -File .\working\setup-host.ps1 -Install -DesktopShortcut -Elevate   # OpenSSH Server / Mutagen / Chrome / 计划任务 / 桌面快捷方式
-pwsh -NoProfile -File .\working\init-config.ps1 -ReasoningHost <别名> -ReasoningProjectPath <Linux 路径> -WorkingProjectPath <Windows 路径>
+pwsh -NoProfile -File .\working\init-config.ps1 -ReasoningHost <别名> -WorkingDevRoot <Windows 开发目录> -ReasoningDevRoot <Linux 开发目录>
 ssh <reasoningHost> echo ok                                        # 必须免密：Mutagen 和隧道都依赖它
 pwsh -NoProfile -File .\working\start-bridge.ps1 -WithChrome
 pwsh -NoProfile -File .\working\handoff.ps1 -Format args            # 推理端 setup-ssh-alias.sh 要用的参数
@@ -76,7 +76,8 @@ git clone git@github.com:EthanYQ/local-offload.git ~/.claude/skills/local-offloa
 cd ~/.claude/skills/local-offload
 reasoning/setup-ssh-alias.sh <上一步 handoff.ps1 -Format args 输出的参数>
 reasoning/setup-mcp.sh       # 全局安装 chrome-devtools-mcp（不下载浏览器）并注册到 Claude Code
-reasoning/verify-bridge.sh   # 隧道端口 → ssh + run-task → CDP → Mutagen 往返 → 独显
+cd <推理端的项目目录> && ~/.claude/skills/local-offload/reasoning/pair.sh --status   # 配对项目，见下文“多个项目”
+~/.claude/skills/local-offload/reasoning/verify-bridge.sh   # 隧道端口 → ssh + run-task → CDP → Mutagen 往返 → 独显
 ```
 
 如果工作端还没授权推理端的公钥，`setup-ssh-alias.sh` 会打印一条在工作端管理员 PowerShell 中执行的命令，然后等你确认。完成后重启 Claude Code，用 `/mcp` 确认 `chrome-devtools` 已连接。
@@ -98,7 +99,9 @@ reasoning/probe.sh                                       # 推理端
 
 只有工作端能启动桥接：它建立的隧道是推理端访问工作端的唯一通道。隧道通了以后，其余的维护（Chrome 启动与重启、Vite 启停、Mutagen 恢复）都由推理端的 Claude Code 通过 skill 自己完成；隧道断了它会请你再双击一次。这些操作都在后台进行，不会弹出窗口或抢走焦点；调试 Chrome 被其他窗口挡住时也照常渲染。
 
-同步的范围：Mutagen 双向同步项目目录，但不同步 `node_modules`、`.git`、`dist`、`.claude`。依赖装在工作端（`reasoning/work-task.sh --cmd 'npm install'`）。
+多个项目：每个项目是推理端的一个目录和工作端的一个目录配成的一对，各有自己的 Mutagen 会话。你在推理端克隆一个新项目、在那里让 Claude 开始干活时，它先运行 `reasoning/pair.sh --status`：工作端开发目录下已有同名目录，就问你是配对它、换一个目录还是先不配对；没有，就告诉你一声，然后克隆到工作端的开发目录（优先从 origin 克隆，连推理端未提交的改动也带过去）。两边的文件不一样时，它会列出差异，问你保留哪一边；让步的一边，未提交的改动先 stash，会丢的分支留一个 `local-offload-backup/*` 备份分支，不删任何东西。`$WORK` 的任务都在当前目录所在的项目里运行；Vite 同一时间只跑一个项目的。细节见 [references/projects.md](references/projects.md)。
+
+同步的范围：Mutagen 双向同步每个项目的目录，但不同步 `node_modules`、`.git`、`dist`、`.claude`。依赖装在工作端（`reasoning/work-task.sh --cmd 'npm install'`）。
 
 git：两端各有自己的仓库，指向同一份（同步的）文件，所以哪一端都可以提交、切分支、推送，比如你在工作端用 SourceTree，Claude 在推理端提交。一端移动了 HEAD 之后，`reasoning/git-align.sh` 把另一端的分支和暂存区移到同一个提交，不改任何文件；历史分叉或像是有意的 reset 时它会停下来问你。两端仓库都设为 `core.autocrlf=input`（`git-align.sh --eol`），检出的换行完全相同，提交时 CRLF 转为 LF；你自己的项目也可以提交一个 `.gitattributes` 把规则固定下来。
 
@@ -116,13 +119,15 @@ reasoning/work-task.sh sync-flush            # 刚改的文件立刻同步到工
 reasoning/work-task.sh chrome-restart        # WebGL Context Lost 时恢复
 reasoning/work-task.sh chrome-gpu            # WebGL 走独显时退出码 0
 reasoning/git-align.sh                       # 两端项目仓库对齐到同一提交（--check 只看）
+reasoning/pair.sh --status                   # 当前目录的项目有没有配对（--clone / --with <路径> 配对）
+reasoning/work-task.sh projects              # 已配对的项目；--project <name> 在别的项目里运行任务
 ```
 
 全部任务与退出码：[references/quoting-and-tasks.md](references/quoting-and-tasks.md)。
 
 更新：在推理端的 skill 目录里 `git pull --ff-only`，再运行 `reasoning/work-task.sh self-update` 让工作端的副本跟上（工作端有未提交的改动时它会拒绝，不会覆盖）。两边必须是同一版本（推理端脚本调用的是工作端的 `run-task.ps1`），两个 probe 都会比对版本。版本之间的重要变化和升级步骤记在 [CHANGELOG.md](CHANGELOG.md)。
 
-不要移动工作端的副本：计划任务、桌面快捷方式和推理端 `reasoning.env` 里的 `WORK_RUN_TASK` 都指向它。移动后运行 `run-task.ps1 -Task host-repair`（重新指向计划任务和快捷方式），并更新 `WORK_RUN_TASK`。
+不要移动工作端的副本（项目目录可以移动：`project-remove` 后在推理端重新 `pair.sh --with <新路径>`）：计划任务、桌面快捷方式和推理端 `reasoning.env` 里的 `WORK_RUN_TASK` 都指向它。移动后运行 `run-task.ps1 -Task host-repair`（重新指向计划任务和快捷方式），并更新 `WORK_RUN_TASK`。
 
 ## 文档地图
 

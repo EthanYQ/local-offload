@@ -15,23 +15,26 @@
 # (that looks like a deliberate reset, which aligning would undo), or when the side to move
 # has staged changes. Commits travel over the working side's SSH access to this host, as
 # refs/local-offload/{working,reasoning}/HEAD in both repositories.
+#
+# The project is the one the current directory is in (its git top level), or
+# $LOCAL_OFFLOAD_PROJECT_DIR; it must be paired (reasoning/pair.sh).
 set -euo pipefail
 HERE="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
 source "$HERE/common.sh"
 load_env
-require_env REASONING_PROJECT
 
 MODE=align
 case "${1:-}" in
   "") ;;
   --check) MODE=check ;;
   --eol) MODE=eol ;;
-  -h|--help) sed -n '2,18s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"; exit 0 ;;
+  -h|--help) sed -n '2,21s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"; exit 0 ;;
   *) die "Unknown argument: $1 (see --help)" ;;
 esac
 
-REPO="$REASONING_PROJECT"
+REPO="$(caller_project_dir)"
 git -C "$REPO" rev-parse --is-inside-work-tree >/dev/null 2>&1 || die "$REPO is not a git repository."
+export LOCAL_OFFLOAD_PROJECT_DIR="$REPO"  # work-task.sh: the same project on the working side
 g() { git -C "$REPO" "$@"; }
 WORK="$HERE/work-task.sh"
 

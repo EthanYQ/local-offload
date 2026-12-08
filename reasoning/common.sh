@@ -67,6 +67,18 @@ require_env() {
   fi
 }
 
+# base64url (no padding) of a string: how run-task.ps1 takes paths and URLs, since
+# cmd.exe on the working side passes these characters through untouched.
+b64url() { printf '%s' "$1" | base64 -w0 | tr '+/' '-_' | tr -d '='; }
+
+# The reasoning-side project directory the caller works in: $LOCAL_OFFLOAD_PROJECT_DIR,
+# else the git top level of $PWD, else $PWD. The working side maps it to a paired project.
+caller_project_dir() {
+  local dir="${LOCAL_OFFLOAD_PROJECT_DIR:-}"
+  [[ -n "$dir" ]] || dir="$(git rev-parse --show-toplevel 2>/dev/null || pwd -P)"
+  (cd "$dir" 2>/dev/null && pwd -P) || printf '%s' "$dir"
+}
+
 # Quote a Windows path for cmd.exe (the default OpenSSH shell on Windows).
 work_quote() { printf '"%s"' "$1"; }
 

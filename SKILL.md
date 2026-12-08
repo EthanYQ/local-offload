@@ -12,8 +12,8 @@ uses them for the two machines. Use these names, in replies to the user too:
 
 | Name | What it is | Today | Repo folder | Shell names |
 | --- | --- | --- | --- | --- |
-| **working side** | the user's workstation: runs builds, the dev server, GPU Chrome and other tools; opens the tunnel | Windows (PowerShell scripts) | `working/` | `$WORK`, `WORK_*`, `workingProjectPath` |
-| **reasoning side** | where Claude Code runs, edits code and decides what to run | small Linux server | `reasoning/` | `REASONING_*`, `reasoningHost`, `reasoningProjectPath` |
+| **working side** | the user's workstation: runs builds, the dev server, GPU Chrome and other tools; opens the tunnel | Windows (PowerShell scripts) | `working/` | `$WORK`, `WORK_*`, `workingDevRoot`, `workingPath` |
+| **reasoning side** | where Claude Code runs, edits code and decides what to run | small Linux server | `reasoning/` | `REASONING_*`, `reasoningHost`, `reasoningDevRoot`, `reasoningPath` |
 
 When the user says "local" they mean the working side; "remote" or "server" means the
 reasoning side. Name the platform (Windows, Linux) only for platform facts such as
@@ -44,11 +44,39 @@ reachable through a reverse tunnel that the working side opens:
 | --- | --- | --- |
 | `ssh working-side` (`127.0.0.1:2222`) | OpenSSH Server | run `working/run-task.ps1` tasks |
 | `http://127.0.0.1:9222` | GPU Chrome, CDP | browser MCP `chrome-devtools` |
-| project directory | same project on the working side | Mutagen two-way sync, ~1-2 s |
+| each paired project folder | its folder on the working side | Mutagen two-way sync, ~1-2 s |
 
 `$WORK` below is `~/.claude/skills/local-offload/reasoning/work-task.sh` (or `reasoning/work-task.sh`
 inside this repo). It wraps `ssh working-side … run-task.ps1` with the right quoting and
 returns the task's exit code (255 means SSH itself failed).
+
+## Projects: pair before you work
+
+The bridge serves any number of projects. Each is a folder here **paired** with a folder on
+the working side, with its own Mutagen session. Project tasks (`--cmd`, `typecheck`,
+`dev-*`, `sync-*`, `git-*`) run in the paired project that contains your current directory
+(its git top level); `$WORK --project <name> …` picks another; `$WORK projects` lists them.
+New projects on this side live under the dev folder chosen at deployment; the working side
+has its own dev folder, and a project's two folders normally share its name.
+
+**When a task starts in a project folder**, before the first `$WORK` call for it, run
+`~/.claude/skills/local-offload/reasoning/pair.sh --status` there (also whenever `$WORK`
+exits 4 and prints `UNPAIRED=`):
+
+| Exit | Meaning | Do this |
+| --- | --- | --- |
+| 0 | paired | carry on |
+| 10 | not paired; the working side has a folder of the same name | show the user what `--status` printed (same repository? branch, uncommitted changes) and ask: pair with it (`pair.sh --with '<path>'`), clone into another folder (`pair.sh --with '<other path>'`), or leave this project unpaired (no offloaded checks then) |
+| 11 | not paired; no such folder | tell the user you are cloning the project to the printed path, then `pair.sh --clone` |
+
+`pair.sh --with` exits 12 when the two folders hold different files: show the user the
+diff stat it printed and ask whose files to keep, then rerun with `--keep reasoning` or
+`--keep working`. The other side's uncommitted work goes into a stash and a branch tip that
+would be lost keeps a `local-offload-backup/*` branch, so nothing is deleted. Exit 13: the
+first sync found files that differ on both sides (git-ignored ones such as `.env`); ask
+which copy to keep. Exit 2: refused (another repository, folder already paired, name
+taken); show the message. After pairing, run the `npm install` it suggests.
+Details: [references/projects.md](references/projects.md).
 
 ## Rules
 
@@ -56,7 +84,7 @@ returns the task's exit code (255 means SSH itself failed).
    `tsc`, `webpack`, `esbuild`/`rollup` builds, `vitest`/`jest`/`playwright test`,
    `npx playwright install`, or any Chromium on this host. They OOM this machine and can take
    the session down with them. `node_modules` is not synced, so dependency changes are
-   installed on the working side too: `$WORK --cmd 'npm install'`. Editing files, `git`, `grep`, `jq` and small scripts are fine here.
+   installed on the working side too: `$WORK --cmd 'npm install'` (in the project folder). Editing files, `git`, `grep`, `jq` and small scripts are fine here.
 2. **All compute goes through `$WORK`.** Use a named task when one exists; use `--cmd` for
    anything ad hoc. Never hand-write `ssh working-side '…pwsh… "…"'` with nested quotes:
    `--cmd` sends the command as Base64, so nothing gets re-quoted by bash, cmd.exe or pwsh.
@@ -74,7 +102,9 @@ returns the task's exit code (255 means SSH itself failed).
 4. The dev server URL is `http://127.0.0.1:5173` **as seen from the working side**. Open it in the
    MCP browser; do not `curl` it from this host (the tunnel does not forward 5173).
    Vite is also started on demand: just open or reload the page. Only when that fails with
-   `net::ERR_CONNECTION_REFUSED` run `$WORK dev-start`, then retry.
+   `net::ERR_CONNECTION_REFUSED` run `$WORK dev-start`, then retry. One project's dev
+   server runs at a time: `dev-start` in another project stops the previous one, so after
+   switching projects reload before trusting what the page shows.
 
 ## Tasks
 
@@ -90,6 +120,9 @@ $WORK dev-logs [-Lines 200]    # tail working/vite.log
 $WORK sync-status              # Mutagen: exit 0 watching, 2 conflicts, 1 paused/broken
 $WORK sync-resume              # resume a paused session and flush once
 $WORK sync-flush               # push edits made here to the working side now (else Mutagen takes up to ~10 s)
+$WORK sync-create              # (re)create this project's Mutagen session; sync-pause pauses it
+$WORK projects                 # the paired projects and both dev folders
+$WORK --project <name> <task>  # run in that project instead of the current folder's
 $WORK host-repair              # re-point the Chrome scheduled task (headless, takes no focus) and the desktop shortcut at this checkout
 $WORK self-update              # git pull --ff-only the working side's skill checkout (refuses if it has uncommitted changes)
 $WORK typecheck                # project tasks from config.local.json (also: build)
@@ -180,8 +213,9 @@ moves the side that is behind to the same commit and branch without touching any
 | `chrome-start` times out | The Windows user is not logged in interactively, or the `LocalOffload-ChromeCDP` scheduled task is missing: `$WORK host-repair`, retry, then tell the user. |
 | User says windows lose focus while you work | `$WORK host-repair` (an old task flashes a console). Never use `bringToFront`. |
 | `probe.sh` warns `versions` (working-side checkout behind this one) | `$WORK self-update` (fast-forward only; exit 2 = the working side has uncommitted changes: tell the user, never overwrite them). If the working side is *ahead*, `git pull --ff-only` here instead. |
-| Edited file not visible on the working side after `$WORK sync-flush` | `$WORK sync-status`. Exit 1 (paused/erroring): `$WORK sync-resume`. Exit 2 (conflicts): show the user the conflicting paths and ask which side wins. No session at all: ask for the desktop double-click. |
+| Edited file not visible on the working side after `$WORK sync-flush` | `$WORK sync-status`. Exit 1 (paused/erroring): `$WORK sync-resume`. Exit 2 (conflicts): show the user the conflicting paths and ask which side wins. No session at all: `$WORK sync-create`. |
 | `probe.sh` warns `git` (project repositories differ) | `reasoning/git-align.sh`. Exit 2: show the user its message and ask. |
+| `$WORK` exits 4 and prints `UNPAIRED=<folder>` | This folder is in no paired project: `pair.sh --status` there and follow "Projects" above, or `--project <name>`. |
 | `exit 255` from `$WORK` | SSH failed (tunnel or key). Run `verify-bridge.sh`. |
 
 When something looks wrong, look before guessing: `reasoning/probe.sh` (read-only, ~5 s)

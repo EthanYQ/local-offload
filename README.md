@@ -41,6 +41,7 @@ git clone git@github.com:EthanYQ/local-offload.git $env:USERPROFILE\.claude\skil
 
 已有的 Windows 工作副本不必重新克隆，建一个目录联接即可（不需要管理员）：
 `New-Item -ItemType Junction -Path $env:USERPROFILE\.claude\skills\local-offload -Target <工作副本>`。
+这个联接只在让 Windows 上的 Claude Code 部署或修复桥接时需要；日常运行直接用工作副本里的脚本。
 
 ### 方式二：手动
 
@@ -50,7 +51,7 @@ Windows（PowerShell 7；MSI 或便携版，不要用 Store 版）：
 
 ```powershell
 cd $env:USERPROFILE\.claude\skills\local-offload
-pwsh -NoProfile -File .\local\setup-host.ps1 -Install -Elevate      # OpenSSH Server / Mutagen / Chrome / 计划任务
+pwsh -NoProfile -File .\local\setup-host.ps1 -Install -DesktopShortcut -Elevate   # OpenSSH Server / Mutagen / Chrome / 计划任务 / 桌面快捷方式
 pwsh -NoProfile -File .\local\init-config.ps1 -RemoteHost <别名> -RemoteProjectPath <Linux 路径> -LocalProjectPath <Windows 路径>
 ssh <remoteHost> echo ok                                           # 必须免密：Mutagen 和隧道都依赖它
 pwsh -NoProfile -File .\local\start-bridge.ps1 -WithChrome
@@ -84,20 +85,30 @@ remote/probe.sh                                    # 远程
 
 Windows 上只有一件事：开机或重新登录后，**双击桌面上的 “local-offload bridge”**（即 `local\start-bridge.cmd`；部署时会创建这个快捷方式，也可以用 `setup-host.ps1 -DesktopShortcut` 补建）。它启动同步和隧道（独显 Chrome 由远程的 Claude Code 在需要看页面时自己拉起），成功后窗口自动关闭，失败时停住显示原因；重复双击是安全的。要停止就双击 `local\stop-bridge.cmd`。
 
-只有 Windows 能启动桥接：它建立的隧道是远程访问 Windows 的唯一通道。隧道通了以后，其余的维护（Chrome 启动与重启、Vite 启停、Mutagen 恢复）都由远程的 Claude Code 通过 skill 自己完成；隧道断了它会请你再双击一次。手动操作时：
+只有 Windows 能启动桥接：它建立的隧道是远程访问 Windows 的唯一通道。隧道通了以后，其余的维护（Chrome 启动与重启、Vite 启停、Mutagen 恢复）都由远程的 Claude Code 通过 skill 自己完成；隧道断了它会请你再双击一次。这些操作都在后台进行，不会弹出窗口或抢走焦点；调试 Chrome 被其他窗口挡住时也照常渲染。
+
+同步的范围：Mutagen 双向同步项目目录，但不同步 `node_modules`、`.git`、`dist`、`.claude`。依赖装在 Windows 上（`remote/win-task.sh --cmd 'npm install'`），git 操作在远程做。
+
+手动操作时：
 
 ```bash
 remote/verify-bridge.sh                 # 出问题先跑这个
 remote/win-task.sh dev-start            # 后台启动 Vite（脱离 SSH 会话）
 remote/win-task.sh typecheck            # config.local.json 里的任务
 remote/win-task.sh --cmd 'npm install'  # 临时 PowerShell 命令，自动 Base64
+remote/win-task.sh --cmd - <<'PS'       # 含单引号或多行的命令从 stdin 传，bash 不再转义
+Get-Content 'a b.txt' | Select-String "x"
+PS
+remote/win-task.sh sync-flush           # 刚改的文件立刻同步到 Windows（typecheck/build/--cmd 会自动先做）
 remote/win-task.sh chrome-restart       # WebGL Context Lost 时恢复
 remote/win-task.sh chrome-gpu           # WebGL 走独显时退出码 0
 ```
 
 全部任务与退出码：[references/quoting-and-tasks.md](references/quoting-and-tasks.md)。
 
-更新：两台机器各自在仓库里 `git pull --ff-only`。两边必须是同一版本（远程脚本调用的是 Windows 上的 `run-task.ps1`），两个 probe 都会比对版本。
+更新：在远程的 skill 目录里 `git pull --ff-only`，再运行 `remote/win-task.sh self-update` 让 Windows 的工作副本跟上（Windows 那边有本地改动时它会拒绝，不会覆盖）。两边必须是同一版本（远程脚本调用的是 Windows 上的 `run-task.ps1`），两个 probe 都会比对版本。
+
+不要移动 Windows 上的工作副本：计划任务、桌面快捷方式和远程 `remote.env` 里的 `WIN_RUN_TASK` 都指向它。移动后要重新运行 `setup-host.ps1 -DesktopShortcut`，并更新 `WIN_RUN_TASK`。
 
 ## 文档地图
 
@@ -123,3 +134,24 @@ remote/win-task.sh chrome-gpu           # WebGL 走独显时退出码 0
 - 隧道只绑定远程 `127.0.0.1`，不暴露公网端口；本地 Windows 默认不开放 22 入站。
 - 调试 Chrome 使用独立 `--user-data-dir`，`chrome-restart` / `-StopChrome` 只结束该 profile 的进程。
 - 机器相关信息不进仓库：`local/config.local.json`、`local/.state/`、`local/*.log`、远程 `~/.config/local-offload/remote.env`。
+- 远程通过 SSH 以你的 Windows 账号执行命令；账号是管理员时，会话也是提权的。所以能登录远程服务器、读到它 SSH 私钥的人，就能以你的身份控制这台 Windows。保护好远程服务器的账号，不用时双击 `stop-bridge.cmd` 断开隧道。
+
+## 卸载
+
+Windows（管理员 PowerShell）：
+
+```powershell
+.\local\stop-bridge.ps1 -StopChrome -TerminateMutagen           # 断开隧道、删除同步会话、关闭调试 Chrome
+Unregister-ScheduledTask LocalOffload-ChromeCDP -Confirm:$false
+Remove-Item "$env:USERPROFILE\Desktop\local-offload bridge.lnk" -ErrorAction SilentlyContinue
+```
+
+再从 `C:\ProgramData\ssh\administrators_authorized_keys`（管理员账号）或 `~\.ssh\authorized_keys` 删掉远程服务器的那行公钥。OpenSSH Server、Mutagen、Chrome 是普通软件，按需自行卸载。
+
+远程：
+
+```bash
+claude mcp remove -s user chrome-devtools
+# 删除 ~/.ssh/config 里 "# >>> local-offload win-local >>>" 到 "# <<< local-offload win-local <<<" 之间的内容
+rm -rf ~/.config/local-offload ~/.claude/skills/local-offload
+```

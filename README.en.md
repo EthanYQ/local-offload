@@ -41,6 +41,7 @@ You only do the three things an agent cannot: click the UAC prompt, type the rem
 
 An existing Windows checkout does not need a new clone; a directory junction is enough (no admin rights needed):
 `New-Item -ItemType Junction -Path $env:USERPROFILE\.claude\skills\local-offload -Target <checkout>`.
+The junction is only needed for Claude Code on Windows to deploy or repair the bridge; day-to-day, the scripts run straight from the checkout.
 
 ### Option 2: by hand
 
@@ -50,7 +51,7 @@ Windows (PowerShell 7, MSI or portable build; not the Microsoft Store build):
 
 ```powershell
 cd $env:USERPROFILE\.claude\skills\local-offload
-pwsh -NoProfile -File .\local\setup-host.ps1 -Install -Elevate      # OpenSSH Server / Mutagen / Chrome / scheduled task
+pwsh -NoProfile -File .\local\setup-host.ps1 -Install -DesktopShortcut -Elevate   # OpenSSH Server / Mutagen / Chrome / scheduled task / desktop shortcut
 pwsh -NoProfile -File .\local\init-config.ps1 -RemoteHost <alias> -RemoteProjectPath <linux path> -LocalProjectPath <windows path>
 ssh <remoteHost> echo ok                                           # must not ask for a password: Mutagen and the tunnel rely on it
 pwsh -NoProfile -File .\local\start-bridge.ps1 -WithChrome
@@ -84,20 +85,30 @@ remote/probe.sh                                    # remote
 
 On Windows there is one thing to do: after a reboot or a new logon, **double-click "local-offload bridge" on the desktop** (that is `local\start-bridge.cmd`; deployment creates the shortcut, or run `setup-host.ps1 -DesktopShortcut`). It starts the sync and the tunnel (Claude Code on the remote starts the GPU Chrome itself when it needs to look at a page), closes itself on success, and stays open showing the reason on failure; double-clicking again is safe. To stop, double-click `local\stop-bridge.cmd`.
 
-Only Windows can start the bridge: the tunnel it opens is the remote's only way to reach Windows. Once the tunnel is up, the rest of the maintenance (starting and restarting Chrome, starting and stopping Vite, resuming Mutagen) is done by Claude Code on the remote through the skill; if the tunnel drops, it asks you to double-click again. By hand:
+Only Windows can start the bridge: the tunnel it opens is the remote's only way to reach Windows. Once the tunnel is up, the rest of the maintenance (starting and restarting Chrome, starting and stopping Vite, resuming Mutagen) is done by Claude Code on the remote through the skill; if the tunnel drops, it asks you to double-click again. All of this runs in the background: no window opens and nothing takes your focus, and the debug Chrome keeps rendering while other windows cover it.
+
+What is synced: Mutagen syncs the project folder both ways, except `node_modules`, `.git`, `dist` and `.claude`. Dependencies are installed on Windows (`remote/win-task.sh --cmd 'npm install'`), and git is used on the remote.
+
+By hand:
 
 ```bash
 remote/verify-bridge.sh                 # run this first when something is wrong
 remote/win-task.sh dev-start            # start Vite in the background (detached from SSH)
 remote/win-task.sh typecheck            # a task from config.local.json
 remote/win-task.sh --cmd 'npm install'  # ad-hoc PowerShell command, sent as Base64
+remote/win-task.sh --cmd - <<'PS'       # commands with single quotes or several lines go on stdin
+Get-Content 'a b.txt' | Select-String "x"
+PS
+remote/win-task.sh sync-flush           # push the latest edits to Windows now (typecheck/build/--cmd do this first)
 remote/win-task.sh chrome-restart       # recover from WebGL context loss
 remote/win-task.sh chrome-gpu           # exit 0 if WebGL uses the hardware GPU
 ```
 
 All tasks and exit codes: [references/quoting-and-tasks.md](references/quoting-and-tasks.md).
 
-Updating: `git pull --ff-only` in the checkout on each machine. Both sides must run the same revision (the remote scripts call `run-task.ps1` on Windows); both probes compare them.
+Updating: run `git pull --ff-only` in the skill folder on the remote, then `remote/win-task.sh self-update` to bring the Windows checkout up to date (it refuses, without overwriting anything, if the Windows checkout has local changes). Both sides must run the same revision (the remote scripts call `run-task.ps1` on Windows); both probes compare them.
+
+Don't move the Windows checkout: the scheduled task, the desktop shortcut and `WIN_RUN_TASK` in the remote's `remote.env` all point into it. If you move it, re-run `setup-host.ps1 -DesktopShortcut` and update `WIN_RUN_TASK`.
 
 ## Documentation map
 
@@ -123,3 +134,24 @@ The diagram is generated: edit `docs/assets/gen_architecture_svg.py` and run `py
 - The tunnel binds only to the remote's `127.0.0.1`; no public ports are opened. Windows does not open port 22 inbound by default.
 - The debug Chrome uses its own `--user-data-dir`; `chrome-restart` and `-StopChrome` only end processes of that profile.
 - Nothing machine-specific is committed: `local/config.local.json`, `local/.state/`, `local/*.log`, and the remote `~/.config/local-offload/remote.env` are all outside version control.
+- The remote runs commands on Windows over SSH as your Windows account; if that account is an administrator, the session is elevated too. Anyone who can log in to the remote server and read its SSH private key can therefore control this Windows machine as you. Keep the remote account secure, and double-click `stop-bridge.cmd` to close the tunnel when you are not using it.
+
+## Uninstall
+
+Windows (administrator PowerShell):
+
+```powershell
+.\local\stop-bridge.ps1 -StopChrome -TerminateMutagen           # close the tunnel, delete the sync session, stop the debug Chrome
+Unregister-ScheduledTask LocalOffload-ChromeCDP -Confirm:$false
+Remove-Item "$env:USERPROFILE\Desktop\local-offload bridge.lnk" -ErrorAction SilentlyContinue
+```
+
+Then remove the remote server's line from `C:\ProgramData\ssh\administrators_authorized_keys` (administrator accounts) or `~\.ssh\authorized_keys`. OpenSSH Server, Mutagen and Chrome are ordinary software; uninstall them if you no longer want them.
+
+On the remote:
+
+```bash
+claude mcp remove -s user chrome-devtools
+# delete the lines from "# >>> local-offload win-local >>>" to "# <<< local-offload win-local <<<" in ~/.ssh/config
+rm -rf ~/.config/local-offload ~/.claude/skills/local-offload
+```

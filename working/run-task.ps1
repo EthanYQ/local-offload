@@ -454,13 +454,14 @@ function Get-ProjectGitState {
     $head = Invoke-ProjectGit $Repo rev-parse -q --verify HEAD
     $branch = Invoke-ProjectGit $Repo symbolic-ref -q --short HEAD
     $staged = Invoke-ProjectGit $Repo diff --cached --quiet
-    $moved = Invoke-ProjectGit $Repo log -g -1 --format=%ct HEAD
+    # When HEAD last moved: the reflog entry's time (HEAD@{<unix>}), not the commit's date.
+    $moved = Invoke-ProjectGit $Repo log -g -1 --date=unix --format=%gd HEAD
     $eol = Invoke-ProjectGit $Repo config --get core.autocrlf
     return [ordered]@{
         HEAD     = if ($head.Code -eq 0) { $head.Text } else { '' }
         BRANCH   = if ($branch.Code -eq 0) { $branch.Text } else { '' }
         STAGED   = if ($staged.Code -eq 0) { '0' } else { '1' }
-        MOVED    = if ($moved.Code -eq 0) { $moved.Text } else { '0' }
+        MOVED    = if ($moved.Code -eq 0 -and $moved.Text -match '\{(\d+)\}') { $Matches[1] } else { '0' }
         AUTOCRLF = $eol.Text
     }
 }
@@ -541,6 +542,18 @@ function Invoke-GitEol {
     $set = Invoke-ProjectGit $repo config core.autocrlf input
     if ($set.Code -ne 0) { Write-Host "设置失败：$($set.Text)"; return 1 }
     [void](Invoke-ProjectGit $repo update-index -q --refresh)
+    # Listed as modified only because of line endings: re-adding records the current size
+    # and time; the blob is unchanged, so nothing new is staged.
+    $refreshed = 0
+    foreach ($file in @((Invoke-ProjectGit $repo diff-files --name-only).Text -split "`n" | Where-Object { $_ })) {
+        if (-not (Test-Path -LiteralPath (Join-Path $repo $file) -PathType Leaf)) { continue }
+        $converted = Invoke-ProjectGit $repo hash-object -- $file
+        $indexed = Invoke-ProjectGit $repo rev-parse -q --verify ":$file"
+        if ($converted.Code -eq 0 -and $indexed.Code -eq 0 -and $converted.Text -eq $indexed.Text) {
+            if ((Invoke-ProjectGit $repo add -- $file).Code -eq 0) { $refreshed++ }
+        }
+    }
+    if ($refreshed) { Write-Host "refreshed $refreshed file(s) that differed only in line endings" }
     Write-Host "core.autocrlf=input：$repo"
     return 0
 }

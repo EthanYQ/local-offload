@@ -35,9 +35,23 @@ git -C "$REPO" rev-parse --is-inside-work-tree >/dev/null 2>&1 || die "$REPO is 
 g() { git -C "$REPO" "$@"; }
 WORK="$HERE/work-task.sh"
 
+# Files that git lists as modified only because their line endings differ from the index
+# (an earlier CRLF checkout): when the converted content is the index blob, re-adding the
+# file just records its current size and time. Nothing new is staged.
+refresh_eol_only() {
+  local f n=0
+  g update-index -q --refresh >/dev/null 2>&1 || true
+  while IFS= read -r -d '' f; do
+    if [[ -f "$REPO/$f" && "$(g hash-object -- "$f" 2>/dev/null)" == "$(g rev-parse -q --verify ":$f" 2>/dev/null)" ]]; then
+      g add -- "$f" 2>/dev/null && n=$((n + 1))
+    fi
+  done < <(g diff-files --name-only -z)
+  ((n)) && info "refreshed $n file(s) that differed only in line endings" || true
+}
+
 if [[ "$MODE" == eol ]]; then
   g config core.autocrlf input
-  g update-index -q --refresh >/dev/null || true
+  refresh_eol_only
   ok "reasoning side: core.autocrlf=input in $REPO"
   "$WORK" git-eol -NoFlush
   exit
@@ -46,7 +60,9 @@ fi
 # ---------------------------------------------------------------- both states
 r_head="$(g rev-parse -q --verify HEAD || true)"
 r_branch="$(g symbolic-ref -q --short HEAD || true)"
-r_moved="$(g log -g -1 --format=%ct HEAD 2>/dev/null || echo 0)"
+# When HEAD last moved here: the reflog entry's time (%gd with --date=unix), not the commit's.
+r_moved="$(g log -g -1 --date=unix --format=%gd HEAD 2>/dev/null | tr -dc '0-9')"
+r_moved="${r_moved:-0}"
 [[ -n "$r_head" ]] || die "$REPO has no commits yet."
 
 state_args=(git-state -NoFlush -ReasoningHead "$r_head")

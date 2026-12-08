@@ -46,6 +46,8 @@ returns the task's exit code (255 means SSH itself failed).
 2. **All compute goes through `$WIN`.** Use a named task when one exists; use `--cmd` for
    anything ad hoc. Never hand-write `ssh win-local '…pwsh… "…"'` with nested quotes:
    `--cmd` sends the command as Base64, so nothing gets re-quoted by bash, cmd.exe or pwsh.
+   If the command contains `'` or spans lines, pass it on stdin so bash leaves it alone:
+   `$WIN --cmd - <<'PS'` … `PS`.
 3. **Look at pages only through the `chrome-devtools` MCP.** It drives the Windows Chrome
    over CDP. Do not install or launch a browser here. The bridge does not start Chrome;
    start it on demand: run `~/.claude/skills/local-offload/remote/chrome-ready.sh` before

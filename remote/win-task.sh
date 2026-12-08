@@ -4,6 +4,8 @@
 #   win-task.sh <task> [-Lines N] [-WaitSec N]   built-in or config.local.json task
 #   win-task.sh --cmd '<powershell command>' [-NoFlush] [-Isolated]
 #                                                 ad-hoc command, sent as UTF-8 Base64
+#   win-task.sh --cmd - [-NoFlush] [-Isolated] <<'PS'
+#                                                 same, script read from stdin (no bash quoting)
 #   win-task.sh --list                            print the task names Windows knows
 #
 # The exit code is run-task.ps1's exit code (255 = SSH itself failed).
@@ -15,7 +17,7 @@ source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/common.sh"
 load_env
 require_env WIN_ALIAS WIN_PWSH WIN_RUN_TASK
 
-usage() { sed -n '2,10s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"; exit "${1:-2}"; }
+usage() { sed -n '2,12s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"; exit "${1:-2}"; }
 
 (($#)) || usage
 args=()
@@ -27,7 +29,13 @@ case "$1" in
     ;;
   --cmd)
     (($# >= 2)) || die "--cmd takes one argument (quote the whole PowerShell command)."
-    b64="$(printf '%s' "$2" | base64 -w0)"
+    if [[ "$2" == - ]]; then
+      script="$(cat)"
+      [[ -n "${script//[[:space:]]/}" ]] || die "--cmd - read an empty script from stdin."
+    else
+      script="$2"
+    fi
+    b64="$(printf '%s' "$script" | base64 -w0)"
     args=(-CommandBase64 "$b64")
     shift 2
     for a in "$@"; do

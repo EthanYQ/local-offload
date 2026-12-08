@@ -71,7 +71,17 @@ any of those layers treat specially.
 remote/win-task.sh --cmd 'Get-ChildItem src -Recurse -Filter *.tsx | Measure-Object | % Count'
 ```
 
-which is the same as:
+A command with single quotes or several lines goes on stdin as a quoted heredoc, which
+bash passes through untouched:
+
+```bash
+remote/win-task.sh --cmd - <<'PS'
+Get-Content 'a b.txt' | Select-String "x"
+[DateTime]::Now.ToString("o")
+PS
+```
+
+Either form is the same as:
 
 ```bash
 B64=$(printf '%s' "$CMD" | base64 -w0)       # UTF-8 bytes, no line wrapping
@@ -89,7 +99,10 @@ Notes:
 - Use `printf '%s'`, not `echo`, so no trailing newline is encoded; `-w0` keeps the
   Base64 on one line (GNU coreutils).
 - Interpolate bash values before encoding: `--cmd "Get-Content -Tail 20 '$file'"`, and
-  keep single quotes out of `$file` or double them (`''`).
+  keep single quotes out of `$file` or double them (`''`). An unquoted heredoc
+  (`<<PS`) also interpolates, but then escape every PowerShell `$` as `\$`; prefer `<<'PS'`.
+- Never call `ssh` directly in a loop that reads stdin without `ssh -n`: ssh swallows
+  the rest of the input. `win-task.sh` is safe except with `--cmd -`, which reads stdin.
 - Long-running processes started with `--cmd` die when SSH disconnects. Use `dev-start`
   for anything that must keep running, or add a config task.
 

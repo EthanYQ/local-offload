@@ -164,7 +164,7 @@ if ($mutagen -and $config -and $config.localProjectPath) {
 $cdpPort = if ($config) { $config.cdpPort } else { 9222 }
 $version = Get-CdpVersion -Port $cdpPort
 if ($version) { Add-Result 'cdp' 'ok' "$($version.Browser) on 127.0.0.1:$cdpPort" }
-else { Add-Result 'cdp' 'fail' "nothing answers on 127.0.0.1:$cdpPort" "pwsh -NoProfile -File `"$(Join-Path $here 'run-task.ps1')`" -Task chrome-start" }
+else { Add-Result 'cdp' 'info' "debug Chrome not running; the remote starts it when it needs the browser (or: run-task.ps1 -Task chrome-start)" }
 
 # ---------------------------------------------------------------- remote host
 if ($Remote) {

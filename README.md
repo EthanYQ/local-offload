@@ -1,13 +1,13 @@
 # local-offload
 
-让**远程 2C2G Linux 上的 Claude Code** 借用**本地 Windows 工作站的独显与内存**：Vite / `tsc` / 构建在 Windows 上跑，页面与 WebGL 在 Windows 的 GPU Chrome 里验证，远程只负责编辑代码。
+让**远程 Linux 服务器上的 Claude Code** 借用**本地 Windows 工作站的独显与内存**：Vite / `tsc` / 构建在 Windows 上跑，页面与 WebGL 在 Windows 的 GPU Chrome 里验证，远程只负责编辑代码。
 
 这个仓库有两种身份：
 
-- **部署工具**：`local/`（Windows 端 PowerShell）和 `remote/`（Linux 端 bash）负责搭桥。
-- **Claude Code Skill**：仓库根目录就是 skill 目录，克隆到远程 `~/.claude/skills/local-offload` 后，Claude 读取 `SKILL.md` 并按其中规则把重任务交给 Windows。
+- **部署工具**：`local/`（Windows 端 PowerShell）和 `remote/`（Linux 端 bash），负责搭桥。
+- **Claude Code Skill**：仓库根目录就是 skill 目录，克隆到远程 `~/.claude/skills/local-offload` 后，Claude Code 读取 `SKILL.md` 并按其中规则把重任务交给 Windows。
 
-只复用成熟组件，不自建代理：Windows OpenSSH Server、SSH 反向隧道、Mutagen、Chrome DevTools Protocol、Windows 计划任务、[chrome-devtools-mcp](https://github.com/ChromeDevTools/chrome-devtools-mcp)。
+无合规风险，只复用成熟组件，不自建代理：Windows OpenSSH Server、SSH 反向隧道、Mutagen、Chrome DevTools Protocol、Windows 计划任务、[chrome-devtools-mcp](https://github.com/ChromeDevTools/chrome-devtools-mcp)。
 
 ## 工作原理
 
@@ -17,7 +17,7 @@
 │   ├─ Mutagen  本地项目 ◀═══ 双向同步 ═══▶ 远程项目            │
 │   └─ ssh -N -R 2222:127.0.0.1:22 -R 9222:127.0.0.1:9222      │
 │ OpenSSH Server :22   ← run-task.ps1（构建 / Vite / Chrome）   │
-│ GPU Chrome     :9222 ← 计划任务在桌面会话中启动，独立 profile │
+│ GPU Chrome     :9222 ← 计划任务在桌面会话中启动，独立 profile   │
 │ Vite           :5173 ← 只给本机 Chrome 访问                   │
 └──────────────────────────┬───────────────────────────────────┘
                            │ 本地主动连出的反向隧道（只绑远程 127.0.0.1）

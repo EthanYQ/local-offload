@@ -23,7 +23,7 @@ function New-ConfigFromPrompt {
     param([string]$TargetPath)
     if (-not $TargetPath) { $TargetPath = Join-Path (Get-LocalOffloadDir) 'config.local.json' }
     if ([Console]::IsInputRedirected) {
-        throw "缺少 $TargetPath，且当前不是交互式终端。`n请复制 local/config.example.json 为 local/config.local.json 并填写 remoteHost / remoteProjectPath / localProjectPath。"
+        throw "缺少 $TargetPath，且当前不是交互式终端。`n请运行：pwsh -NoProfile -File `"$(Join-Path (Get-LocalOffloadDir) 'init-config.ps1')`" -RemoteHost <host> -RemoteProjectPath <linux path> -LocalProjectPath <windows path>"
     }
 
     $examplePath = Join-Path (Get-LocalOffloadDir) 'config.example.json'
@@ -59,11 +59,10 @@ function New-ConfigFromPrompt {
 function Ensure-MutagenSession {
     param([Parameter(Mandatory)]$Config)
 
-    $mutagenCommand = Get-Command mutagen -ErrorAction SilentlyContinue
-    if (-not $mutagenCommand) {
+    $mutagen = Get-MutagenExecutable
+    if (-not $mutagen) {
         throw 'Mutagen 未安装。请运行 local/setup-host.ps1 -Install，或参考 https://github.com/mutagen-io/mutagen/releases'
     }
-    $mutagen = $mutagenCommand.Source
     $session = Get-MutagenSessionName -LocalProjectPath $Config.localProjectPath
 
     $existingOutput = (& $mutagen sync list $session 2>&1 | Out-String)
@@ -79,7 +78,7 @@ function Ensure-MutagenSession {
     } else {
         $remotePath = $Config.remoteProjectPath.Replace("'", "'\''")
         Write-Host "确保远程目录存在：$($Config.remoteHost):$($Config.remoteProjectPath)"
-        & ssh -o ConnectTimeout=10 $Config.remoteHost "mkdir -p -- '$remotePath'" 2>&1 | Out-Host
+        & ssh -n -o BatchMode=yes -o ConnectTimeout=10 $Config.remoteHost "mkdir -p -- '$remotePath'" 2>&1 | Out-Host
         if ($LASTEXITCODE -ne 0) {
             Write-Host '警告：无法预先创建远程目录（Mutagen 可能仍会尝试创建）。' -ForegroundColor Yellow
         }
@@ -152,7 +151,7 @@ function Start-ReverseTunnel {
         $Config.remoteHost
     )
 
-    Write-Host "建立 SSH 反向隧道：$($Config.remoteHost)（远程 2222→本机 22，$($Config.cdpPort)→本机 $($Config.cdpPort)）"
+    Write-Host "建立 SSH 反向隧道：$($Config.remoteHost)（远程 $($Config.sshReversePort)→本机 22，$($Config.cdpPort)→本机 $($Config.cdpPort)）"
     $process = Start-Process -FilePath $ssh -ArgumentList $arguments `
         -RedirectStandardOutput $stdoutLog -RedirectStandardError $stderrLog `
         -WindowStyle Hidden -PassThru
@@ -181,7 +180,7 @@ function Test-RemoteTunnel {
     param([Parameter(Mandatory)]$Config)
     $pattern = "127\.0\.0\.1:($($Config.sshReversePort)|$($Config.cdpPort))"
     $remoteCommand = "ss -ltn 2>/dev/null | grep -E '$pattern'"
-    $output = (& ssh -o BatchMode=yes -o ConnectTimeout=10 $Config.remoteHost $remoteCommand 2>&1 | Out-String)
+    $output = (& ssh -n -o BatchMode=yes -o ConnectTimeout=10 $Config.remoteHost $remoteCommand 2>&1 | Out-String)
     $exitCode = $LASTEXITCODE
     if ($exitCode -eq 0 -and -not [string]::IsNullOrWhiteSpace($output)) {
         Write-Host '远程监听检查：'
@@ -262,11 +261,10 @@ try {
     }
 
     Write-Host ''
-    Write-Host '桥接已就绪。远程 Linux 端可执行：' -ForegroundColor Green
-    Write-Host "  ssh -p $($config.sshReversePort) $env:USERNAME@127.0.0.1"
-    Write-Host "  curl http://127.0.0.1:$($config.cdpPort)/json/version"
-    Write-Host "  ssh -p $($config.sshReversePort) $env:USERNAME@127.0.0.1 'pwsh -NoProfile -File `"$(Join-Path (Get-LocalOffloadDir) 'run-task.ps1')`" -Task chrome-start'"
+    Write-Host '桥接已就绪。' -ForegroundColor Green
     if ($session) { Write-Host "  Mutagen 会话：$session" }
+    Write-Host '  远程端首次配置所需的参数与交接消息：'
+    Write-Host "    pwsh -NoProfile -File `"$(Join-Path (Get-LocalOffloadDir) 'handoff.ps1')`""
     if (-not $chromeReady) {
         Write-Host '注意：隧道/同步已建立，但调试 Chrome 未就绪。' -ForegroundColor Yellow
         exit 1

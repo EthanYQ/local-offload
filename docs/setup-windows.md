@@ -1,6 +1,6 @@
 # Windows 工作站配置
 
-README 的[快速开始](../README.md#快速开始)是最短路径；本文是每一步的细节和可选参数。
+README 的[快速开始](../README.md#快速开始)是最短路径；本文是每一步的细节和可选参数。让 Claude Code 自动部署时，它按 [references/deploy-local.md](../references/deploy-local.md) 调用的也是这里的脚本。
 
 ## 0. 前置条件
 
@@ -30,6 +30,7 @@ pwsh -NoProfile -File .\local\setup-host.ps1 -Install   # 缺什么装什么（�
 | `-OpenFirewall` | 开放 22 入站。反向隧道只走回环地址，默认不需要；只有局域网 SSH 才加 |
 | `-StopSshAgentService` | 停止并改为手动启动系统级 `ssh-agent`。winget 的 OpenSSH MSI 会把它注册为自动启动的 LocalSystem 服务，和 SourceTree 等 GUI 工具的用户级 agent 冲突（`Access is denied`） |
 | `-SkipScheduledTask` | 不注册计划任务 |
+| `-Elevate` | 当前终端未提权时，以相同参数通过 UAC 重新启动自身，等待结束并回放输出（`local/.state/setup-host-elevated.log`），退出码与提权进程一致；UAC 被拒绝时退出码 3。供 agent 等非管理员终端使用 |
 
 脚本可重复运行。
 
@@ -40,7 +41,16 @@ Copy-Item .\local\config.example.json .\local\config.local.json
 notepad .\local\config.local.json
 ```
 
-该文件已被 git 忽略。也可以跳过这一步：`start-bridge.ps1` 发现文件不存在时，会在交互式终端里询问三个必填项并用模板生成。
+该文件已被 git 忽略。也可以用非交互方式生成或修改（只改传入的字段，没有变化就不写文件）：
+
+```powershell
+pwsh -NoProfile -File .\local\init-config.ps1 -RemoteHost bytev -RemoteProjectPath /root/dev/app -LocalProjectPath D:\src\app
+pwsh -NoProfile -File .\local\init-config.ps1          # 只显示当前值；缺必填项时退出码 2 并打印 MISSING
+```
+
+`start-bridge.ps1` 发现文件不存在时，也会在交互式终端里询问三个必填项。
+
+远程端口不是 22 时，先在 Windows 的 `~/.ssh/config` 里建一个 `Host` 别名，再把别名填进 `remoteHost`：Mutagen 和隧道都原样使用 `remoteHost`，无法携带端口。
 
 | 字段 | 必填 | 说明 |
 | --- | --- | --- |
@@ -93,6 +103,29 @@ pwsh -NoProfile -File .\local\stop-bridge.ps1 -TerminateMutagen  # 删除 Mutage
 
 隧道、Mutagen、调试 Chrome 都是长期进程；重启电脑或注销后需要重新 `start-bridge.ps1 -WithChrome`。
 
+## 5. 检查与交接
+
+```powershell
+pwsh -NoProfile -File .\local\probe.ps1            # 只读：本机组件、配置、免密 SSH、隧道、Mutagen、CDP
+pwsh -NoProfile -File .\local\probe.ps1 -Remote    # 另外通过一次 SSH 检查远程：工具、Claude Code、skill 版本、remote.env、端口、远程→本机免密、MCP
+pwsh -NoProfile -File .\local\run-task.ps1 -Task chrome-gpu   # 调试 Chrome 的 WebGL 是否走独显（0 独显 / 2 软件渲染）
+pwsh -NoProfile -File .\local\handoff.ps1          # 给远程 Claude Code 的交接消息
+pwsh -NoProfile -File .\local\handoff.ps1 -Format env    # remote.env 内容，可直接通过 ssh 写到远程
+pwsh -NoProfile -File .\local\handoff.ps1 -Format args   # remote/setup-ssh-alias.sh 的参数
+```
+
+`probe.ps1` 什么都不改，每个失败项下面给出修复命令；`-Json` 输出机器可读结果。
+
+## 6. 在 Windows 上安装 skill
+
+Windows 上的 Claude Code 也加载这个 skill（用于部署和修复桥接）。它必须和计划任务运行的是同一个工作副本：直接克隆到 `%USERPROFILE%\.claude\skills\local-offload`，或者给已有工作副本建目录联接：
+
+```powershell
+New-Item -ItemType Junction -Path $env:USERPROFILE\.claude\skills\local-offload -Target D:\path\to\local-offload
+```
+
+工作副本换了位置后，重新运行 `setup-host.ps1`，让计划任务指向新路径（`probe.ps1` 的 `schtask` 检查会提示）。
+
 ## 日志与状态
 
 都在仓库的 `local/` 下，已被 git 忽略：
@@ -103,3 +136,4 @@ pwsh -NoProfile -File .\local\stop-bridge.ps1 -TerminateMutagen  # 删除 Mutage
 | `local/chrome-cdp.log` | 调试 Chrome 启停 |
 | `local/vite.log` | `dev-start` 启动的 Vite（远程用 `win-task.sh dev-logs` 查看） |
 | `local/.state/*.json` | 隧道、Vite 的 PID 与启动时间 |
+| `local/.state/setup-host-elevated.log` | `setup-host.ps1 -Elevate` 提权进程的输出 |

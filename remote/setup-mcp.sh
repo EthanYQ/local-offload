@@ -12,6 +12,7 @@
 set -euo pipefail
 source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/common.sh"
 load_env
+augment_path
 
 NAME=chrome-devtools
 SCOPE=user

@@ -24,6 +24,10 @@ $WIN dev-start        # no-op when 5173 already listens
 
 ## 3. Ask WebGL which GPU it uses
 
+Quick browser-level answer without the MCP: `$WIN chrome-gpu` (exit 0 hardware, 2
+software; it probes a throwaway background tab). It does not tell you about the app's own
+canvas, so for a 3D page also run the check below inside that page.
+
 `evaluate_script { pageId, function: <below> }`:
 
 ```js

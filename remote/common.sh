@@ -73,3 +73,28 @@ tcp_listening() {
     (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null
   fi
 }
+
+# Non-interactive `ssh host cmd` sessions skip ~/.bashrc, so tools installed per user
+# (the Claude Code native installer, npm -g with a user prefix, nvm) are not on PATH.
+augment_path() {
+  local dir
+  for dir in "$HOME/.local/bin" "$HOME/.npm-global/bin" "$HOME/bin"; do
+    [[ -d "$dir" && ":$PATH:" != *":$dir:"* ]] && PATH="$dir:$PATH"
+  done
+  if ! command -v node >/dev/null 2>&1 && [[ -d "$HOME/.nvm/versions/node" ]]; then
+    dir="$(ls -d "$HOME"/.nvm/versions/node/*/bin 2>/dev/null | sort -V | tail -1)"
+    [[ -n "$dir" ]] && PATH="$dir:$PATH"
+  fi
+  export PATH
+}
+
+# The key setup-ssh-alias.sh uses for win-local: --identity / WIN_IDENTITY, else the
+# first default key that exists. Prints the private key path (may not exist yet).
+default_identity() {
+  local candidate
+  if [[ -n "${WIN_IDENTITY:-}" ]]; then printf '%s' "$WIN_IDENTITY"; return; fi
+  for candidate in "$HOME/.ssh/id_ed25519" "$HOME/.ssh/id_ecdsa" "$HOME/.ssh/id_rsa"; do
+    [[ -f "$candidate" ]] && { printf '%s' "$candidate"; return; }
+  done
+  printf '%s' "$HOME/.ssh/id_ed25519"
+}

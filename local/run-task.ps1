@@ -8,6 +8,7 @@
       chrome-start    通过 LocalOffload-ChromeCDP 计划任务在桌面会话拉起调试 Chrome
       chrome-restart  停止并用计划任务重新拉起（用于 WebGL context lost 恢复）
       chrome-status   查看 CDP / 调试 Chrome 进程状态
+      chrome-gpu      在调试 Chrome 里新建后台空白页读取 WebGL 渲染器；硬件 GPU 退出 0，SwiftShader 退出 2
       dev-start       后台启动本地 Vite（WMI 脱离 SSH 会话，日志写入 local/vite.log）
       dev-stop        停止由 dev-start 拉起的进程树
       dev-logs        查看 vite.log 最近 N 行（-Lines）
@@ -344,7 +345,7 @@ function Invoke-NamedTask {
     $definition = Get-TaskDefinition -Config $Config -Name $Name
     if (-not $definition -or [string]::IsNullOrWhiteSpace($definition.command)) {
         Write-Host "未知任务：$Name"
-        Write-Host '内置任务：chrome-start, chrome-restart, chrome-status, dev-start, dev-stop, dev-logs'
+        Write-Host '内置任务：chrome-start, chrome-restart, chrome-status, chrome-gpu, dev-start, dev-stop, dev-logs'
         $names = @($Config.tasks.PSObject.Properties.Name)
         if ($names.Count -gt 0) { Write-Host "配置任务：$($names -join ', ')" }
         Write-Host '临时命令：-CommandBase64 <base64>'
@@ -384,6 +385,7 @@ try {
         'chrome-start' { exit (Start-ChromeViaTask) }
         'chrome-restart' { exit (Restart-Chrome) }
         'chrome-status' { exit (Invoke-ChromeCdpScript -Action status) }
+        'chrome-gpu' { exit (Invoke-ChromeCdpScript -Action gpu) }
         'dev-start' { exit (Start-DevServer) }
         'dev-stop' { exit (Stop-DevServer) }
         'dev-logs' { exit (Show-DevLogs) }

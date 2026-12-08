@@ -71,6 +71,28 @@ Vite 使用 WMI 而不是普通 `Start-Process`，是因为 Windows OpenSSH 会�
 - `remote/setup-ssh-alias.sh`：`~/.ssh/config` 中只维护带标记的托管块，内容相同时不写盘。
 - `remote/setup-mcp.sh`：已安装则不重装，MCP 条目与期望一致时不改动，不一致才替换。
 - `remote/verify-bridge.sh`：只读检查，Mutagen 探针文件在退出时清理。
+- `local/init-config.ps1`：只改传入的字段，内容不变时不写盘。
+- `local/probe.ps1`、`remote/probe.sh`、`local/handoff.ps1`：只读。
+
+## 部署流程的设计原则
+
+部署由 agent 按 `references/deploy-local.md` / `deploy-remote.md` 分阶段执行，几条原则贯穿所有脚本：
+
+- **先探测，后计划，再执行。** 每个阶段先跑只读 probe，只做失败项对应的步骤，做完再 probe 一次确认。probe 每项给出 `fix:` 命令，agent 不需要自己猜修复办法。
+- **幂等即可恢复。** 每个脚本都能重复运行；中途失败时修复原因后重跑同一步，不需要回滚，也不需要记住做到了哪一步。
+- **无人值守。** 每个需要输入的地方都有非交互入口：`init-config.ps1` 代替 `Read-Host`，`setup-host.ps1 -Elevate` 代替“请以管理员身份运行”，`handoff.ps1 -Format env` 通过 SSH 写远程配置（不经过 bash/cmd 引号），`setup-ssh-alias.sh --yes` 不暂停，`--print-pubkey` 让 Windows 端直接取得远程公钥。
+- **有界等待。** 所有网络调用都有超时：`probe.ps1` 的 SSH 调用读到结束标记就返回，超时即结束进程；一次性 `ssh` 都带 `BatchMode=yes`。
+- **只有人能做的事交给人，并且一次说清楚：** UAC 确认、首次输入远程密码、在远程登录 Claude Code、Claude Code 重启以加载 MCP。
+
+## 状态：只存输入，不存健康度
+
+| 存什么 | 在哪里 | 原因 |
+| --- | --- | --- |
+| 输入（主机、路径、端口） | Windows `local/config.local.json`；远程 `~/.config/local-offload/remote.env` | 无法探测出来，必须记住 |
+| 进程身份（隧道、Vite 的 PID 与启动时间） | `local/.state/*.json` | 用来安全地停止自己启动的进程，不误杀 |
+| 健康度（隧道通不通、MCP 是否可用、同步是否正常） | **不存** | 隧道随时会断，缓存的结论会误导 agent；probe 只要几秒，每次现查 |
+| 本机是哪一端 | **不存** | 由操作系统决定（Windows = 本地，Linux = 远程），SKILL.md 开头即判断 |
+| 部署进度 | **不存** | 每个阶段由 probe 判断是否已完成；重新开始等价于从第一个失败项继续 |
 
 ## 配置的两处来源
 

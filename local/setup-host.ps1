@@ -8,6 +8,12 @@
     pwsh -NoProfile -File .\local\setup-host.ps1
     pwsh -NoProfile -File .\local\setup-host.ps1 -Install
     pwsh -NoProfile -File .\local\setup-host.ps1 -AuthorizedKeyPath .\remote-key.pub -FixAuthorizedKeysAcl
+    pwsh -NoProfile -File .\local\setup-host.ps1 -Install -Elevate   # 从非管理员终端（如 agent）运行：弹一次 UAC
+
+.NOTES
+    -Elevate：当前进程未提权时，用 RunAs 以相同参数重新启动自身，等待结束，
+    回放提权进程的输出（local/.state/setup-host-elevated.log），并以它的退出码退出。
+    用户拒绝 UAC 时退出码为 3。已提权时 -Elevate 不起作用。
 #>
 [CmdletBinding()]
 param(
@@ -18,12 +24,59 @@ param(
     [string]$AuthorizedKeyPath,
     [string]$ConfigPath,
     [string]$MutagenInstallDir,
-    [switch]$SkipScheduledTask
+    [switch]$SkipScheduledTask,
+    [switch]$Elevate,
+    # 内部使用：-Elevate 重启的提权进程把输出记录到这里。
+    [string]$TranscriptPath
 )
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'common.ps1')
 Initialize-Utf8Console
+Sync-SessionPath
+
+if ($Elevate -and -not (Test-IsElevated)) {
+    $log = Join-Path (Get-StateDirectory) 'setup-host-elevated.log'
+    Remove-Item -LiteralPath $log -Force -ErrorAction SilentlyContinue
+    $forward = New-Object System.Collections.Generic.List[string]
+    $forward.AddRange([string[]]@('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $PSCommandPath))
+    foreach ($entry in $PSBoundParameters.GetEnumerator()) {
+        if ($entry.Key -in @('Elevate', 'TranscriptPath')) { continue }
+        if ($entry.Value -is [System.Management.Automation.SwitchParameter]) {
+            if ($entry.Value.IsPresent) { $forward.Add("-$($entry.Key)") }
+        } else {
+            $value = [string]$entry.Value
+            # 相对路径在提权进程里会以 System32 为基准，先转成绝对路径。
+            if ($entry.Key -in @('AuthorizedKeyPath', 'ConfigPath', 'MutagenInstallDir') -and $value) {
+                $value = [System.IO.Path]::GetFullPath($value)
+            }
+            $forward.Add("-$($entry.Key)")
+            $forward.Add($value)
+        }
+    }
+    $forward.Add('-TranscriptPath')
+    $forward.Add($log)
+    # Start-Process 不会替我们加引号；结尾反斜杠要成对，否则会吞掉右引号。
+    $argumentLine = ($forward | ForEach-Object { '"' + (($_ -replace '"', '\"') -replace '(\\+)$', '$1$1') + '"' }) -join ' '
+
+    Write-Host '需要管理员权限：Windows 将弹出 UAC 确认框，请点击“是”。'
+    try {
+        $child = Start-Process -FilePath (Get-PwshExecutable) -ArgumentList $argumentLine -Verb RunAs -Wait -PassThru
+    } catch {
+        Write-Host "未获得管理员权限（UAC 被拒绝或不可用）：$($_.Exception.Message)" -ForegroundColor Red
+        exit 3
+    }
+    if (Test-Path -LiteralPath $log) {
+        Get-Content -LiteralPath $log -Encoding utf8 | Out-Host
+    } else {
+        Write-Host "提权进程没有留下输出：$log"
+    }
+    exit $child.ExitCode
+}
+
+if ($TranscriptPath) {
+    Start-Transcript -LiteralPath $TranscriptPath -Force | Out-Null
+}
 
 $problems = New-Object System.Collections.Generic.List[string]
 
@@ -268,12 +321,12 @@ function Install-Mutagen {
 
 function Test-Mutagen {
     Write-Section 'Mutagen'
-    $command = Get-Command mutagen -ErrorAction SilentlyContinue
-    if (-not $command) {
+    $mutagen = Get-MutagenExecutable
+    if (-not $mutagen) {
         Write-Check -Name 'mutagen' -Ok $false -Detail '未安装'
         if ($Install) {
             Install-Mutagen
-            $command = Get-Command mutagen -ErrorAction SilentlyContinue
+            $mutagen = Get-MutagenExecutable
         } else {
             Write-Host '  安装：pwsh -NoProfile -File .\local\setup-host.ps1 -Install'
             Write-Host '  或手动下载：https://github.com/mutagen-io/mutagen/releases'
@@ -281,13 +334,13 @@ function Test-Mutagen {
             return $false
         }
     }
-    if (-not $command) {
+    if (-not $mutagen) {
         Write-Check -Name 'mutagen' -Ok $false -Detail '安装后仍未找到，请重开终端'
         $problems.Add('Mutagen')
         return $false
     }
-    $version = (& $command.Source version 2>&1 | Select-Object -First 1)
-    Write-Check -Name 'mutagen' -Ok $true -Detail "$version ($($command.Source))"
+    $version = (& $mutagen version 2>&1 | Select-Object -First 1)
+    Write-Check -Name 'mutagen' -Ok $true -Detail "$version ($mutagen)"
     return $true
 }
 

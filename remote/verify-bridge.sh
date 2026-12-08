@@ -1,24 +1,27 @@
 #!/usr/bin/env bash
-# Four-step health check of the Windows bridge. Exits non-zero on the first failure.
+# Five-step health check of the Windows bridge. Exits non-zero on the first failure.
 #
-#   verify-bridge.sh [--no-wake] [--sync-timeout SEC]
+#   verify-bridge.sh [--no-wake] [--sync-timeout SEC] [--no-gpu]
 #
 #   1. TCP listeners on 127.0.0.1:$WIN_SSH_PORT (SSH) and :$CDP_PORT (CDP)
 #   2. ssh win-local -> run-task.ps1 -Task chrome-status (chrome-start if CDP is down)
 #   3. curl /json/version through the tunnel
 #   4. Mutagen round trip: remote -> Windows, Windows -> remote, delete -> Windows
+#   5. chrome-gpu: WebGL in the debug Chrome renders on the hardware GPU, not SwiftShader
 set -euo pipefail
 source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/common.sh"
 load_env
 require_env WIN_ALIAS WIN_PWSH WIN_RUN_TASK REMOTE_PROJECT
 
 WAKE=1
+GPU=1
 SYNC_TIMEOUT=20
 while (($#)); do
   case "$1" in
     --no-wake) WAKE=0; shift ;;
+    --no-gpu) GPU=0; shift ;;
     --sync-timeout) SYNC_TIMEOUT="$2"; shift 2 ;;
-    -h|--help) sed -n '2,10s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"; exit 0 ;;
+    -h|--help) sed -n '2,11s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"; exit 0 ;;
     *) die "Unknown argument: $1" ;;
   esac
 done
@@ -28,7 +31,7 @@ WIN_TASK="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/win-task.sh"
 started=$SECONDS
 
 # ------------------------------------------------------------------ 1
-echo "== 1/4 Tunnel listeners"
+echo "== 1/5 Tunnel listeners"
 for port in "$WIN_SSH_PORT" "$CDP_PORT"; do
   if tcp_listening "$port"; then
     ok "127.0.0.1:$port is listening"
@@ -38,7 +41,7 @@ for port in "$WIN_SSH_PORT" "$CDP_PORT"; do
 done
 
 # ------------------------------------------------------------------ 2
-echo "== 2/4 ssh $WIN_ALIAS -> run-task.ps1"
+echo "== 2/5 ssh $WIN_ALIAS -> run-task.ps1"
 if ! status="$("$WIN_TASK" chrome-status 2>&1 | tr -d '\r')"; then
   printf '%s\n' "$status" | tail -8 >&2
   die "run-task.ps1 -Task chrome-status failed (ssh $WIN_ALIAS)."
@@ -57,14 +60,14 @@ else
 fi
 
 # ------------------------------------------------------------------ 3
-echo "== 3/4 CDP /json/version"
+echo "== 3/5 CDP /json/version"
 if ! version="$(curl -sf -m 5 "http://127.0.0.1:$CDP_PORT/json/version")"; then
   die "http://127.0.0.1:$CDP_PORT/json/version did not answer."
 fi
 ok "Browser: $(jq -r '.Browser' <<<"$version" 2>/dev/null || grep -o '"Browser"[^,]*' <<<"$version")"
 
 # ------------------------------------------------------------------ 4
-echo "== 4/4 Mutagen sync ($REMOTE_PROJECT)"
+echo "== 4/5 Mutagen sync ($REMOTE_PROJECT)"
 [[ -d "$REMOTE_PROJECT" ]] || die "REMOTE_PROJECT $REMOTE_PROJECT does not exist."
 token="$(date +%s)-$$-$RANDOM"
 up=".local-offload-probe-up-$token.txt"
@@ -115,6 +118,24 @@ cleanup
 win_wait absent "$up" && win_wait absent "$down" \
   || die "Deleting the probes on the remote did not propagate to Windows within ${SYNC_TIMEOUT}s."
 ok "Deletes propagate in ~$((SECONDS - t0))s"
+
+# ------------------------------------------------------------------ 5
+echo "== 5/5 WebGL renderer (chrome-gpu)"
+if ((GPU)); then
+  set +e
+  gpu="$("$WIN_TASK" chrome-gpu 2>&1 | tr -d '\r')"
+  code=$?
+  set -e
+  renderer="$(sed -n 's/^Renderer *: //p' <<<"$gpu")"
+  case "$code" in
+    0) ok "Hardware GPU: $renderer" ;;
+    2) die "Software rendering ($renderer). Run: win-task.sh chrome-restart; if it persists the Windows user is not at the desktop." ;;
+    *) printf '%s\n' "$gpu" | tail -5 >&2
+       die "chrome-gpu failed (exit $code). Is run-task.ps1 on Windows older than this checkout? git pull there." ;;
+  esac
+else
+  info "skipped (--no-gpu)"
+fi
 
 echo
 ok "Bridge healthy ($((SECONDS - started))s)."

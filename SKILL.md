@@ -1,9 +1,27 @@
 ---
 name: local-offload
-description: Offload heavy frontend work from this small 2C2G Linux host to the user's Windows workstation over an SSH reverse tunnel. Use whenever a task would run vite, npm run build/dev, tsc, webpack, a bundler, tests that need a browser, or Chromium; whenever you need to start, stop or read logs of the Vite dev server; and whenever you must look at a page, take a screenshot, check console errors, or verify Three.js / WebGL rendering on a real GPU.
+description: Offload heavy frontend work from this small 2C2G Linux host to the user's Windows workstation over an SSH reverse tunnel. Use whenever a task would run vite, npm run build/dev, tsc, webpack, a bundler, tests that need a browser, or Chromium; whenever you need to start, stop or read logs of the Vite dev server; and whenever you must look at a page, take a screenshot, check console errors, or verify Three.js / WebGL rendering on a real GPU. Also use it, on either machine, to deploy, set up, check or repair the local-offload bridge (Windows workstation or Linux server).
 ---
 
 # local-offload
+
+## First: which side are you on?
+
+Decide from the OS, never from memory or a cached note:
+
+- **Windows** (`uname` says MINGW/MSYS, or `$IsWindows`): you are the **local**
+  workstation. The offload rules below do not apply here; this machine runs builds
+  itself. Use this skill only to deploy or repair the bridge: follow
+  [references/deploy-local.md](references/deploy-local.md).
+- **Linux**: you are the **remote** host. Everything below applies. If the user asks to
+  set up, finish or repair the bridge, or `remote/probe.sh` shows failures you cannot fix
+  with the playbook, follow [references/deploy-remote.md](references/deploy-remote.md).
+
+Bridge health is never stored: probe it (`probe.ps1` / `probe.sh`, read-only, seconds).
+The only persistent state is the inputs: `local/config.local.json` on Windows and
+`~/.config/local-offload/remote.env` here.
+
+## On the remote host (Linux)
 
 This host has 2 CPUs and 2 GB RAM. The user's Windows workstation (discrete GPU,
 plenty of RAM) is reachable through a reverse tunnel that the workstation opens:
@@ -40,6 +58,7 @@ WIN=~/.claude/skills/local-offload/remote/win-task.sh
 $WIN chrome-status            # is the debug Chrome up? (always exits 0; read "CDP : healthy")
 $WIN chrome-start             # start GPU Chrome in the desktop session (no-op if up)
 $WIN chrome-restart           # kill + restart the debug Chrome only (WebGL context lost)
+$WIN chrome-gpu               # exit 0 if WebGL uses the hardware GPU, 2 if SwiftShader
 $WIN dev-start [-WaitSec 60]  # start Vite detached; returns once 5173 listens
 $WIN dev-stop                 # stop that Vite
 $WIN dev-logs [-Lines 200]    # tail local/vite.log
@@ -86,5 +105,6 @@ For 3D scenes also confirm the page renders on the real GPU before judging visua
 | Edited file not visible on Windows after ~10 s | Mutagen is paused or in conflict. Ask the user to run `mutagen sync list` on Windows. |
 | `exit 255` from `WIN` | SSH failed (tunnel or key). Run `verify-bridge.sh`. |
 
-Run `remote/verify-bridge.sh` whenever something looks wrong before guessing; it checks the
-tunnel, `run-task.ps1`, CDP and a Mutagen round trip in about 20 s.
+When something looks wrong, look before guessing: `remote/probe.sh` (read-only, ~5 s)
+says which piece is down and how to fix it; `remote/verify-bridge.sh` (~20 s) also
+proves a Mutagen round trip and the hardware GPU.

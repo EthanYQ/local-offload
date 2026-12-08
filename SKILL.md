@@ -52,6 +52,9 @@ returns the task's exit code (255 means SSH itself failed).
    the first browser call of a task, and again whenever an MCP call fails to connect
    (`ECONNREFUSED`, `fetch failed`, "Could not connect"). It returns in milliseconds when
    Chrome is already up, so it is cheap to call.
+   **Never take focus on the user's desktop:** do not pass `bringToFront: true` to
+   `select_page`; the Chrome window keeps rendering behind their windows, so nothing needs
+   it in front. Use `new_page` normally (it switches the tab, not the user's window).
 4. The dev server URL is `http://127.0.0.1:5173` **as seen from Windows**. Open it in the
    MCP browser; do not `curl` it from this host (the tunnel does not forward 5173).
 

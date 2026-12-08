@@ -477,8 +477,11 @@ function Register-ChromeTask {
     $cdpScript = Join-Path $PSScriptRoot 'chrome-cdp.ps1'
     if (-not (Test-Path -LiteralPath $cdpScript)) { throw "找不到 chrome-cdp.ps1：$cdpScript" }
 
-    $argument = "-NoProfile -WindowStyle Hidden -File `"$cdpScript`" -Action start"
-    $action = New-ScheduledTaskAction -Execute $pwshPath -Argument $argument -WorkingDirectory (Get-LocalOffloadDir)
+    # conhost --headless: no console window at all. `pwsh -WindowStyle Hidden` still opens one
+    # (a Windows Terminal window when that is the default terminal) and hides it ~0.3 s later,
+    # which takes keyboard focus away from whatever the user is typing in.
+    $argument = "--headless `"$pwshPath`" -NoProfile -NonInteractive -File `"$cdpScript`" -Action start"
+    $action = New-ScheduledTaskAction -Execute (Join-Path $env:SystemRoot 'System32\conhost.exe') -Argument $argument -WorkingDirectory (Get-LocalOffloadDir)
     # Interactive 登录类型：只在当前用户真实桌面会话中运行，避免 Session 0 失去 GPU。
     $principal = New-ScheduledTaskPrincipal -UserId (Get-UserIdentityName) -LogonType Interactive -RunLevel Limited
     $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew
@@ -493,7 +496,7 @@ function Register-ChromeTask {
 
     $task = Get-ScheduledTask -TaskName (Get-ScheduledTaskName)
     Write-Check -Name '计划任务' -Ok $true -Detail "State=$($task.State)"
-    Write-Host "  Action   : $pwshPath $argument"
+    Write-Host "  Action   : conhost.exe $argument"
     Write-Host "  Principal: $($task.Principal.UserId) / LogonType=$($task.Principal.LogonType) / RunLevel=$($task.Principal.RunLevel)"
     Write-Host '  提示：该任务没有触发器，只能由远程端用 schtasks /run 或 run-task.ps1 -Task chrome-start 触发。'
     return $true

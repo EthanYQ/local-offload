@@ -85,10 +85,13 @@ if (-not $task) {
 } else {
     $expected = Join-Path $here 'chrome-cdp.ps1'
     $arguments = [string]$task.Actions[0].Arguments
-    if ($arguments.IndexOf($expected, [StringComparison]::OrdinalIgnoreCase) -ge 0) {
-        Add-Result 'schtask' 'ok' "$($task.State), runs $expected"
-    } else {
+    $headless = ([string]$task.Actions[0].Execute) -match 'conhost(\.exe)?$' -and $arguments -match '--headless'
+    if ($arguments.IndexOf($expected, [StringComparison]::OrdinalIgnoreCase) -lt 0) {
         Add-Result 'schtask' 'fail' "points elsewhere: $arguments" "pwsh -NoProfile -File `"$setupHost`"  (re-registers it for this checkout)"
+    } elseif (-not $headless) {
+        Add-Result 'schtask' 'warn' 'starts with a visible console that takes focus for a moment' "pwsh -NoProfile -File `"$setupHost`"  (re-registers it headless)"
+    } else {
+        Add-Result 'schtask' 'ok' "$($task.State), runs $expected"
     }
 }
 

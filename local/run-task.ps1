@@ -95,10 +95,17 @@ exit 0
 function Invoke-ChromeCdpScript {
     param([Parameter(Mandatory)][string]$Action)
     $scriptPath = Join-Path $PSScriptRoot 'chrome-cdp.ps1'
-    $pwsh = Get-PwshExecutable
-    $arguments = @('-NoProfile', '-NonInteractive', '-File', $scriptPath, '-Action', $Action)
-    if ($ConfigPath) { $arguments += @('-ConfigPath', $ConfigPath) }
-    & $pwsh @arguments 2>&1 | Out-Host
+    # In-process (no second pwsh start, ~0.5 s saved per call). The script runs in its own
+    # scope, catches its own errors and ends with `exit <code>`, which returns here.
+    $arguments = @{ Action = $Action }
+    if ($ConfigPath) { $arguments.ConfigPath = $ConfigPath }
+    $global:LASTEXITCODE = 0
+    try {
+        & $scriptPath @arguments 2>&1 | Out-Host
+    } catch {
+        Write-Host "chrome-cdp.ps1 failed: $($_.Exception.Message)"
+        return 1
+    }
     return [int]$LASTEXITCODE
 }
 

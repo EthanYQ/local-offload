@@ -67,7 +67,14 @@ function Start-DebugChrome {
         "--remote-debugging-port=$port",
         "--user-data-dir=`"$($Context.Profile)`"",
         '--no-first-run',
-        '--no-default-browser-check'
+        '--no-default-browser-check',
+        # Restarts kill Chrome; without this it shows "Restore pages?" and raises its window.
+        '--hide-crash-restore-bubble',
+        # The window stays behind the user's windows (nothing brings it to the front), so keep
+        # a covered window rendering at full rate: rAF / WebGL would otherwise pause.
+        '--disable-backgrounding-occluded-windows',
+        '--disable-renderer-backgrounding',
+        '--disable-background-timer-throttling'
     )
     Write-LogLine "启动调试 Chrome：$($Context.Chrome)（profile: $($Context.Profile), port: $port）" -LogPath $logPath
     Start-Process -FilePath $Context.Chrome -ArgumentList $arguments | Out-Null

@@ -40,3 +40,9 @@
 | --- | --- |
 | 远程改动约 10 秒后仍未出现在 Windows | 远程 `remote/win-task.sh sync-status`（0 正常 / 1 暂停或出错 / 2 有冲突）；暂停时 `sync-resume`。有冲突时在 Windows 上 `mutagen sync list` 查看冲突路径 |
 | 会话一直进不了 watching | 确认 Windows 能免密 `ssh <remoteHost>`（Mutagen 会在远端自动部署 agent），且 `remoteProjectPath` 可写 |
+
+## 焦点
+
+| 现象 | 处理 |
+| --- | --- |
+| 远程操作时本机窗口偶尔失去焦点（输入落到别处） | Windows 上运行 `local\probe.ps1`：`schtask` 为 warn 时重新运行 `setup-host.ps1`（无需管理员），计划任务改为 `conhost --headless` 启动，不再闪出控制台窗口 |

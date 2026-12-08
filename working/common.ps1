@@ -332,7 +332,18 @@ function Read-StateJson {
     param([Parameter(Mandatory)][string]$Name)
     $path = Join-Path (Get-StateDirectory) $Name
     if (-not (Test-Path -LiteralPath $path)) { return $null }
-    try { return Get-Content -LiteralPath $path -Raw -Encoding utf8 | ConvertFrom-Json } catch { return $null }
+    try { $value = Get-Content -LiteralPath $path -Raw -Encoding utf8 | ConvertFrom-Json } catch { return $null }
+    # State written before the working/reasoning rename (a tunnel still running from then)
+    # uses the old field names; expose them under the new ones too.
+    if ($value -is [System.Management.Automation.PSCustomObject]) {
+        foreach ($pair in @(@('remoteHost', 'reasoningHost'), @('remoteProjectPath', 'reasoningProjectPath'), @('localProjectPath', 'workingProjectPath'))) {
+            $legacy = $value.PSObject.Properties[$pair[0]]
+            if ($legacy -and -not $value.PSObject.Properties[$pair[1]]) {
+                $value | Add-Member -NotePropertyName $pair[1] -NotePropertyValue $legacy.Value
+            }
+        }
+    }
+    return $value
 }
 
 function Write-StateJson {

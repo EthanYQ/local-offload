@@ -87,7 +87,7 @@ if (-not $task) {
     $arguments = [string]$task.Actions[0].Arguments
     $headless = ([string]$task.Actions[0].Execute) -match 'conhost(\.exe)?$' -and $arguments -match '--headless'
     if ($arguments.IndexOf($expected, [StringComparison]::OrdinalIgnoreCase) -lt 0) {
-        Add-Result 'schtask' 'fail' "points elsewhere: $arguments" "pwsh -NoProfile -File `"$setupHost`"  (re-registers it for this checkout)"
+        Add-Result 'schtask' 'fail' "points elsewhere: $arguments" "pwsh -NoProfile -File `"$(Join-Path $here 'run-task.ps1')`" -Task host-repair  (re-points it at this checkout; reasoning side: work-task.sh host-repair)"
     } elseif (-not $headless) {
         Add-Result 'schtask' 'warn' 'starts with a visible console that takes focus for a moment' "pwsh -NoProfile -File `"$(Join-Path $here 'run-task.ps1')`" -Task host-repair  (reasoning side: work-task.sh host-repair)"
     } else {

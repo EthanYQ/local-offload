@@ -16,7 +16,7 @@
       1  error (bad JSON, unwritable file, ...)
 
 .EXAMPLE
-    pwsh -NoProfile -File .\local\init-config.ps1 -RemoteHost bytev -RemoteProjectPath /root/dev/app -LocalProjectPath D:\src\app
+    pwsh -NoProfile -File .\local\init-config.ps1 -RemoteHost my-server -RemoteProjectPath /root/dev/app -LocalProjectPath D:\src\app
     pwsh -NoProfile -File .\local\init-config.ps1          # just show the current values and what is missing
 #>
 [CmdletBinding()]

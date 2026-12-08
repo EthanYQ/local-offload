@@ -47,7 +47,11 @@ returns the task's exit code (255 means SSH itself failed).
    anything ad hoc. Never hand-write `ssh win-local '…pwsh… "…"'` with nested quotes:
    `--cmd` sends the command as Base64, so nothing gets re-quoted by bash, cmd.exe or pwsh.
 3. **Look at pages only through the `chrome-devtools` MCP.** It drives the Windows Chrome
-   over CDP. Do not install or launch a browser here.
+   over CDP. Do not install or launch a browser here. The bridge does not start Chrome;
+   start it on demand: run `~/.claude/skills/local-offload/remote/chrome-ready.sh` before
+   the first browser call of a task, and again whenever an MCP call fails to connect
+   (`ECONNREFUSED`, `fetch failed`, "Could not connect"). It returns in milliseconds when
+   Chrome is already up, so it is cheap to call.
 4. The dev server URL is `http://127.0.0.1:5173` **as seen from Windows**. Open it in the
    MCP browser; do not `curl` it from this host (the tunnel does not forward 5173).
 
@@ -62,14 +66,36 @@ $WIN chrome-gpu               # exit 0 if WebGL uses the hardware GPU, 2 if Swif
 $WIN dev-start [-WaitSec 60]  # start Vite detached; returns once 5173 listens
 $WIN dev-stop                 # stop that Vite
 $WIN dev-logs [-Lines 200]    # tail local/vite.log
+$WIN sync-status              # Mutagen: exit 0 watching, 2 conflicts, 1 paused/broken
+$WIN sync-resume              # resume a paused session and flush once
 $WIN typecheck                # project tasks from config.local.json (also: build)
 $WIN --list                   # every task name Windows knows
 $WIN --cmd 'npm run lint -- --fix'   # ad hoc PowerShell, runs in the project root
 ```
 
-Each call costs ~3 s of SSH + PowerShell start-up, so batch ad-hoc steps into one `--cmd`
-(separate with `;`). Full task contract and exit codes:
+Full task contract and exit codes:
 [references/quoting-and-tasks.md](references/quoting-and-tasks.md).
+
+## Keep the loop fast
+
+There are two channels to Windows, with very different costs:
+
+| Channel | Cost per call | Use it for |
+| --- | --- | --- |
+| Browser MCP (CDP straight through the tunnel) | ~0.1-0.5 s | everything you can see in the page: reload, console, `evaluate_script`, screenshots |
+| `$WIN` (SSH + PowerShell on Windows) | ~2-3 s fixed, before the command itself runs | starting things, type checks, builds, file operations |
+
+So:
+
+- **Iterate through the browser, not through `$WIN`.** Start Vite once (`$WIN dev-start`),
+  then each try is: edit → ~2 s for Mutagen + HMR → `list_console_messages` /
+  `evaluate_script` / `take_screenshot`. No `$WIN` call per iteration.
+- **Run `$WIN typecheck` / `$WIN build` at checkpoints**, after a batch of related edits,
+  not after every edit. Vite's overlay already shows syntax and import errors.
+- **One `$WIN --cmd` for several steps** (separate with `;`), never one call per step.
+- **Never poll with `$WIN` in a loop.** Put the loop inside a single `--cmd` (as
+  `verify-bridge.sh` does for sync probes), or wait on the remote side for a file Mutagen
+  brings back.
 
 ## Edit → sync → verify loop
 
@@ -96,13 +122,13 @@ For 3D scenes also confirm the page renders on the real GPU before judging visua
 
 | Symptom | Do this |
 | --- | --- |
-| `ssh: connect to host 127.0.0.1 port 2222: Connection refused`, or 9222 dead | The tunnel is down; only the user can fix it. Ask them to run `start-bridge.ps1 -WithChrome` on Windows. Run `~/.claude/skills/local-offload/remote/verify-bridge.sh` once they say it is up. |
+| `ssh: connect to host 127.0.0.1 port 2222: Connection refused`, or 9222 dead | The tunnel is down (reboot, logoff, network). Only Windows can reopen it: ask the user to double-click **local-offload bridge** on the Windows desktop (`local\start-bridge.cmd`). Once they say it is up, run `remote/probe.sh` and carry on; fix anything else it reports yourself. |
 | Page blank, Vite overlay, or `dev-start` says the process exited | `$WIN dev-logs -Lines 200`, fix the error, then `$WIN dev-stop; $WIN dev-start`. |
 | `dev-start` says the port is busy but the page will not load | `$WIN dev-stop` then `$WIN dev-start`. |
 | Console shows `WebGL: CONTEXT_LOST_WEBGL`, `THREE.WebGLRenderer: Context Lost`, or the canvas goes black / MCP calls hang | `$WIN chrome-restart`, then reopen the page with `new_page`. Old `pageId`s are gone after a restart. |
 | Renderer is SwiftShader / `software: true` | Chrome was started outside the desktop session. `$WIN chrome-restart`; if it persists, tell the user (they must be logged in at the Windows desktop). |
 | `chrome-start` times out | The Windows user is not logged in interactively, or the `LocalOffload-ChromeCDP` scheduled task is missing; tell the user. |
-| Edited file not visible on Windows after ~10 s | Mutagen is paused or in conflict. Ask the user to run `mutagen sync list` on Windows. |
+| Edited file not visible on Windows after ~10 s | `$WIN sync-status`. Exit 1 (paused/erroring): `$WIN sync-resume`. Exit 2 (conflicts): show the user the conflicting paths and ask which side wins. No session at all: ask for the desktop double-click. |
 | `exit 255` from `WIN` | SSH failed (tunnel or key). Run `verify-bridge.sh`. |
 
 When something looks wrong, look before guessing: `remote/probe.sh` (read-only, ~5 s)

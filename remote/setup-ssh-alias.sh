@@ -89,6 +89,10 @@ Host $WIN_ALIAS
     StrictHostKeyChecking accept-new
     # The tunnel endpoint is always 127.0.0.1:<port>; keep its host key apart.
     HostKeyAlias $WIN_ALIAS
+    # Reuse one connection (remote/win-task.sh starts the master, detached from
+    # stdio). "no" keeps an ordinary call from becoming a master that holds pipes open.
+    ControlMaster no
+    ControlPath ~/.ssh/local-offload-%C
 $END_MARK"
 
 mkdir -p "$(dirname "$SSH_CONFIG")" && chmod 700 "$(dirname "$SSH_CONFIG")"

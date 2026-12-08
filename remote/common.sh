@@ -65,6 +65,21 @@ win_run_task_cmdline() {
   printf '%s' "$line"
 }
 
+# Start a background SSH master for $WIN_ALIAS if none is running, so each call
+# skips TCP + key exchange + Windows logon. Its stdio goes to /dev/null: a master
+# that inherited a caller's pipe would keep `$(...)` waiting. WIN_SSH_MUX=0 disables.
+ssh_mux_ensure() {
+  [[ "${WIN_SSH_MUX:-1}" == 1 ]] || return 0
+  ssh -O check "$WIN_ALIAS" >/dev/null 2>&1 && return 0
+  ssh -f -N -M -o ControlPersist=10m "$WIN_ALIAS" </dev/null >/dev/null 2>&1 || true
+}
+
+# ssh options for a call to $WIN_ALIAS (empty, or disables multiplexing).
+win_ssh_opts() {
+  if [[ "${WIN_SSH_MUX:-1}" == 1 ]]; then return 0; fi
+  printf '%s\n' -o ControlPath=none
+}
+
 tcp_listening() {
   local port="$1"
   if command -v ss >/dev/null 2>&1; then

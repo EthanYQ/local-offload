@@ -129,12 +129,14 @@ One elevated run does the installs, the scheduled task, and authorizes the remot
 the file sshd actually reads (`administrators_authorized_keys` for admin accounts):
 
 ```bash
-pwsh -NoProfile -File "$SKILL/local/setup-host.ps1" -Install -AuthorizedKeyPath "$TEMP/local-offload-remote.pub" -FixAuthorizedKeysAcl -Elevate
+pwsh -NoProfile -File "$SKILL/local/setup-host.ps1" -Install -AuthorizedKeyPath "$TEMP/local-offload-remote.pub" -FixAuthorizedKeysAcl -DesktopShortcut -Elevate
 ```
 
 Tell the user a UAC prompt is coming. `-Elevate` re-launches the script elevated, waits,
 and replays its output; exit 3 means UAC was declined (ask once more, then stop). Exit 1
-lists what is still missing. Drop `-Install` when nothing is missing.
+lists what is still missing. Drop `-Install` when nothing is missing. `-DesktopShortcut`
+puts a "local-offload bridge" shortcut to `local\start-bridge.cmd` on the desktop: the one
+thing the user does after a reboot.
 
 Then the skill itself on this machine (`skill` check): Claude Code here must load the same
 checkout the scheduled task runs. If `$SKILL` is not that checkout, follow the probe's fix
@@ -182,5 +184,5 @@ ssh -o BatchMode=yes <remoteHost> "~/.claude/skills/local-offload/remote/verify-
    `claude` (log in if it asks; first time only), and paste the message. The remote agent
    checks the browser MCP from inside its session, which only it can do.
 4. Report: what was installed or changed on each machine, anything skipped, and the
-   commands for later: `start-bridge.ps1 -WithChrome` after a reboot or logon,
-   `stop-bridge.ps1` to stop.
+   one thing to remember: after a reboot or logon, double-click **local-offload bridge**
+   on the desktop. Everything else is maintained from the remote.

@@ -6,7 +6,7 @@
 
 | 现象 | 处理 |
 | --- | --- |
-| 远程 `127.0.0.1:2222` / `9222` 未监听 | Windows 上重新 `start-bridge.ps1 -WithChrome`。看 `local/ssh-tunnel.err.log`：远程端口被占用时 `ExitOnForwardFailure` 会让 ssh 立即退出 |
+| 远程 `127.0.0.1:2222` / `9222` 未监听 | Windows 上双击 `local\start-bridge.cmd`（桌面 “local-offload bridge”）。看 `local/ssh-tunnel.err.log`：远程端口被占用时 `ExitOnForwardFailure` 会让 ssh 立即退出 |
 | `win-task.sh` 退出码 255 | SSH 本身失败：隧道断了或公钥未授权。跑 `remote/verify-bridge.sh` |
 | `setup-ssh-alias.sh` 提示公钥未授权 | 按它打印的命令在 Windows 管理员 PowerShell 中执行（内部调用 `setup-host.ps1 -AuthorizedKeyPath … -FixAuthorizedKeysAcl`） |
 | 远端执行 `pwsh.exe` 报 `Access is denied` 或 `The system cannot execute the specified program` | Windows 上是 Store 版 PowerShell 别名，Session 0 无法执行。装 MSI/便携版，目录放到机器级 PATH 前部，重启 `sshd`；并用 `setup-ssh-alias.sh --pwsh` 指向其绝对路径 |
@@ -38,5 +38,5 @@
 
 | 现象 | 处理 |
 | --- | --- |
-| 远程改动约 10 秒后仍未出现在 Windows | Windows 上 `mutagen sync list` 查看是否暂停或有冲突 |
+| 远程改动约 10 秒后仍未出现在 Windows | 远程 `remote/win-task.sh sync-status`（0 正常 / 1 暂停或出错 / 2 有冲突）；暂停时 `sync-resume`。有冲突时在 Windows 上 `mutagen sync list` 查看冲突路径 |
 | 会话一直进不了 watching | 确认 Windows 能免密 `ssh <remoteHost>`（Mutagen 会在远端自动部署 agent），且 `remoteProjectPath` 可写 |

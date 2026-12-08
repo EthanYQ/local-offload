@@ -35,6 +35,8 @@ so `-Lines 200` and `-WaitSec 60` work; anything else must go through `--cmd`.
 | `dev-start` | If `devServerPort` already listens, does nothing. Otherwise launches the `dev-start` task command (default `npm run dev -- --port 5173 --host 127.0.0.1`) through WMI so it survives the SSH session, logging to `local/vite.log`, and waits up to `-WaitSec`. | 0 listening, or still compiling (process alive) / 1 process exited (prints log tail) |
 | `dev-stop` | Stops the tracked process tree, then anything else on the port whose command line mentions the project path or `vite`. | 0 stopped or nothing to stop / 1 port held by an unknown process, or still listening |
 | `dev-logs` | Prints the last `-Lines` lines of `local/vite.log`. | 0 |
+| `sync-status` | `mutagen sync list` for this project's session. | 0 watching / 2 conflicts / 1 paused, erroring, or no session |
+| `sync-resume` | `mutagen sync resume` + `flush` for that session, then as `sync-status`. Cannot create a missing session (that needs `start-bridge` on Windows). | as `sync-status` |
 
 ## Config tasks
 

@@ -30,6 +30,7 @@ pwsh -NoProfile -File .\local\setup-host.ps1 -Install   # 缺什么装什么（�
 | `-OpenFirewall` | 开放 22 入站。反向隧道只走回环地址，默认不需要；只有局域网 SSH 才加 |
 | `-StopSshAgentService` | 停止并改为手动启动系统级 `ssh-agent`。winget 的 OpenSSH MSI 会把它注册为自动启动的 LocalSystem 服务，和 SourceTree 等 GUI 工具的用户级 agent 冲突（`Access is denied`） |
 | `-SkipScheduledTask` | 不注册计划任务 |
+| `-DesktopShortcut` | 在桌面创建 “local-offload bridge” 快捷方式，指向 `local\start-bridge.cmd` |
 | `-Elevate` | 当前终端未提权时，以相同参数通过 UAC 重新启动自身，等待结束并回放输出（`local/.state/setup-host-elevated.log`），退出码与提权进程一致；UAC 被拒绝时退出码 3。供 agent 等非管理员终端使用 |
 
 脚本可重复运行。
@@ -44,7 +45,7 @@ notepad .\local\config.local.json
 该文件已被 git 忽略。也可以用非交互方式生成或修改（只改传入的字段，没有变化就不写文件）：
 
 ```powershell
-pwsh -NoProfile -File .\local\init-config.ps1 -RemoteHost bytev -RemoteProjectPath /root/dev/app -LocalProjectPath D:\src\app
+pwsh -NoProfile -File .\local\init-config.ps1 -RemoteHost my-server -RemoteProjectPath /root/dev/app -LocalProjectPath D:\src\app
 pwsh -NoProfile -File .\local\init-config.ps1          # 只显示当前值；缺必填项时退出码 2 并打印 MISSING
 ```
 
@@ -84,6 +85,10 @@ ssh <remoteHost> echo ok                  # 不应再要求密码
 
 ## 4. 启动与停止
 
+日常直接双击 `local\start-bridge.cmd`（或桌面快捷方式 “local-offload bridge”，用 `setup-host.ps1 -DesktopShortcut` 创建）。它自动找到 PowerShell 7 并运行 `start-bridge.ps1`（不带 `-WithChrome`：调试 Chrome 由远程在需要时通过 `chrome-ready.sh` 拉起），成功后 5 秒自动关闭，失败时停住并指出日志位置。`local\stop-bridge.cmd` 同理（带 `-StopChrome`）。两个 `.cmd` 都把额外参数原样传给对应的 `.ps1`。
+
+等价的命令行：
+
 ```powershell
 pwsh -NoProfile -File .\local\start-bridge.ps1 -WithChrome
 ```
@@ -101,7 +106,7 @@ pwsh -NoProfile -File .\local\stop-bridge.ps1 -StopChrome        # 同时停调�
 pwsh -NoProfile -File .\local\stop-bridge.ps1 -TerminateMutagen  # 删除 Mutagen 会话而不是暂停
 ```
 
-隧道、Mutagen、调试 Chrome 都是长期进程；重启电脑或注销后需要重新 `start-bridge.ps1 -WithChrome`。
+隧道、Mutagen、调试 Chrome 都是长期进程；重启电脑或注销后需要再双击一次 `start-bridge.cmd`。隧道通着的时候，远程可以自己处理其余部分：`chrome-start` / `chrome-restart`、`dev-start` / `dev-stop`、`sync-status` / `sync-resume`。
 
 ## 5. 检查与交接
 

@@ -81,4 +81,5 @@ With the tools available:
 
 A short table: each probe check, `verify-bridge.sh` result, GPU renderer, MCP result, and
 what you changed on this host. Then one line: from now on the user just works here; if
-the bridge drops (reboot, logoff), they run `start-bridge.ps1 -WithChrome` on Windows.
+the bridge drops (reboot, logoff), they double-click **local-offload bridge** on the
+Windows desktop, and you handle the rest.

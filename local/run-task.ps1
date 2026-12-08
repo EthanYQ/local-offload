@@ -12,6 +12,8 @@
       dev-start       后台启动本地 Vite（WMI 脱离 SSH 会话，日志写入 local/vite.log）
       dev-stop        停止由 dev-start 拉起的进程树
       dev-logs        查看 vite.log 最近 N 行（-Lines）
+      sync-status     查看本项目的 Mutagen 会话；Watching 退出 0，有冲突退出 2，其他退出 1
+      sync-resume     恢复暂停的 Mutagen 会话并 flush 一次，然后同 sync-status
 
     其余任务名从 config.local.json 的 tasks 表读取。临时命令用 -CommandBase64。
 
@@ -340,12 +342,39 @@ function Show-DevLogs {
     return 0
 }
 
+function Invoke-SyncTask {
+    param([ValidateSet('status', 'resume')][string]$Action)
+    $config = Get-RequiredConfig
+    $mutagen = Get-MutagenExecutable
+    if (-not $mutagen) {
+        Write-Host 'Mutagen 未安装（setup-host.ps1 -Install）。'
+        return 1
+    }
+    $session = Get-MutagenSessionName -LocalProjectPath $config.localProjectPath
+    if ($Action -eq 'resume') {
+        # 会话不存在时只能由 Windows 端 start-bridge.ps1 创建（需要桌面会话里的 ssh）。
+        & $mutagen sync resume $session 2>&1 | Out-Host
+        if ($LASTEXITCODE -ne 0) {
+            Write-Host "无法恢复会话 $session。若会话不存在，请在 Windows 上运行 start-bridge.cmd。"
+            return 1
+        }
+        & $mutagen sync flush $session 2>&1 | Out-Host
+    }
+    $listing = (& $mutagen sync list $session 2>&1 | Out-String)
+    $code = $LASTEXITCODE
+    Write-Host $listing.TrimEnd()
+    if ($code -ne 0) { return 1 }
+    if ($listing -match '(?m)^\s*Conflicts:') { return 2 }
+    if ($listing -match 'Watching for changes') { return 0 }
+    return 1
+}
+
 function Invoke-NamedTask {
     param([string]$Name, $Config)
     $definition = Get-TaskDefinition -Config $Config -Name $Name
     if (-not $definition -or [string]::IsNullOrWhiteSpace($definition.command)) {
         Write-Host "未知任务：$Name"
-        Write-Host '内置任务：chrome-start, chrome-restart, chrome-status, chrome-gpu, dev-start, dev-stop, dev-logs'
+        Write-Host '内置任务：chrome-start, chrome-restart, chrome-status, chrome-gpu, dev-start, dev-stop, dev-logs, sync-status, sync-resume'
         $names = @($Config.tasks.PSObject.Properties.Name)
         if ($names.Count -gt 0) { Write-Host "配置任务：$($names -join ', ')" }
         Write-Host '临时命令：-CommandBase64 <base64>'
@@ -389,6 +418,8 @@ try {
         'dev-start' { exit (Start-DevServer) }
         'dev-stop' { exit (Stop-DevServer) }
         'dev-logs' { exit (Show-DevLogs) }
+        'sync-status' { exit (Invoke-SyncTask -Action status) }
+        'sync-resume' { exit (Invoke-SyncTask -Action resume) }
         default { exit (Invoke-NamedTask -Name $Task -Config $config) }
     }
 } catch {

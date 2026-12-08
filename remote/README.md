@@ -7,8 +7,11 @@
 | `setup-ssh-alias.sh` | 幂等写入 `~/.ssh/config` 的 `Host win-local` 托管块和 `remote.env`；验证免密登录；未授权时打印一条调用 Windows `setup-host.ps1 -AuthorizedKeyPath … -FixAuthorizedKeysAcl` 的命令并暂停（`--yes` 时直接失败）。参数缺省时从已有的 `remote.env` 读取，所以 Windows 端可以先把 `handoff.ps1 -Format env` 的输出写成 `remote.env`，再无参数运行它。`--print-pubkey` 只打印（必要时生成）连 Windows 用的公钥，不做其他改动 |
 | `setup-mcp.sh` | 全局安装 `chrome-devtools-mcp`（跳过浏览器下载），以 `--browserUrl http://127.0.0.1:9222` 注册为 Claude Code MCP；配置相同则不动 |
 | `probe.sh` | 只读探针（约 5 秒）：skill 安装与版本、工具、Claude Code、`remote.env`、`Host win-local`、隧道端口、`ssh win-local` → `run-task.ps1`、两端版本是否一致、CDP、浏览器 MCP；失败项给出修复命令，`--json` 机器可读 |
+| `chrome-ready.sh` | 按需拉起调试 Chrome：CDP 已通则毫秒级返回；否则 `win-task.sh chrome-start` 并等待 `/json/version` 应答（退出码 0 就绪 / 1 超时 / 3 隧道断开）。浏览器 MCP 首次调用前运行 |
 | `verify-bridge.sh` | 五步健康检查：隧道端口、`run-task.ps1 chrome-status`（必要时 `chrome-start`）、CDP 版本、Mutagen 双向往返、`chrome-gpu` 确认独显；任一步失败即非零退出（`--no-gpu` 跳过第 5 步） |
 | `win-task.sh` | 调用 Windows `run-task.ps1`：`win-task.sh <task> [-Lines N] [-WaitSec N]`、`--cmd '<PowerShell>'`（自动 Base64）、`--list` |
 | `common.sh` | 上述脚本共用的函数，只供 `source` |
 
-环境变量覆盖：`LOCAL_OFFLOAD_ENV`（env 文件路径）、`SSH_CONFIG`（ssh 配置路径）、`NO_COLOR`。
+环境变量覆盖：`LOCAL_OFFLOAD_ENV`（env 文件路径）、`SSH_CONFIG`（ssh 配置路径）、`NO_COLOR`、`WIN_SSH_MUX=0`（关闭 SSH 连接复用）。
+
+`win-task.sh` 第一次调用时在后台建立一条到 `win-local` 的 SSH 主连接（`ControlPersist` 10 分钟），之后的调用复用它，省掉每次的 TCP、密钥交换和 Windows 登录。主连接与调用方的输入输出完全分离，不会让 `$(...)` 卡住。

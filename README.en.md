@@ -82,14 +82,9 @@ remote/probe.sh                                    # remote
 
 ## Daily use
 
-Windows (after a reboot or a new logon):
+On Windows there is one thing to do: after a reboot or a new logon, **double-click "local-offload bridge" on the desktop** (that is `local\start-bridge.cmd`; deployment creates the shortcut, or run `setup-host.ps1 -DesktopShortcut`). It starts the sync and the tunnel (Claude Code on the remote starts the GPU Chrome itself when it needs to look at a page), closes itself on success, and stays open showing the reason on failure; double-clicking again is safe. To stop, double-click `local\stop-bridge.cmd`.
 
-```powershell
-pwsh -NoProfile -File .\local\start-bridge.ps1 -WithChrome   # start
-pwsh -NoProfile -File .\local\stop-bridge.ps1 -StopChrome    # stop
-```
-
-Only Windows can start the bridge: the tunnel it opens is the remote's only way to reach Windows. On the remote you just let Claude Code work; the skill picks the right commands. By hand:
+Only Windows can start the bridge: the tunnel it opens is the remote's only way to reach Windows. Once the tunnel is up, the rest of the maintenance (starting and restarting Chrome, starting and stopping Vite, resuming Mutagen) is done by Claude Code on the remote through the skill; if the tunnel drops, it asks you to double-click again. By hand:
 
 ```bash
 remote/verify-bridge.sh                 # run this first when something is wrong

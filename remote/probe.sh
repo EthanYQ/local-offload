@@ -115,7 +115,7 @@ fi
 if ((tunnel)) && version="$(curl -sf -m 5 "http://127.0.0.1:$CDP_PORT/json/version")"; then
   add cdp ok "$(jq -r .Browser <<<"$version" 2>/dev/null)"
 elif ((tunnel)); then
-  add cdp fail "127.0.0.1:$CDP_PORT listens but /json/version does not answer" "remote/win-task.sh chrome-start"
+  add cdp info "Chrome not running; remote/chrome-ready.sh starts it when the browser is needed"
 else
   add cdp skip "tunnel down"
 fi

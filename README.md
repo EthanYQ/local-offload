@@ -82,14 +82,9 @@ remote/probe.sh                                    # 远程
 
 ## 日常使用
 
-Windows（开机或重新登录后）：
+Windows 上只有一件事：开机或重新登录后，**双击桌面上的 “local-offload bridge”**（即 `local\start-bridge.cmd`；部署时会创建这个快捷方式，也可以用 `setup-host.ps1 -DesktopShortcut` 补建）。它启动同步和隧道（独显 Chrome 由远程的 Claude Code 在需要看页面时自己拉起），成功后窗口自动关闭，失败时停住显示原因；重复双击是安全的。要停止就双击 `local\stop-bridge.cmd`。
 
-```powershell
-pwsh -NoProfile -File .\local\start-bridge.ps1 -WithChrome   # 启动
-pwsh -NoProfile -File .\local\stop-bridge.ps1 -StopChrome    # 停止
-```
-
-只有 Windows 能启动桥接：它建立的隧道是远程访问 Windows 的唯一通道。远程上平时直接让 Claude Code 干活，skill 会自动选用正确的命令。手动操作时：
+只有 Windows 能启动桥接：它建立的隧道是远程访问 Windows 的唯一通道。隧道通了以后，其余的维护（Chrome 启动与重启、Vite 启停、Mutagen 恢复）都由远程的 Claude Code 通过 skill 自己完成；隧道断了它会请你再双击一次。手动操作时：
 
 ```bash
 remote/verify-bridge.sh                 # 出问题先跑这个

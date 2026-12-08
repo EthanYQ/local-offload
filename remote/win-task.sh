@@ -41,8 +41,10 @@ case "$1" in
     ;;
 esac
 
+ssh_mux_ensure
+mapfile -t mux_opts < <(win_ssh_opts)
 set +e
-ssh "$WIN_ALIAS" "$(win_run_task_cmdline "${args[@]}")"
+ssh "${mux_opts[@]}" "$WIN_ALIAS" "$(win_run_task_cmdline "${args[@]}")"
 code=$?
 set -e
 # --list works by asking for an unknown task, which exits 1 by design.

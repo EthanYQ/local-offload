@@ -9,6 +9,7 @@
     pwsh -NoProfile -File .\local\setup-host.ps1 -Install
     pwsh -NoProfile -File .\local\setup-host.ps1 -AuthorizedKeyPath .\remote-key.pub -FixAuthorizedKeysAcl
     pwsh -NoProfile -File .\local\setup-host.ps1 -Install -Elevate   # 从非管理员终端（如 agent）运行：弹一次 UAC
+    pwsh -NoProfile -File .\local\setup-host.ps1 -DesktopShortcut    # 桌面放一个双击启动桥接的快捷方式
 
 .NOTES
     -Elevate：当前进程未提权时，用 RunAs 以相同参数重新启动自身，等待结束，
@@ -25,6 +26,7 @@ param(
     [string]$ConfigPath,
     [string]$MutagenInstallDir,
     [switch]$SkipScheduledTask,
+    [switch]$DesktopShortcut,
     [switch]$Elevate,
     # 内部使用：-Elevate 重启的提权进程把输出记录到这里。
     [string]$TranscriptPath
@@ -497,6 +499,23 @@ function Register-ChromeTask {
     return $true
 }
 
+# ---------------------------------------------------------------- desktop shortcut
+function New-BridgeShortcut {
+    Write-Section '桌面快捷方式'
+    $target = Join-Path $PSScriptRoot 'start-bridge.cmd'
+    if (-not (Test-Path -LiteralPath $target)) { throw "找不到 $target" }
+    $desktop = [Environment]::GetFolderPath('Desktop')
+    $path = Join-Path $desktop 'local-offload bridge.lnk'
+    $shell = New-Object -ComObject WScript.Shell
+    $link = $shell.CreateShortcut($path)
+    $link.TargetPath = $target
+    $link.WorkingDirectory = $PSScriptRoot
+    $link.Description = 'Start the local-offload bridge (sync, tunnel, GPU Chrome)'
+    $link.IconLocation = "$env:SystemRoot\System32\imageres.dll,170"
+    $link.Save()
+    Write-Check -Name 'shortcut' -Ok $true -Detail $path
+}
+
 # ---------------------------------------------------------------- main
 Write-Host 'LocalOffload Windows 宿主初始化' -ForegroundColor Cyan
 Write-Host "用户：$(Get-UserIdentityName)"
@@ -515,6 +534,15 @@ if (-not $SkipScheduledTask) {
     } catch {
         Write-Host "计划任务注册失败：$($_.Exception.Message)" -ForegroundColor Red
         $problems.Add('计划任务 registration')
+    }
+}
+
+if ($DesktopShortcut) {
+    try {
+        New-BridgeShortcut
+    } catch {
+        Write-Host "创建快捷方式失败：$($_.Exception.Message)" -ForegroundColor Red
+        $problems.Add('桌面快捷方式')
     }
 }
 

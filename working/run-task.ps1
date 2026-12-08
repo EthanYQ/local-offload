@@ -1,7 +1,7 @@
 #Requires -Version 7.0
 <#
 .SYNOPSIS
-    远程 Linux 端调用 Windows 本机的统一入口，规避跨系统引号转义问题。
+    推理端调用工作端的统一入口，规避跨系统引号转义问题。
 
 .DESCRIPTION
     内置任务：
@@ -9,25 +9,26 @@
       chrome-restart  停止并用计划任务重新拉起（用于 WebGL context lost 恢复）
       chrome-status   查看 CDP / 调试 Chrome 进程状态
       chrome-gpu      在调试 Chrome 里新建后台空白页读取 WebGL 渲染器；硬件 GPU 退出 0，SwiftShader 退出 2
-      dev-start       后台启动本地 Vite（WMI 脱离 SSH 会话，日志写入 local/vite.log）
+      dev-start       后台启动工作端的 Vite（WMI 脱离 SSH 会话，日志写入 working/vite.log）
       dev-stop        停止由 dev-start 拉起的进程树
       dev-logs        查看 vite.log 最近 N 行（-Lines）
       sync-status     查看本项目的 Mutagen 会话；Watching 退出 0，有冲突退出 2，其他退出 1
       sync-resume     恢复暂停的 Mutagen 会话并 flush 一次，然后同 sync-status
-      sync-flush      立即同步一轮（远程刚改完文件时用，比等 Mutagen 的 10 秒轮询快）
-      chrome-task-repair  重新注册 LocalOffload-ChromeCDP 计划任务（conhost --headless，不抢焦点）
-      self-update     git pull --ff-only 本仓库；有本地改动时不动，退出 2
+      sync-flush      立即同步一轮（推理端刚改完文件时用，比等 Mutagen 的 10 秒轮询快）
+      host-repair     把计划任务（conhost --headless，不抢焦点）和桌面快捷方式重新指向本仓库；
+                      改名前的配置键一并改写。chrome-task-repair 是它的旧名
+      self-update     git pull --ff-only 本仓库；有未提交的改动时不动，退出 2
 
     配置任务（typecheck、build 等）和 -CommandBase64 运行前会先 flush 一次 Mutagen，
-    保证 Windows 看到远程刚做的修改；-NoFlush 跳过。临时命令默认在本进程内运行，
+    保证工作端看到推理端刚做的修改；-NoFlush 跳过。临时命令默认在本进程内运行，
     -Isolated 改为新开一个 pwsh 进程（命令会改动进程级状态时使用）。
 
     其余任务名从 config.local.json 的 tasks 表读取。临时命令用 -CommandBase64。
 
 .EXAMPLE
-    pwsh -NoProfile -File .\local\run-task.ps1 -Task chrome-start
-    pwsh -NoProfile -File .\local\run-task.ps1 -Task build
-    pwsh -NoProfile -File .\local\run-task.ps1 -CommandBase64 <base64-utf8-command>
+    pwsh -NoProfile -File .\working\run-task.ps1 -Task chrome-start
+    pwsh -NoProfile -File .\working\run-task.ps1 -Task build
+    pwsh -NoProfile -File .\working\run-task.ps1 -CommandBase64 <base64-utf8-command>
 #>
 [CmdletBinding(DefaultParameterSetName = 'Task')]
 param(
@@ -58,11 +59,11 @@ Initialize-Utf8Console
 
 function Get-RequiredConfig {
     $config = Read-LocalOffloadConfig -Path $ConfigPath
-    if ([string]::IsNullOrWhiteSpace($config.localProjectPath)) {
-        throw 'config.local.json 缺少 localProjectPath。'
+    if ([string]::IsNullOrWhiteSpace($config.workingProjectPath)) {
+        throw 'config.local.json 缺少 workingProjectPath。'
     }
-    if (-not (Test-Path -LiteralPath $config.localProjectPath)) {
-        throw "localProjectPath 不存在：$($config.localProjectPath)"
+    if (-not (Test-Path -LiteralPath $config.workingProjectPath)) {
+        throw "workingProjectPath 不存在：$($config.workingProjectPath)"
     }
     return $config
 }
@@ -71,8 +72,8 @@ function Expand-TaskCommand {
     param([string]$Command, $Config)
     return $Command.
         Replace('{{devServerPort}}', [string]$Config.devServerPort).
-        Replace('{{localProjectPath}}', $Config.localProjectPath).
-        Replace('{{remoteProjectPath}}', $Config.remoteProjectPath)
+        Replace('{{workingProjectPath}}', $Config.workingProjectPath).
+        Replace('{{reasoningProjectPath}}', $Config.reasoningProjectPath)
 }
 
 function Invoke-ChildCommand {
@@ -213,12 +214,12 @@ function Start-DevServer {
         "npm run dev -- --port $port --host 127.0.0.1"
     }
 
-    $workingDirectory = $config.localProjectPath
+    $workingDirectory = $config.workingProjectPath
     if ($definition -and $definition.cwd) {
         $workingDirectory = if ([System.IO.Path]::IsPathRooted($definition.cwd)) {
             $definition.cwd
         } else {
-            Join-Path $config.localProjectPath $definition.cwd
+            Join-Path $config.workingProjectPath $definition.cwd
         }
     }
 
@@ -329,7 +330,7 @@ function Stop-DevServer {
         $listenerPid = [int]$listener.OwningProcess
         $commandLine = Get-ProcessCommandLine -ProcessId $listenerPid
         $looksLikeOurs = $commandLine -and (
-            $commandLine.IndexOf($config.localProjectPath, [StringComparison]::OrdinalIgnoreCase) -ge 0 -or
+            $commandLine.IndexOf($config.workingProjectPath, [StringComparison]::OrdinalIgnoreCase) -ge 0 -or
             $commandLine -match 'vite'
         )
         if ($looksLikeOurs) {
@@ -393,13 +394,13 @@ function Invoke-InProcessCommand {
     }
 }
 
-# Push the remote's latest edits to Windows before a check runs (Mutagen's Linux side only
+# Push the reasoning side's latest edits to the working side before a check runs (Mutagen's Linux side only
 # rescans every 10 s). Never fatal: a paused or missing session only prints a warning.
 function Invoke-SyncFlush {
     param($Config, [int]$TimeoutSec = 20, [switch]$Verbose)
     $mutagen = Get-MutagenExecutable
     if (-not $mutagen) { if ($Verbose) { Write-Host 'Mutagen 未安装。' }; return 1 }
-    $session = Get-MutagenSessionName -LocalProjectPath $Config.localProjectPath
+    $session = Get-MutagenSessionName -WorkingProjectPath $Config.workingProjectPath
     $psi = [System.Diagnostics.ProcessStartInfo]::new($mutagen)
     foreach ($a in @('sync', 'flush', $session)) { $psi.ArgumentList.Add($a) }
     $psi.RedirectStandardOutput = $true
@@ -427,7 +428,7 @@ function Update-SelfCheckout {
     $dirty = @(& git -C $repo status --porcelain 2>&1)
     if ($LASTEXITCODE -ne 0) { Write-Host "git status 失败：$($dirty -join ' ')"; return 1 }
     if ($dirty.Count -gt 0) {
-        Write-Host "$repo 有本地改动，未更新："
+        Write-Host "$repo 有未提交的改动，未更新："
         $dirty | Out-Host
         return 2
     }
@@ -445,7 +446,7 @@ function Invoke-SyncTask {
         Write-Host 'Mutagen 未安装（setup-host.ps1 -Install）。'
         return 1
     }
-    $session = Get-MutagenSessionName -LocalProjectPath $config.localProjectPath
+    $session = Get-MutagenSessionName -WorkingProjectPath $config.workingProjectPath
     if ($Action -eq 'resume') {
         # 会话不存在时只能由 Windows 端 start-bridge.ps1 创建（需要桌面会话里的 ssh）。
         & $mutagen sync resume $session 2>&1 | Out-Host
@@ -464,12 +465,27 @@ function Invoke-SyncTask {
     return 1
 }
 
+# Point everything that stores a path into this checkout back at it: the Chrome scheduled
+# task (registered headless) and the desktop shortcut. Also rewrites config keys from before
+# the working/reasoning rename. Safe to repeat; needs no admin rights.
+function Invoke-HostRepair {
+    $argument = Register-ChromeCdpTask
+    Write-Host "scheduled task : $(Get-ScheduledTaskName) -> conhost.exe $argument"
+    Write-Host "shortcut       : $(New-BridgeShortcutFile)"
+    $configPath = if ($ConfigPath) { $ConfigPath } else { Join-Path (Get-LocalOffloadDir) 'config.local.json' }
+    if (Test-Path -LiteralPath $configPath) {
+        & (Join-Path (Get-LocalOffloadDir) 'init-config.ps1') -ConfigPath $configPath | Out-Null
+        Write-Host "config         : $configPath"
+    }
+    return 0
+}
+
 function Invoke-NamedTask {
     param([string]$Name, $Config)
     $definition = Get-TaskDefinition -Config $Config -Name $Name
     if (-not $definition -or [string]::IsNullOrWhiteSpace($definition.command)) {
         Write-Host "未知任务：$Name"
-        Write-Host '内置任务：chrome-start, chrome-restart, chrome-status, chrome-gpu, dev-start, dev-stop, dev-logs, sync-status, sync-resume, sync-flush, chrome-task-repair, self-update'
+        Write-Host '内置任务：chrome-start, chrome-restart, chrome-status, chrome-gpu, dev-start, dev-stop, dev-logs, sync-status, sync-resume, sync-flush, host-repair, self-update'
         $names = @($Config.tasks.PSObject.Properties.Name)
         if ($names.Count -gt 0) { Write-Host "配置任务：$($names -join ', ')" }
         Write-Host '临时命令：-CommandBase64 <base64>'
@@ -477,9 +493,9 @@ function Invoke-NamedTask {
     }
     $workingDirectory = if ($definition.cwd) {
         if ([System.IO.Path]::IsPathRooted($definition.cwd)) { $definition.cwd }
-        else { Join-Path $Config.localProjectPath $definition.cwd }
+        else { Join-Path $Config.workingProjectPath $definition.cwd }
     } else {
-        $Config.localProjectPath
+        $Config.workingProjectPath
     }
     $command = Expand-TaskCommand -Command $definition.command -Config $Config
     if (-not $NoFlush) { [void](Invoke-SyncFlush -Config $Config) }
@@ -503,7 +519,7 @@ try {
         $command = [System.Text.Encoding]::UTF8.GetString($bytes)
         if ([string]::IsNullOrWhiteSpace($command)) { throw '解码后的命令为空。' }
         if (-not $NoFlush) { [void](Invoke-SyncFlush -Config $config) }
-        exit (Invoke-ChildCommand -Command $command -WorkingDirectory $config.localProjectPath)
+        exit (Invoke-ChildCommand -Command $command -WorkingDirectory $config.workingProjectPath)
     }
 
     $config = Get-RequiredConfig
@@ -519,11 +535,7 @@ try {
         'sync-resume' { exit (Invoke-SyncTask -Action resume) }
         'sync-flush' { exit (Invoke-SyncFlush -Config $config -Verbose) }
         'self-update' { exit (Update-SelfCheckout) }
-        'chrome-task-repair' {
-            $argument = Register-ChromeCdpTask
-            Write-Host "已重新注册 $(Get-ScheduledTaskName)：conhost.exe $argument"
-            exit 0
-        }
+        { $_ -in 'host-repair', 'chrome-task-repair' } { exit (Invoke-HostRepair) }
         default { exit (Invoke-NamedTask -Name $Task -Config $config) }
     }
 } catch {

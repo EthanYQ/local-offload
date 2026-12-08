@@ -1,7 +1,7 @@
 #Requires -Version 7.0
 <#
 .SYNOPSIS
-    Read-only status probe of the Windows side (and, with -Remote, of the remote host).
+    Read-only status probe of the working side (and, with -Reasoning, of the reasoning side).
 
 .DESCRIPTION
     Changes nothing. Prints one line per check:
@@ -11,17 +11,17 @@
     Status is ok | fail | warn | skip | info. -Json prints the same as a JSON array.
     Exit code: 0 when no check failed, 1 otherwise.
 
-    -Remote adds checks that run over `ssh <remoteHost>` (one connection): tools,
-    Claude Code, the skill checkout, remote.env, tunnel listeners, remote -> Windows
+    -Reasoning adds checks that run over `ssh <reasoningHost>` (one connection): tools,
+    Claude Code, the skill checkout, reasoning.env, tunnel listeners, reasoning -> working side
     key auth, and the browser MCP registration.
 
 .EXAMPLE
-    pwsh -NoProfile -File .\local\probe.ps1
-    pwsh -NoProfile -File .\local\probe.ps1 -Remote -Json
+    pwsh -NoProfile -File .\working\probe.ps1
+    pwsh -NoProfile -File .\working\probe.ps1 -Reasoning -Json
 #>
 [CmdletBinding()]
 param(
-    [switch]$Remote,
+    [Alias('Remote')][switch]$Reasoning,   # -Remote: name before the working/reasoning rename
     [switch]$Json,
     [string]$ConfigPath
 )
@@ -42,7 +42,7 @@ function Add-Result {
 }
 
 # ---------------------------------------------------------------- this machine
-Add-Result 'role' 'info' "local (Windows $([Environment]::OSVersion.Version), user $env:USERNAME, repo $repo)"
+Add-Result 'role' 'info' "working side (Windows $([Environment]::OSVersion.Version), user $env:USERNAME, repo $repo)"
 Add-Result 'elevated' 'info' ([string](Test-IsElevated))
 
 $pwsh = $null
@@ -89,7 +89,7 @@ if (-not $task) {
     if ($arguments.IndexOf($expected, [StringComparison]::OrdinalIgnoreCase) -lt 0) {
         Add-Result 'schtask' 'fail' "points elsewhere: $arguments" "pwsh -NoProfile -File `"$setupHost`"  (re-registers it for this checkout)"
     } elseif (-not $headless) {
-        Add-Result 'schtask' 'warn' 'starts with a visible console that takes focus for a moment' "pwsh -NoProfile -File `"$(Join-Path $here 'run-task.ps1')`" -Task chrome-task-repair  (remote: win-task.sh chrome-task-repair)"
+        Add-Result 'schtask' 'warn' 'starts with a visible console that takes focus for a moment' "pwsh -NoProfile -File `"$(Join-Path $here 'run-task.ps1')`" -Task host-repair  (reasoning side: work-task.sh host-repair)"
     } else {
         Add-Result 'schtask' 'ok' "$($task.State), runs $expected"
     }
@@ -108,45 +108,45 @@ if (Test-Path -LiteralPath (Join-Path $skillLink 'SKILL.md')) {
 
 # ---------------------------------------------------------------- config + bridge
 if (-not $config) {
-    Add-Result 'config' 'fail' 'local/config.local.json missing' "pwsh -NoProfile -File `"$(Join-Path $here 'init-config.ps1')`" -RemoteHost <host> -RemoteProjectPath <linux path> -LocalProjectPath <windows path>"
+    Add-Result 'config' 'fail' 'working/config.local.json missing' "pwsh -NoProfile -File `"$(Join-Path $here 'init-config.ps1')`" -ReasoningHost <host> -ReasoningProjectPath <linux path> -WorkingProjectPath <windows path>"
 } else {
     $missing = @()
-    if (-not $config.remoteHost) { $missing += 'remoteHost' }
-    if (-not $config.remoteProjectPath) { $missing += 'remoteProjectPath' }
-    if (-not $config.localProjectPath) { $missing += 'localProjectPath' }
-    elseif (-not (Test-Path -LiteralPath $config.localProjectPath)) { $missing += 'localProjectPath (path does not exist)' }
+    if (-not $config.reasoningHost) { $missing += 'reasoningHost' }
+    if (-not $config.reasoningProjectPath) { $missing += 'reasoningProjectPath' }
+    if (-not $config.workingProjectPath) { $missing += 'workingProjectPath' }
+    elseif (-not (Test-Path -LiteralPath $config.workingProjectPath)) { $missing += 'workingProjectPath (path does not exist)' }
     if ($missing.Count) {
         Add-Result 'config' 'fail' "missing: $($missing -join ', ')" "pwsh -NoProfile -File `"$(Join-Path $here 'init-config.ps1')`" -<Field> <value>"
     } else {
-        Add-Result 'config' 'ok' "$($config.remoteHost):$($config.remoteProjectPath) <-> $($config.localProjectPath)"
+        Add-Result 'config' 'ok' "$($config.reasoningHost):$($config.reasoningProjectPath) <-> $($config.workingProjectPath)"
     }
 }
 
 $remoteOk = $false
-if ($config -and $config.remoteHost -and $ssh) {
-    $probe = Invoke-SshCapture -RemoteHost $config.remoteHost -Command 'echo local-offload-ok' -Sentinel 'local-offload-ok' -TimeoutSec 20
+if ($config -and $config.reasoningHost -and $ssh) {
+    $probe = Invoke-SshCapture -ReasoningHost $config.reasoningHost -Command 'echo local-offload-ok' -Sentinel 'local-offload-ok' -TimeoutSec 20
     if ($probe.Ok) {
         $remoteOk = $true
-        Add-Result 'remote-ssh' 'ok' "ssh $($config.remoteHost) works without a password"
+        Add-Result 'reasoning-ssh' 'ok' "ssh $($config.reasoningHost) works without a password"
     } else {
         $reason = if ($probe.TimedOut) { 'timed out' } else { (($probe.Error + $probe.Output) -split "`n" | Where-Object { $_.Trim() } | Select-Object -Last 1) }
-        Add-Result 'remote-ssh' 'fail' "ssh $($config.remoteHost): $reason" 'the user must install this machine''s public key on the remote once (needs their password); see references/deploy-local.md'
+        Add-Result 'reasoning-ssh' 'fail' "ssh $($config.reasoningHost): $reason" 'the user must install this machine''s public key on the reasoning side once (needs their password); see references/deploy-working.md'
     }
 } else {
-    Add-Result 'remote-ssh' 'skip' 'needs config.remoteHost'
+    Add-Result 'reasoning-ssh' 'skip' 'needs config.reasoningHost'
 }
 
 $tunnelUp = $false
 $state = Read-StateJson -Name 'ssh-tunnel.json'
 if ($state -and $state.pid -and (Get-Process -Id ([int]$state.pid) -ErrorAction SilentlyContinue)) {
     $tunnelUp = $true
-    Add-Result 'tunnel' 'ok' "PID $($state.pid) -> $($state.remoteHost)"
+    Add-Result 'tunnel' 'ok' "PID $($state.pid) -> $($state.reasoningHost)"
 } else {
     Add-Result 'tunnel' 'fail' 'reverse tunnel not running' "double-click $(Join-Path $here 'start-bridge.cmd')  (an agent runs: pwsh -NoProfile -File `"$(Join-Path $here 'start-bridge.ps1')`")"
 }
 
-if ($mutagen -and $config -and $config.localProjectPath) {
-    $session = Get-MutagenSessionName -LocalProjectPath $config.localProjectPath
+if ($mutagen -and $config -and $config.workingProjectPath) {
+    $session = Get-MutagenSessionName -WorkingProjectPath $config.workingProjectPath
     $listing = (& $mutagen sync list $session 2>&1 | Out-String)
     if ($LASTEXITCODE -ne 0) {
         Add-Result 'sync' 'fail' "no Mutagen session $session" "pwsh -NoProfile -File `"$(Join-Path $here 'start-bridge.ps1')`""
@@ -164,12 +164,12 @@ if ($mutagen -and $config -and $config.localProjectPath) {
 $cdpPort = if ($config) { $config.cdpPort } else { 9222 }
 $version = Get-CdpVersion -Port $cdpPort
 if ($version) { Add-Result 'cdp' 'ok' "$($version.Browser) on 127.0.0.1:$cdpPort" }
-else { Add-Result 'cdp' 'info' "debug Chrome not running; the remote starts it when it needs the browser (or: run-task.ps1 -Task chrome-start)" }
+else { Add-Result 'cdp' 'info' "debug Chrome not running; the reasoning side starts it when it needs the browser (or: run-task.ps1 -Task chrome-start)" }
 
-# ---------------------------------------------------------------- remote host
-if ($Remote) {
+# ---------------------------------------------------------------- reasoning side
+if ($Reasoning) {
     if (-not $remoteOk) {
-        Add-Result 'remote' 'skip' 'remote-ssh must pass first'
+        Add-Result 'reasoning' 'skip' 'reasoning-ssh must pass first'
     } else {
         $sshPort = $config.sshReversePort
         $user = $env:USERNAME
@@ -182,7 +182,7 @@ for c in git jq curl ss node npm claude chrome-devtools-mcp; do echo "cmd.`$c=`$
 echo "node=`$(node --version 2>/dev/null)"
 echo "claude=`$(claude --version 2>/dev/null | head -1)"
 if [ -d "`$s/.git" ]; then echo "skill=`$(git -C "`$s" rev-parse --short HEAD 2>/dev/null)"; elif [ -e "`$s" ]; then echo "skill=not-a-git-checkout"; else echo "skill="; fi
-[ -f "`$HOME/.config/local-offload/remote.env" ] && echo "env=present" || echo "env="
+[ -f "`$HOME/.config/local-offload/reasoning.env" ] && echo "env=present" || echo "env="
 l=`$(ss -Hltn 2>/dev/null | awk '{print `$4}')
 echo "listen.ssh=`$(printf '%s\n' "`$l" | grep -cx '127.0.0.1:$sshPort')"
 echo "listen.cdp=`$(printf '%s\n' "`$l" | grep -cx '127.0.0.1:$cdpPort')"
@@ -192,11 +192,11 @@ echo "towin=`$r"
 echo __LOCAL_OFFLOAD_END__
 "@
         $b64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($script.Replace("`r`n", "`n")))
-        $capture = Invoke-SshCapture -RemoteHost $config.remoteHost -Command "bash -c `"`$(echo $b64 | base64 -d)`"" -Sentinel '__LOCAL_OFFLOAD_END__' -TimeoutSec 40
+        $capture = Invoke-SshCapture -ReasoningHost $config.reasoningHost -Command "bash -c `"`$(echo $b64 | base64 -d)`"" -Sentinel '__LOCAL_OFFLOAD_END__' -TimeoutSec 40
         $raw = $capture.Output
     }
     if ($remoteOk -and -not $capture.Ok) {
-        Add-Result 'remote' 'fail' "remote probe incomplete: $(if ($capture.TimedOut) { 'timed out' } else { $capture.Error.Trim() })" "ssh $($config.remoteHost) and run ~/.claude/skills/local-offload/remote/probe.sh by hand"
+        Add-Result 'reasoning' 'fail' "remote probe incomplete: $(if ($capture.TimedOut) { 'timed out' } else { $capture.Error.Trim() })" "ssh $($config.reasoningHost) and run ~/.claude/skills/local-offload/reasoning/probe.sh by hand"
     } elseif ($remoteOk) {
         $kv = @{}
         foreach ($line in ($raw -split "`r?`n")) {
@@ -207,37 +207,37 @@ echo __LOCAL_OFFLOAD_END__
         $absent = @('git', 'jq', 'curl', 'ss', 'node', 'npm' | Where-Object { -not (& $get "cmd.$_") })
         $nodeVersion = & $get 'node'
         $nodeOld = $nodeVersion -and ([int]($nodeVersion.TrimStart('v').Split('.')[0]) -lt 20)
-        if ($absent.Count -eq 0 -and -not $nodeOld) { Add-Result 'remote-tools' 'ok' "git jq curl ss, node $nodeVersion" }
-        else { Add-Result 'remote-tools' 'fail' "missing: $($absent -join ' ')$(if ($nodeOld) { " node $nodeVersion < 20" })" 'install with the remote package manager (ask the user first), e.g. apt-get install -y git jq curl iproute2 nodejs npm' }
+        if ($absent.Count -eq 0 -and -not $nodeOld) { Add-Result 'reasoning-tools' 'ok' "git jq curl ss, node $nodeVersion" }
+        else { Add-Result 'reasoning-tools' 'fail' "missing: $($absent -join ' ')$(if ($nodeOld) { " node $nodeVersion < 20" })" 'install with the reasoning side''s package manager (ask the user first), e.g. apt-get install -y git jq curl iproute2 nodejs npm' }
 
         $claudeVersion = & $get 'claude'
-        if ($claudeVersion) { Add-Result 'remote-claude' 'ok' $claudeVersion }
-        else { Add-Result 'remote-claude' 'fail' 'Claude Code not installed on the remote' 'ask the user, then: ssh <remoteHost> "curl -fsSL https://claude.ai/install.sh | bash"; the user logs in once by running claude there' }
+        if ($claudeVersion) { Add-Result 'reasoning-claude' 'ok' $claudeVersion }
+        else { Add-Result 'reasoning-claude' 'fail' 'Claude Code not installed on the reasoning side' 'ask the user, then: ssh <reasoningHost> "curl -fsSL https://claude.ai/install.sh | bash"; the user logs in once by running claude there' }
 
         $skillRev = & $get 'skill'
         $localRev = (& git -C $repo rev-parse --short HEAD 2>$null)
         if (-not $localRev) { $localRev = 'unknown (not a git checkout)' }
-        if (-not $skillRev) { Add-Result 'remote-skill' 'fail' 'not installed at ~/.claude/skills/local-offload' "ssh <remoteHost> `"git clone $((& git -C $repo remote get-url origin 2>$null)) ~/.claude/skills/local-offload`"" }
-        elseif ($skillRev -eq 'not-a-git-checkout') { Add-Result 'remote-skill' 'warn' 'installed, but not a git checkout (cannot compare versions)' }
-        elseif ($skillRev -ne $localRev) { Add-Result 'remote-skill' 'warn' "remote at $skillRev, Windows at $localRev" 'git pull --ff-only on the side that is behind' }
-        else { Add-Result 'remote-skill' 'ok' "at $skillRev (same as Windows)" }
+        if (-not $skillRev) { Add-Result 'reasoning-skill' 'fail' 'not installed at ~/.claude/skills/local-offload' "ssh <reasoningHost> `"git clone $((& git -C $repo remote get-url origin 2>$null)) ~/.claude/skills/local-offload`"" }
+        elseif ($skillRev -eq 'not-a-git-checkout') { Add-Result 'reasoning-skill' 'warn' 'installed, but not a git checkout (cannot compare versions)' }
+        elseif ($skillRev -ne $localRev) { Add-Result 'reasoning-skill' 'warn' "reasoning side at $skillRev, working side at $localRev" 'git pull --ff-only on the side that is behind' }
+        else { Add-Result 'reasoning-skill' 'ok' "at $skillRev (same as Windows)" }
 
-        if (& $get 'env') { Add-Result 'remote-env' 'ok' '~/.config/local-offload/remote.env present' }
-        else { Add-Result 'remote-env' 'fail' 'remote.env missing' "pwsh -NoProfile -File `"$(Join-Path $here 'handoff.ps1')`" -Format env | ssh <remoteHost> ...  (see references/deploy-local.md)" }
+        if (& $get 'env') { Add-Result 'reasoning-env' 'ok' '~/.config/local-offload/reasoning.env present' }
+        else { Add-Result 'reasoning-env' 'fail' 'reasoning.env missing' "pwsh -NoProfile -File `"$(Join-Path $here 'handoff.ps1')`" -Format env | ssh <reasoningHost> ...  (see references/deploy-working.md)" }
 
         $listenSsh = (& $get 'listen.ssh') -eq '1'
         $listenCdp = (& $get 'listen.cdp') -eq '1'
-        if ($listenSsh -and $listenCdp) { Add-Result 'remote-listen' 'ok' "127.0.0.1:$sshPort and :$cdpPort listen on the remote" }
-        else { Add-Result 'remote-listen' 'fail' "ssh port $(if ($listenSsh) { 'up' } else { 'down' }), cdp port $(if ($listenCdp) { 'up' } else { 'down' })" "double-click $(Join-Path $here 'start-bridge.cmd')  (an agent runs: pwsh -NoProfile -File `"$(Join-Path $here 'start-bridge.ps1')`")" }
+        if ($listenSsh -and $listenCdp) { Add-Result 'reasoning-listen' 'ok' "127.0.0.1:$sshPort and :$cdpPort listen on the reasoning side" }
+        else { Add-Result 'reasoning-listen' 'fail' "ssh port $(if ($listenSsh) { 'up' } else { 'down' }), cdp port $(if ($listenCdp) { 'up' } else { 'down' })" "double-click $(Join-Path $here 'start-bridge.cmd')  (an agent runs: pwsh -NoProfile -File `"$(Join-Path $here 'start-bridge.ps1')`")" }
 
         $towin = & $get 'towin'
-        if ($towin -eq 'win-ok') { Add-Result 'remote-to-win' 'ok' "remote can ssh -p $sshPort $user@127.0.0.1" }
-        elseif (-not $listenSsh) { Add-Result 'remote-to-win' 'skip' 'tunnel not listening' }
-        else { Add-Result 'remote-to-win' 'fail' "remote -> Windows ssh: $towin" 'authorize the remote key: see phase L4 in references/deploy-local.md' }
+        if ($towin -eq 'win-ok') { Add-Result 'reasoning-to-working' 'ok' "the reasoning side can ssh -p $sshPort $user@127.0.0.1" }
+        elseif (-not $listenSsh) { Add-Result 'reasoning-to-working' 'skip' 'tunnel not listening' }
+        else { Add-Result 'reasoning-to-working' 'fail' "reasoning -> working side ssh: $towin" 'authorize the reasoning side''s key: see phase 4 of references/deploy-working.md' }
 
         $mcp = & $get 'mcp'
-        if ($mcp -match "127\.0\.0\.1:$cdpPort") { Add-Result 'remote-mcp' 'ok' "chrome-devtools -> $mcp" }
-        else { Add-Result 'remote-mcp' 'fail' 'chrome-devtools MCP not registered (user scope)' 'ssh <remoteHost> ~/.claude/skills/local-offload/remote/setup-mcp.sh' }
+        if ($mcp -match "127\.0\.0\.1:$cdpPort") { Add-Result 'reasoning-mcp' 'ok' "chrome-devtools -> $mcp" }
+        else { Add-Result 'reasoning-mcp' 'fail' 'chrome-devtools MCP not registered (user scope)' 'ssh <reasoningHost> ~/.claude/skills/local-offload/reasoning/setup-mcp.sh' }
     }
 }
 

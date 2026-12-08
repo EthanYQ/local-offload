@@ -1,25 +1,25 @@
 # shellcheck shell=bash
-# Shared helpers for remote/*.sh. Source this file; do not execute it.
+# Shared helpers for reasoning/*.sh. Source this file; do not execute it.
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
-  echo "common.sh is a library: source it from the other remote/*.sh scripts." >&2
+  echo "common.sh is a library: source it from the other reasoning/*.sh scripts." >&2
   exit 2
 fi
 #
 # Machine-specific values live in $LOCAL_OFFLOAD_ENV
-# (default ~/.config/local-offload/remote.env), written by setup-ssh-alias.sh.
+# (default ~/.config/local-offload/reasoning.env), written by setup-ssh-alias.sh.
 # That file is outside the repo, so nothing private is ever committed.
 
-LOCAL_OFFLOAD_ENV="${LOCAL_OFFLOAD_ENV:-$HOME/.config/local-offload/remote.env}"
+LOCAL_OFFLOAD_ENV="${LOCAL_OFFLOAD_ENV:-$HOME/.config/local-offload/reasoning.env}"
 
-# Defaults; remote.env and the caller's environment override them.
-: "${WIN_ALIAS:=win-local}"
-: "${WIN_SSH_PORT:=2222}"
+# Defaults; reasoning.env and the caller's environment override them.
+: "${WORK_ALIAS:=working-side}"
+: "${WORK_SSH_PORT:=2222}"
 : "${CDP_PORT:=9222}"
 : "${DEV_SERVER_PORT:=5173}"
-: "${WIN_PWSH:=pwsh.exe}"
-: "${WIN_RUN_TASK:=}"
-: "${REMOTE_PROJECT:=}"
-: "${WIN_PROJECT:=}"
+: "${WORK_PWSH:=pwsh.exe}"
+: "${WORK_RUN_TASK:=}"
+: "${REASONING_PROJECT:=}"
+: "${WORK_PROJECT:=}"
 
 if [[ -t 1 && -z "${NO_COLOR:-}" ]]; then
   C_OK=$'\e[32m' C_ERR=$'\e[31m' C_WARN=$'\e[33m' C_DIM=$'\e[2m' C_OFF=$'\e[0m'
@@ -33,11 +33,26 @@ err()  { printf '%s[FAIL]%s %s\n' "$C_ERR" "$C_OFF" "$*" >&2; }
 info() { printf '%s[....]%s %s\n' "$C_DIM" "$C_OFF" "$*"; }
 die()  { err "$*"; exit 1; }
 
+# Before the working/reasoning rename the file was remote.env with WIN_* / REMOTE_PROJECT
+# names. It is still read (under the new names) until setup-ssh-alias.sh or
+# reasoning/migrate-names.sh writes reasoning.env.
+LOCAL_OFFLOAD_LEGACY_ENV="$(dirname "$LOCAL_OFFLOAD_ENV")/remote.env"
+
 load_env() {
   if [[ -f "$LOCAL_OFFLOAD_ENV" ]]; then
     # Only KEY=VALUE lines written by setup-ssh-alias.sh (values are %q-quoted).
     # shellcheck disable=SC1090
     source "$LOCAL_OFFLOAD_ENV"
+  elif [[ -f "$LOCAL_OFFLOAD_LEGACY_ENV" ]]; then
+    # shellcheck disable=SC1090
+    source "$LOCAL_OFFLOAD_LEGACY_ENV"
+    WORK_ALIAS="${WIN_ALIAS:-$WORK_ALIAS}"
+    WORK_USER="${WIN_USER:-${WORK_USER:-}}"
+    WORK_SSH_PORT="${WIN_SSH_PORT:-$WORK_SSH_PORT}"
+    WORK_PWSH="${WIN_PWSH:-$WORK_PWSH}"
+    WORK_RUN_TASK="${WIN_RUN_TASK:-$WORK_RUN_TASK}"
+    WORK_PROJECT="${WIN_PROJECT:-$WORK_PROJECT}"
+    REASONING_PROJECT="${REMOTE_PROJECT:-$REASONING_PROJECT}"
   fi
 }
 
@@ -48,35 +63,35 @@ require_env() {
     [[ -n "${!name:-}" ]] || missing+=("$name")
   done
   if ((${#missing[@]})); then
-    die "Missing ${missing[*]} in $LOCAL_OFFLOAD_ENV. Run remote/setup-ssh-alias.sh first."
+    die "Missing ${missing[*]} in $LOCAL_OFFLOAD_ENV. Run reasoning/setup-ssh-alias.sh first."
   fi
 }
 
 # Quote a Windows path for cmd.exe (the default OpenSSH shell on Windows).
-win_quote() { printf '"%s"' "$1"; }
+work_quote() { printf '"%s"' "$1"; }
 
-# Build the command line that runs run-task.ps1 on Windows.
+# Build the command line that runs run-task.ps1 on the working side.
 # Arguments after the first are appended verbatim and must be shell-safe tokens.
-win_run_task_cmdline() {
+work_run_task_cmdline() {
   local line
-  line="$(win_quote "$WIN_PWSH") -NoProfile -NonInteractive -File $(win_quote "$WIN_RUN_TASK")"
+  line="$(work_quote "$WORK_PWSH") -NoProfile -NonInteractive -File $(work_quote "$WORK_RUN_TASK")"
   local arg
   for arg in "$@"; do line+=" $arg"; done
   printf '%s' "$line"
 }
 
-# Start a background SSH master for $WIN_ALIAS if none is running, so each call
+# Start a background SSH master for $WORK_ALIAS if none is running, so each call
 # skips TCP + key exchange + Windows logon. Its stdio goes to /dev/null: a master
-# that inherited a caller's pipe would keep `$(...)` waiting. WIN_SSH_MUX=0 disables.
+# that inherited a caller's pipe would keep `$(...)` waiting. WORK_SSH_MUX=0 disables.
 ssh_mux_ensure() {
-  [[ "${WIN_SSH_MUX:-1}" == 1 ]] || return 0
-  ssh -O check "$WIN_ALIAS" >/dev/null 2>&1 && return 0
-  ssh -f -N -M -o ControlPersist=30m "$WIN_ALIAS" </dev/null >/dev/null 2>&1 || true
+  [[ "${WORK_SSH_MUX:-1}" == 1 ]] || return 0
+  ssh -O check "$WORK_ALIAS" >/dev/null 2>&1 && return 0
+  ssh -f -N -M -o ControlPersist=30m "$WORK_ALIAS" </dev/null >/dev/null 2>&1 || true
 }
 
-# ssh options for a call to $WIN_ALIAS (empty, or disables multiplexing).
-win_ssh_opts() {
-  if [[ "${WIN_SSH_MUX:-1}" == 1 ]]; then return 0; fi
+# ssh options for a call to $WORK_ALIAS (empty, or disables multiplexing).
+work_ssh_opts() {
+  if [[ "${WORK_SSH_MUX:-1}" == 1 ]]; then return 0; fi
   printf '%s\n' -o ControlPath=none
 }
 
@@ -103,11 +118,11 @@ augment_path() {
   export PATH
 }
 
-# The key setup-ssh-alias.sh uses for win-local: --identity / WIN_IDENTITY, else the
+# The key setup-ssh-alias.sh uses for working-side: --identity / WORK_IDENTITY, else the
 # first default key that exists. Prints the private key path (may not exist yet).
 default_identity() {
   local candidate
-  if [[ -n "${WIN_IDENTITY:-}" ]]; then printf '%s' "$WIN_IDENTITY"; return; fi
+  if [[ -n "${WORK_IDENTITY:-}" ]]; then printf '%s' "$WORK_IDENTITY"; return; fi
   for candidate in "$HOME/.ssh/id_ed25519" "$HOME/.ssh/id_ecdsa" "$HOME/.ssh/id_rsa"; do
     [[ -f "$candidate" ]] && { printf '%s' "$candidate"; return; }
   done

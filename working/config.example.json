@@ -1,7 +1,7 @@
 {
-  "remoteHost": "claude-remote",
-  "remoteProjectPath": "/home/ubuntu/projects/my-app",
-  "localProjectPath": "D:\\Develop\\Projects\\my-app",
+  "reasoningHost": "claude-remote",
+  "reasoningProjectPath": "/home/ubuntu/projects/my-app",
+  "workingProjectPath": "D:\\Develop\\Projects\\my-app",
   "sshReversePort": 2222,
   "cdpPort": 9222,
   "devServerPort": 5173,

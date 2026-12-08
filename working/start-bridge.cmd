@@ -9,7 +9,7 @@ call :find_pwsh || goto :no_pwsh
 set "CODE=%ERRORLEVEL%"
 echo.
 if not "%CODE%"=="0" goto :failed
-echo Bridge is up. Claude Code on the remote can work now. Closing in 5 seconds...
+echo Bridge is up. Claude Code on the reasoning side can work now. Closing in 5 seconds...
 timeout /t 5 >nul
 exit /b 0
 

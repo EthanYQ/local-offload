@@ -5,15 +5,15 @@
     注册 LocalOffload-ChromeCDP 计划任务，并检查 authorized_keys 配置。
 
 .EXAMPLE
-    pwsh -NoProfile -File .\local\setup-host.ps1
-    pwsh -NoProfile -File .\local\setup-host.ps1 -Install
-    pwsh -NoProfile -File .\local\setup-host.ps1 -AuthorizedKeyPath .\remote-key.pub -FixAuthorizedKeysAcl
-    pwsh -NoProfile -File .\local\setup-host.ps1 -Install -Elevate   # 从非管理员终端（如 agent）运行：弹一次 UAC
-    pwsh -NoProfile -File .\local\setup-host.ps1 -DesktopShortcut    # 桌面放一个双击启动桥接的快捷方式
+    pwsh -NoProfile -File .\working\setup-host.ps1
+    pwsh -NoProfile -File .\working\setup-host.ps1 -Install
+    pwsh -NoProfile -File .\working\setup-host.ps1 -AuthorizedKeyPath .\remote-key.pub -FixAuthorizedKeysAcl
+    pwsh -NoProfile -File .\working\setup-host.ps1 -Install -Elevate   # 从非管理员终端（如 agent）运行：弹一次 UAC
+    pwsh -NoProfile -File .\working\setup-host.ps1 -DesktopShortcut    # 桌面放一个双击启动桥接的快捷方式
 
 .NOTES
     -Elevate：当前进程未提权时，用 RunAs 以相同参数重新启动自身，等待结束，
-    回放提权进程的输出（local/.state/setup-host-elevated.log），并以它的退出码退出。
+    回放提权进程的输出（working/.state/setup-host-elevated.log），并以它的退出码退出。
     用户拒绝 UAC 时退出码为 3。已提权时 -Elevate 不起作用。
 #>
 [CmdletBinding()]
@@ -209,7 +209,7 @@ function Test-OpenSshServer {
             $sshdExe = Get-OpenSshExecutable
             $service = Get-Service sshd -ErrorAction SilentlyContinue
         } else {
-            Write-Host '  安装：pwsh -NoProfile -File .\local\setup-host.ps1 -Install'
+            Write-Host '  安装：pwsh -NoProfile -File .\working\setup-host.ps1 -Install'
             Write-Host '  （或：设置 → 系统 → 可选功能 → 添加 OpenSSH 服务器）'
             $problems.Add('OpenSSH Server')
             return $false
@@ -264,7 +264,7 @@ function Test-OpenSshServer {
             Write-Check -Name 'ssh-agent' -Ok $true -Detail 'Status=Stopped, StartMode=Manual'
         } elseif ($agentService.Status -eq 'Running' -or $agentService.StartType -eq 'Automatic') {
             Write-Host '  提示：系统级 ssh-agent 正在运行/自动启动，可能与 SourceTree 等用户级 agent 冲突。'
-            Write-Host '  修复：pwsh -NoProfile -File .\local\setup-host.ps1 -StopSshAgentService'
+            Write-Host '  修复：pwsh -NoProfile -File .\working\setup-host.ps1 -StopSshAgentService'
         }
     }
     return $running
@@ -330,7 +330,7 @@ function Test-Mutagen {
             Install-Mutagen
             $mutagen = Get-MutagenExecutable
         } else {
-            Write-Host '  安装：pwsh -NoProfile -File .\local\setup-host.ps1 -Install'
+            Write-Host '  安装：pwsh -NoProfile -File .\working\setup-host.ps1 -Install'
             Write-Host '  或手动下载：https://github.com/mutagen-io/mutagen/releases'
             $problems.Add('Mutagen')
             return $false
@@ -407,7 +407,7 @@ function Repair-AuthorizedKeysAcl {
 }
 
 function Test-AuthorizedKeys {
-    Write-Section 'authorized_keys（远程免密回连本机）'
+    Write-Section 'authorized_keys（推理端免密回连工作端）'
     $keyPath = Get-EffectiveAuthorizedKeysPath
     Write-Host "当前用户：$(Get-UserIdentityName)"
     Write-Host "生效文件：$keyPath"
@@ -438,9 +438,9 @@ function Test-AuthorizedKeys {
 
     if (-not (Test-Path -LiteralPath $keyPath)) {
         Write-Check -Name 'authorized_keys' -Ok $false -Detail '文件不存在'
-        Write-Host '  添加远程端公钥：'
-        Write-Host '    ssh <remoteHost> "cat ~/.ssh/id_ed25519.pub" > remote-key.pub'
-        Write-Host '    pwsh -NoProfile -File .\local\setup-host.ps1 -AuthorizedKeyPath .\remote-key.pub -FixAuthorizedKeysAcl'
+        Write-Host '  添加推理端公钥：'
+        Write-Host '    ssh <reasoningHost> "cat ~/.ssh/id_ed25519.pub" > remote-key.pub'
+        Write-Host '    pwsh -NoProfile -File .\working\setup-host.ps1 -AuthorizedKeyPath .\remote-key.pub -FixAuthorizedKeysAcl'
         $problems.Add('authorized_keys')
         return $false
     }
@@ -458,7 +458,7 @@ function Test-AuthorizedKeys {
             }
             if ($aclIssues.Count -gt 0) {
                 Write-Check -Name 'key ACL' -Ok $false -Detail ($aclIssues -join '; ')
-                Write-Host '  修复：pwsh -NoProfile -File .\local\setup-host.ps1 -FixAuthorizedKeysAcl'
+                Write-Host '  修复：pwsh -NoProfile -File .\working\setup-host.ps1 -FixAuthorizedKeysAcl'
                 $problems.Add('administrators_authorized_keys ACL')
             } else {
                 Write-Check -Name 'key ACL' -Ok $true -Detail '仅 Administrators + SYSTEM'
@@ -479,25 +479,14 @@ function Register-ChromeTask {
     Write-Check -Name '计划任务' -Ok $true -Detail "State=$($task.State)"
     Write-Host "  Action   : conhost.exe $argument"
     Write-Host "  Principal: $($task.Principal.UserId) / LogonType=$($task.Principal.LogonType) / RunLevel=$($task.Principal.RunLevel)"
-    Write-Host '  提示：该任务没有触发器，只能由远程端用 schtasks /run 或 run-task.ps1 -Task chrome-start 触发。'
+    Write-Host '  提示：该任务没有触发器，只能由推理端用 schtasks /run 或 run-task.ps1 -Task chrome-start 触发。'
     return $true
 }
 
 # ---------------------------------------------------------------- desktop shortcut
 function New-BridgeShortcut {
     Write-Section '桌面快捷方式'
-    $target = Join-Path $PSScriptRoot 'start-bridge.cmd'
-    if (-not (Test-Path -LiteralPath $target)) { throw "找不到 $target" }
-    $desktop = [Environment]::GetFolderPath('Desktop')
-    $path = Join-Path $desktop 'local-offload bridge.lnk'
-    $shell = New-Object -ComObject WScript.Shell
-    $link = $shell.CreateShortcut($path)
-    $link.TargetPath = $target
-    $link.WorkingDirectory = $PSScriptRoot
-    $link.Description = 'Start the local-offload bridge (sync, tunnel, GPU Chrome)'
-    $link.IconLocation = "$env:SystemRoot\System32\imageres.dll,170"
-    $link.Save()
-    Write-Check -Name 'shortcut' -Ok $true -Detail $path
+    Write-Check -Name 'shortcut' -Ok $true -Detail (New-BridgeShortcutFile)
 }
 
 # ---------------------------------------------------------------- main
@@ -536,13 +525,13 @@ if ($config) {
     Write-Check -Name 'config.local.json' -Ok $true -Detail $config.configPath
 } else {
     Write-Check -Name 'config.local.json' -Ok $false -Detail '尚未创建（start-bridge.ps1 会引导生成）'
-    Write-Host '  复制模板：Copy-Item local\config.example.json local\config.local.json'
+    Write-Host '  复制模板：Copy-Item working\config.example.json working\config.local.json'
 }
 
 Write-Section '结果'
 if ($problems.Count -eq 0) {
     Write-Host '全部必需组件已就绪。下一步：' -ForegroundColor Green
-    Write-Host '  pwsh -NoProfile -File .\local\start-bridge.ps1 -WithChrome'
+    Write-Host '  pwsh -NoProfile -File .\working\start-bridge.ps1 -WithChrome'
     exit 0
 }
 
@@ -550,5 +539,5 @@ Write-Host '以下项目需要处理：' -ForegroundColor Yellow
 foreach ($problem in $problems) { Write-Host "  - $problem" }
 Write-Host ''
 Write-Host '可运行以下命令自动处理缺失组件（需要管理员权限）：'
-Write-Host '  pwsh -NoProfile -File .\local\setup-host.ps1 -Install'
+Write-Host '  pwsh -NoProfile -File .\working\setup-host.ps1 -Install'
 exit 1

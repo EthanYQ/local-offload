@@ -22,6 +22,39 @@ function Initialize-Utf8Console {
 }
 
 function Get-LocalOffloadDir { return $script:LocalOffloadDir }
+
+# Before the working/reasoning rename this folder was called local\. git moves the tracked
+# files on pull but leaves the ignored ones (config.local.json, .state\, *.log) behind, so
+# move them here. Files a running process still holds open (ssh-tunnel.log, vite.log) stay
+# and are retried on the next run; the old folder is removed once it is empty.
+function Move-LegacyLocalFiles {
+    $legacy = Join-Path (Split-Path -Parent $script:LocalOffloadDir) 'local'
+    if (-not (Test-Path -LiteralPath $legacy -PathType Container)) { return }
+    $moved = New-Object System.Collections.Generic.List[string]
+    foreach ($item in @(Get-ChildItem -LiteralPath $legacy -Force -ErrorAction SilentlyContinue)) {
+        $target = Join-Path $script:LocalOffloadDir $item.Name
+        try {
+            if ($item.PSIsContainer) {
+                if (-not (Test-Path -LiteralPath $target)) { New-Item -ItemType Directory -Path $target -Force | Out-Null }
+                foreach ($child in @(Get-ChildItem -LiteralPath $item.FullName -Force)) {
+                    $childTarget = Join-Path $target $child.Name
+                    if (-not (Test-Path -LiteralPath $childTarget)) { Move-Item -LiteralPath $child.FullName -Destination $childTarget -ErrorAction Stop }
+                }
+                if (-not @(Get-ChildItem -LiteralPath $item.FullName -Force)) { Remove-Item -LiteralPath $item.FullName -Force }
+            } elseif (-not (Test-Path -LiteralPath $target)) {
+                Move-Item -LiteralPath $item.FullName -Destination $target -ErrorAction Stop
+            } elseif ($item.Extension -eq '.log') {
+                Remove-Item -LiteralPath $item.FullName -Force -ErrorAction Stop   # a newer log already exists here
+            }
+            $moved.Add($item.Name)
+        } catch { }
+    }
+    if (-not @(Get-ChildItem -LiteralPath $legacy -Force -ErrorAction SilentlyContinue)) {
+        Remove-Item -LiteralPath $legacy -Force -ErrorAction SilentlyContinue
+    }
+    if ($moved.Count -gt 0) { Write-Host "local-offload: moved $($moved -join ', ') from local\ to working\ (folder renamed)" }
+}
+Move-LegacyLocalFiles
 function Get-ScheduledTaskName { return $script:ScheduledTaskName }
 
 function Get-UserIdentityName {
@@ -78,7 +111,7 @@ function Read-LocalOffloadConfig {
     if (-not $Path) { $Path = Join-Path (Get-LocalOffloadDir) 'config.local.json' }
     if (-not (Test-Path -LiteralPath $Path)) {
         if ($AllowMissing) { return $null }
-        throw "找不到配置文件：$Path`n请复制 local/config.example.json 为 local/config.local.json 并填写，或运行 local/start-bridge.ps1 按提示生成。"
+        throw "找不到配置文件：$Path`n请复制 working/config.example.json 为 working/config.local.json 并填写，或运行 working/start-bridge.ps1 按提示生成。"
     }
     $fullPath = (Resolve-Path -LiteralPath $Path).Path
     try {
@@ -89,9 +122,10 @@ function Read-LocalOffloadConfig {
     return [pscustomobject]@{
         configPath        = $fullPath
         configDir         = Split-Path -Parent $fullPath
-        remoteHost        = [string](Get-ConfigProperty $raw 'remoteHost' '')
-        remoteProjectPath = [string](Get-ConfigProperty $raw 'remoteProjectPath' '')
-        localProjectPath  = [string](Get-ConfigProperty $raw 'localProjectPath' '')
+        # Keys before the working/reasoning rename: remoteHost, remoteProjectPath, localProjectPath.
+        reasoningHost        = [string](Get-ConfigProperty $raw 'reasoningHost' (Get-ConfigProperty $raw 'remoteHost' ''))
+        reasoningProjectPath = [string](Get-ConfigProperty $raw 'reasoningProjectPath' (Get-ConfigProperty $raw 'remoteProjectPath' ''))
+        workingProjectPath   = [string](Get-ConfigProperty $raw 'workingProjectPath' (Get-ConfigProperty $raw 'localProjectPath' ''))
         sshReversePort    = [int](Get-ConfigProperty $raw 'sshReversePort' 2222)
         cdpPort           = [int](Get-ConfigProperty $raw 'cdpPort' 9222)
         devServerPort     = [int](Get-ConfigProperty $raw 'devServerPort' 5173)
@@ -104,14 +138,14 @@ function Read-LocalOffloadConfig {
 function Assert-BridgeConfig {
     param([Parameter(Mandatory)]$Config)
     $missing = New-Object System.Collections.Generic.List[string]
-    if ([string]::IsNullOrWhiteSpace($Config.remoteHost)) { $missing.Add('remoteHost') }
-    if ([string]::IsNullOrWhiteSpace($Config.remoteProjectPath)) { $missing.Add('remoteProjectPath') }
-    if ([string]::IsNullOrWhiteSpace($Config.localProjectPath)) { $missing.Add('localProjectPath') }
+    if ([string]::IsNullOrWhiteSpace($Config.reasoningHost)) { $missing.Add('reasoningHost') }
+    if ([string]::IsNullOrWhiteSpace($Config.reasoningProjectPath)) { $missing.Add('reasoningProjectPath') }
+    if ([string]::IsNullOrWhiteSpace($Config.workingProjectPath)) { $missing.Add('workingProjectPath') }
     if ($missing.Count -gt 0) {
         throw "配置缺少字段：$($missing -join ', ')（$($Config.configPath)）"
     }
-    if (-not (Test-Path -LiteralPath $Config.localProjectPath)) {
-        throw "本地项目目录不存在：$($Config.localProjectPath)"
+    if (-not (Test-Path -LiteralPath $Config.workingProjectPath)) {
+        throw "工作端项目目录不存在：$($Config.workingProjectPath)"
     }
 }
 
@@ -366,13 +400,13 @@ function Invoke-SshCapture {
     # 有界的一次性 ssh：BatchMode、-n、超时后结束进程。给了 Sentinel 时，读到该行
     # 就算成功并返回，不再等 ssh.exe 自己退出（某些会话里它在远端命令结束后不退出）。
     param(
-        [Parameter(Mandatory)][string]$RemoteHost,
+        [Parameter(Mandatory)][string]$ReasoningHost,
         [Parameter(Mandatory)][string]$Command,
         [string]$Sentinel,
         [int]$TimeoutSec = 20
     )
     $psi = [System.Diagnostics.ProcessStartInfo]::new((Get-Command ssh -ErrorAction Stop).Source)
-    foreach ($argument in @('-n', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=8', $RemoteHost, $Command)) {
+    foreach ($argument in @('-n', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=8', $ReasoningHost, $Command)) {
         $psi.ArgumentList.Add($argument)
     }
     $psi.UseShellExecute = $false
@@ -436,8 +470,8 @@ function Show-LogTail {
 }
 
 function Get-MutagenSessionName {
-    param([Parameter(Mandatory)][string]$LocalProjectPath)
-    $normalized = [System.IO.Path]::GetFullPath($LocalProjectPath).TrimEnd('\').ToLowerInvariant()
+    param([Parameter(Mandatory)][string]$WorkingProjectPath)
+    $normalized = [System.IO.Path]::GetFullPath($WorkingProjectPath).TrimEnd('\').ToLowerInvariant()
     $sha = [System.Security.Cryptography.SHA256]::Create()
     try {
         $hash = [System.BitConverter]::ToString(
@@ -450,7 +484,7 @@ function Get-MutagenSessionName {
 }
 
 # Register (or re-register) the scheduled task that starts the debug Chrome in the user's
-# desktop session. Used by setup-host.ps1 and by run-task.ps1 -Task chrome-task-repair.
+# desktop session. Used by setup-host.ps1 and by run-task.ps1 -Task host-repair.
 # Returns the action's argument line.
 function Register-ChromeCdpTask {
     $pwshPath = Get-PwshExecutable
@@ -474,4 +508,20 @@ function Register-ChromeCdpTask {
         throw "注册计划任务失败：$($_.Exception.Message)`n请尝试以管理员身份运行，或手动创建任务（仅当用户登录时运行）。"
     }
     return $argument
+}
+
+# Create (or overwrite) the desktop shortcut "local-offload bridge" that runs
+# start-bridge.cmd from this checkout. Returns the .lnk path.
+function New-BridgeShortcutFile {
+    $target = Join-Path (Get-LocalOffloadDir) 'start-bridge.cmd'
+    if (-not (Test-Path -LiteralPath $target)) { throw "找不到 $target" }
+    $path = Join-Path ([Environment]::GetFolderPath('Desktop')) 'local-offload bridge.lnk'
+    $shell = New-Object -ComObject WScript.Shell
+    $link = $shell.CreateShortcut($path)
+    $link.TargetPath = $target
+    $link.WorkingDirectory = Get-LocalOffloadDir
+    $link.Description = 'Start the local-offload bridge (sync, tunnel, GPU Chrome)'
+    $link.IconLocation = "$env:SystemRoot\System32\imageres.dll,170"
+    $link.Save()
+    return $path
 }

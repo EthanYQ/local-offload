@@ -1,10 +1,14 @@
-# Local machine secrets — never commit.
-local/config.local.json
+# Working-side machine settings — never commit.
+working/config.local.json
 
 # Runtime state and logs
-local/.state/
+working/.state/
 .env
 *.log
+
+# Left behind in local/ by installs from before the working/reasoning rename until
+# working/common.ps1 moves them; keep them out of `git status` meanwhile.
+local/
 
 # Dependencies and build output
 node_modules/

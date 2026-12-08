@@ -4,23 +4,23 @@
 
 | 组件 | 职责 | 不做什么 |
 | --- | --- | --- |
-| Windows OpenSSH Server | 接受远程反向隧道转发的 SSH 连接 | 不启动图形程序 |
-| SSH 反向隧道 | 把远程 `127.0.0.1:2222/9222` 转发到本地 | 不承载项目数据 |
-| Mutagen | 本地与远程项目目录双向同步 | 不处理端口转发 |
+| Windows OpenSSH Server | 接受推理端反向隧道转发的 SSH 连接 | 不启动图形程序 |
+| SSH 反向隧道 | 把推理端 `127.0.0.1:2222/9222` 转发到工作端 | 不承载项目数据 |
+| Mutagen | 工作端与推理端项目目录双向同步 | 不处理端口转发 |
 | 计划任务 `LocalOffload-ChromeCDP` | 在用户桌面会话中启动 Chrome | 不常驻、不自启 |
 | Chrome CDP | 页面渲染、WebGL、自动化调试 | 不使用日常主力 profile |
-| `run-task.ps1` | 远程调用本地能力的稳定入口 | 不引入自定义协议 |
-| `remote/win-task.sh` | 远程端对 `ssh win-local … run-task.ps1` 的封装，临时命令自动 Base64 | 不在远程执行任何构建 |
-| `chrome-devtools-mcp` | 远程 Claude Code 通过 `--browserUrl http://127.0.0.1:9222` 控制 Windows Chrome | 不在远程下载或启动浏览器 |
-| `SKILL.md` | 约束远程 Claude Code：禁止本机重负载，规定编辑→同步→验证流程 | 不包含部署步骤 |
+| `run-task.ps1` | 推理端调用工作端能力的稳定入口 | 不引入自定义协议 |
+| `reasoning/work-task.sh` | 推理端对 `ssh working-side … run-task.ps1` 的封装，临时命令自动 Base64 | 不在推理端执行任何构建 |
+| `chrome-devtools-mcp` | 推理端 Claude Code 通过 `--browserUrl http://127.0.0.1:9222` 控制工作端的 Chrome | 不在推理端下载或启动浏览器 |
+| `SKILL.md` | 约束推理端 Claude Code：禁止在推理端跑重负载，规定编辑→同步→验证流程 | 不包含部署步骤 |
 
 ## 数据流
 
-1. 远程 Claude Code 修改远程项目目录。
-2. Mutagen 把变更同步到本地 `localProjectPath`。
-3. 本地 Vite（`dev-start` 启动）热更新；Chrome（本地桌面会话）加载 `http://127.0.0.1:5173`。
-4. 远程 Claude Code 通过 `chrome-devtools` MCP（连 `127.0.0.1:9222` 的 CDP）控制该 Chrome，执行截图、控制台检查、WebGL 验证。
-5. 远程通过 `remote/win-task.sh`（`ssh win-local`，即 `127.0.0.1:2222`）回连本地 SSH，调用 `run-task.ps1` 触发类型检查、构建、重启等任务。
+1. 推理端 Claude Code 修改推理端项目目录。
+2. Mutagen 把变更同步到工作端的 `workingProjectPath`。
+3. 工作端的 Vite（`dev-start` 启动）热更新；Chrome（工作端桌面会话）加载 `http://127.0.0.1:5173`。
+4. 推理端 Claude Code 通过 `chrome-devtools` MCP（连 `127.0.0.1:9222` 的 CDP）控制该 Chrome，执行截图、控制台检查、WebGL 验证。
+5. 推理端通过 `reasoning/work-task.sh`（`ssh working-side`，即 `127.0.0.1:2222`）回连工作端的 SSH，调用 `run-task.ps1` 触发类型检查、构建、重启等任务。
 
 ## Session 0 与显卡隔离
 
@@ -39,24 +39,24 @@ Windows 服务（包括 OpenSSH Server 的 `sshd`）运行在 Session 0。Sessio
 | 动作 | 启动方式 | 生命周期 |
 | --- | --- | --- |
 | 调试 Chrome | 计划任务 → `Start-Process chrome.exe` | 独立于 SSH 会话；由 `chrome-cdp.ps1 -Action stop` 清理 |
-| SSH 反向隧道 | `Start-Process ssh -N` | 本地长期运行；状态记录在 `local/.state/ssh-tunnel.json` |
+| SSH 反向隧道 | `Start-Process ssh -N` | 工作端长期运行；状态记录在 `working/.state/ssh-tunnel.json` |
 | Mutagen | 常驻 daemon + session | `pause` 保留配置，`resume` 恢复；`terminate` 删除会话 |
-| Vite | WMI `Win32_Process.Create` → 隐藏 pwsh launcher | 脱离 SSH 会话；PID 记录在 `local/.state/vite.json`，日志 `local/vite.log` |
+| Vite | WMI `Win32_Process.Create` → 隐藏 pwsh launcher | 脱离 SSH 会话；PID 记录在 `working/.state/vite.json`，日志 `working/vite.log` |
 
 Vite 使用 WMI 而不是普通 `Start-Process`，是因为 Windows OpenSSH 会在会话结束时清理其 job object 内的子进程；WMI 创建进程挂在 `WmiPrvSE` 下，不随 SSH 会话退出。
 
 ## 引号与编码策略
 
-远程 Linux shell → SSH → Windows `cmd.exe` → `pwsh` 的链路中存在多层引号解析：
+推理端 shell → SSH → Windows `cmd.exe` → `pwsh` 的链路中存在多层引号解析：
 
-- Windows OpenSSH 的默认 shell 是 `cmd.exe`，`win-task.sh` 只传两个带引号的路径和纯字母数字参数；
-- 固定任务只传 `-Task <name>`，任务内容保存在本地 JSON 中；
+- Windows OpenSSH 的默认 shell 是 `cmd.exe`，`work-task.sh` 只传两个带引号的路径和纯字母数字参数；
+- 固定任务只传 `-Task <name>`，任务内容保存在工作端的 JSON 中；
 - 临时命令通过 `-CommandBase64` 传入，Base64 字符集不含 shell 元字符；
 - 所有入口把控制台输入/输出设为 UTF-8，子进程再显式设置一次 `[Console]::OutputEncoding`。
 
 ## 宿主机环境注意事项
 
-- **PowerShell 必须是非打包版**：Store 版的 `pwsh.exe` 只是一个 App Execution Alias，`sshd` 在 Session 0 下通过它启动会得到 `Access is denied` / `The system cannot execute the specified program`。应使用 MSI 版或便携版，并把目录放到机器级 PATH 前部。`remote/win-task.sh` 使用 `remote.env` 里的 `pwsh.exe` 绝对路径调用；手写 `ssh … pwsh …` 时 `cmd.exe` 才会按该 PATH 解析 `pwsh.exe`。
+- **PowerShell 必须是非打包版**：Store 版的 `pwsh.exe` 只是一个 App Execution Alias，`sshd` 在 Session 0 下通过它启动会得到 `Access is denied` / `The system cannot execute the specified program`。应使用 MSI 版或便携版，并把目录放到机器级 PATH 前部。`reasoning/work-task.sh` 使用 `reasoning.env` 里的 `pwsh.exe` 绝对路径调用；手写 `ssh … pwsh …` 时 `cmd.exe` 才会按该 PATH 解析 `pwsh.exe`。
 - **机器级 PATH 与 sshd**：修改 Machine PATH 后需重启 `sshd` 服务，服务派生出的会话才会继承新 PATH。
 - **sshd 服务可能只剩二进制**：Windows 可选功能或 MSI 的收尾/回滚可能移除服务注册。`setup-host.ps1 -Install` 会在缺少 `install-sshd.ps1` 时用 `sc.exe create` 重建 `sshd` 服务。
 - **Mutagen 不在 winget**：安装脚本从 GitHub Releases 下载 zip；API 限流时回退到固定版本 v0.18.1。
@@ -68,40 +68,40 @@ Vite 使用 WMI 而不是普通 `Start-Process`，是因为 Windows OpenSSH 会�
 - `chrome-cdp.ps1 start`：先探测 `/json/version`，已健康则直接返回。
 - `start-bridge.ps1`：复用已存在的 Mutagen 会话；检测已运行的隧道 PID；重复运行不会叠加进程。
 - `stop-bridge.ps1`：按状态文件和命令行标记定位，找不到时报告而非误杀。
-- `remote/setup-ssh-alias.sh`：`~/.ssh/config` 中只维护带标记的托管块，内容相同时不写盘。
-- `remote/setup-mcp.sh`：已安装则不重装，MCP 条目与期望一致时不改动，不一致才替换。
-- `remote/verify-bridge.sh`：只读检查，Mutagen 探针文件在退出时清理。
-- `local/init-config.ps1`：只改传入的字段，内容不变时不写盘。
-- `local/probe.ps1`、`remote/probe.sh`、`local/handoff.ps1`：只读。
+- `reasoning/setup-ssh-alias.sh`：`~/.ssh/config` 中只维护带标记的托管块，内容相同时不写盘。
+- `reasoning/setup-mcp.sh`：已安装则不重装，MCP 条目与期望一致时不改动，不一致才替换。
+- `reasoning/verify-bridge.sh`：只读检查，Mutagen 探针文件在退出时清理。
+- `working/init-config.ps1`：只改传入的字段，内容不变时不写盘。
+- `working/probe.ps1`、`reasoning/probe.sh`、`working/handoff.ps1`：只读。
 
 ## 部署流程的设计原则
 
-部署由 agent 按 `references/deploy-local.md` / `deploy-remote.md` 分阶段执行，几条原则贯穿所有脚本：
+部署由 agent 按 `references/deploy-working.md` / `deploy-reasoning.md` 分阶段执行，几条原则贯穿所有脚本：
 
 - **先探测，后计划，再执行。** 每个阶段先跑只读 probe，只做失败项对应的步骤，做完再 probe 一次确认。probe 每项给出 `fix:` 命令，agent 不需要自己猜修复办法。
 - **幂等即可恢复。** 每个脚本都能重复运行；中途失败时修复原因后重跑同一步，不需要回滚，也不需要记住做到了哪一步。
-- **无人值守。** 每个需要输入的地方都有非交互入口：`init-config.ps1` 代替 `Read-Host`，`setup-host.ps1 -Elevate` 代替“请以管理员身份运行”，`handoff.ps1 -Format env` 通过 SSH 写远程配置（不经过 bash/cmd 引号），`setup-ssh-alias.sh --yes` 不暂停，`--print-pubkey` 让 Windows 端直接取得远程公钥。
+- **无人值守。** 每个需要输入的地方都有非交互入口：`init-config.ps1` 代替 `Read-Host`，`setup-host.ps1 -Elevate` 代替“请以管理员身份运行”，`handoff.ps1 -Format env` 通过 SSH 写推理端配置（不经过 bash/cmd 引号），`setup-ssh-alias.sh --yes` 不暂停，`--print-pubkey` 让工作端直接取得推理端公钥。
 - **有界等待。** 所有网络调用都有超时：`probe.ps1` 的 SSH 调用读到结束标记就返回，超时即结束进程；一次性 `ssh` 都带 `BatchMode=yes`。
-- **只有人能做的事交给人，并且一次说清楚：** UAC 确认、首次输入远程密码、在远程登录 Claude Code、Claude Code 重启以加载 MCP。
+- **只有人能做的事交给人，并且一次说清楚：** UAC 确认、首次输入推理端密码、在推理端登录 Claude Code、Claude Code 重启以加载 MCP。
 
 ## 状态：只存输入，不存健康度
 
 | 存什么 | 在哪里 | 原因 |
 | --- | --- | --- |
-| 输入（主机、路径、端口） | Windows `local/config.local.json`；远程 `~/.config/local-offload/remote.env` | 无法探测出来，必须记住 |
-| 进程身份（隧道、Vite 的 PID 与启动时间） | `local/.state/*.json` | 用来安全地停止自己启动的进程，不误杀 |
+| 输入（主机、路径、端口） | 工作端 `working/config.local.json`；推理端 `~/.config/local-offload/reasoning.env` | 无法探测出来，必须记住 |
+| 进程身份（隧道、Vite 的 PID 与启动时间） | `working/.state/*.json` | 用来安全地停止自己启动的进程，不误杀 |
 | 健康度（隧道通不通、MCP 是否可用、同步是否正常） | **不存** | 隧道随时会断，缓存的结论会误导 agent；probe 只要几秒，每次现查 |
-| 本机是哪一端 | **不存** | 由操作系统决定（Windows = 本地，Linux = 远程），SKILL.md 开头即判断 |
+| 本机是哪一端 | **不存** | 由操作系统决定（Windows = 工作端，Linux = 推理端），SKILL.md 开头即判断 |
 | 部署进度 | **不存** | 每个阶段由 probe 判断是否已完成；重新开始等价于从第一个失败项继续 |
 
 ## 配置的两处来源
 
 端口与路径分别存在两台机器上，修改时需要两边一致：
 
-| 值 | Windows `local/config.local.json` | 远程 `~/.config/local-offload/remote.env` |
+| 值 | 工作端 `working/config.local.json` | 推理端 `~/.config/local-offload/reasoning.env` |
 | --- | --- | --- |
-| 回连 SSH 端口 | `sshReversePort`（默认 2222） | `WIN_SSH_PORT`（`setup-ssh-alias.sh --port`） |
-| CDP 端口 | `cdpPort`（默认 9222） | `CDP_PORT`（直接编辑 `remote.env`） |
+| 回连 SSH 端口 | `sshReversePort`（默认 2222） | `WORK_SSH_PORT`（`setup-ssh-alias.sh --port`） |
+| CDP 端口 | `cdpPort`（默认 9222） | `CDP_PORT`（直接编辑 `reasoning.env`） |
 | Vite 端口 | `devServerPort`（默认 5173） | `DEV_SERVER_PORT`（同上） |
-| 远程项目目录 | `remoteProjectPath` | `REMOTE_PROJECT`（`--remote-project`） |
-| 本地项目目录 | `localProjectPath` | `WIN_PROJECT`（`--win-project`，仅作记录） |
+| 推理端项目目录 | `reasoningProjectPath` | `REASONING_PROJECT`（`--reasoning-project`） |
+| 工作端项目目录 | `workingProjectPath` | `WORK_PROJECT`（`--working-project`，仅作记录） |

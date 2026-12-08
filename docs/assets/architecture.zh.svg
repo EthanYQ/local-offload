@@ -6,13 +6,13 @@
 <rect width="1000" height="600" rx="18" fill="#ffffff"/>
 <rect x="24" y="20" width="400" height="560" rx="16" fill="#eff6ff" stroke="#bfdbfe"/>
 <rect x="576" y="20" width="400" height="560" rx="16" fill="#f0fdfa" stroke="#99f6e4"/>
-<text x="44" y="52" font-family="-apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', Helvetica, Arial, sans-serif" font-size="18" font-weight="700" fill="#2563eb" text-anchor="start">本地 Windows 工作站</text>
+<text x="44" y="52" font-family="-apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', Helvetica, Arial, sans-serif" font-size="18" font-weight="700" fill="#2563eb" text-anchor="start">工作端 · Windows 工作站</text>
 <text x="44" y="74" font-family="-apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#475569" text-anchor="start">独显 · 大内存 · 真实桌面会话</text>
-<text x="596" y="52" font-family="-apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', Helvetica, Arial, sans-serif" font-size="18" font-weight="700" fill="#0f766e" text-anchor="start">远程 Linux（2C2G）</text>
-<text x="596" y="74" font-family="-apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#475569" text-anchor="start">Claude Code 只负责编辑代码</text>
+<text x="596" y="52" font-family="-apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', Helvetica, Arial, sans-serif" font-size="18" font-weight="700" fill="#0f766e" text-anchor="start">推理端 · Linux（2C2G）</text>
+<text x="596" y="74" font-family="-apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#475569" text-anchor="start">Claude Code 在这里思考、编辑代码</text>
 <rect x="436" y="176" width="128" height="322" rx="14" fill="#f5f3ff" stroke="#a78bfa" stroke-dasharray="6 4"/>
 <text x="500.0" y="197" font-family="-apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="700" fill="#7c3aed" text-anchor="middle">SSH 反向隧道</text>
-<text x="500.0" y="472" font-family="-apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#7c3aed" text-anchor="middle">只绑定远程</text>
+<text x="500.0" y="472" font-family="-apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#7c3aed" text-anchor="middle">只绑定推理端</text>
 <text x="500.0" y="486" font-family="-apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#7c3aed" text-anchor="middle">127.0.0.1</text>
 <rect x="44" y="104" width="360" height="68" rx="10" fill="#ffffff" stroke="#e2e8f0" filter="url(#shadow)"/>
 <rect x="44" y="116" width="4" height="44" rx="2" fill="#2563eb"/>
@@ -47,9 +47,9 @@
 <text x="614" y="154" font-family="-apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#475569" text-anchor="start">Claude Code 在这里改代码</text>
 <rect x="596" y="200" width="360" height="68" rx="10" fill="#ffffff" stroke="#e2e8f0" filter="url(#shadow)"/>
 <rect x="596" y="212" width="4" height="44" rx="2" fill="#0f766e"/>
-<text x="614" y="228" font-family="-apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#0f172a" text-anchor="start">ssh win-local</text>
+<text x="614" y="228" font-family="-apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#0f172a" text-anchor="start">ssh working-side</text>
 <text x="940" y="228" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="13" font-weight="600" fill="#0f766e" text-anchor="end">127.0.0.1:2222</text>
-<text x="614" y="250" font-family="-apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#475569" text-anchor="start">remote/win-task.sh（命令自动 Base64）</text>
+<text x="614" y="250" font-family="-apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#475569" text-anchor="start">reasoning/work-task.sh（命令自动 Base64）</text>
 <rect x="596" y="296" width="360" height="68" rx="10" fill="#fff7ed" stroke="#fdba74" filter="url(#shadow)"/>
 <rect x="596" y="308" width="4" height="44" rx="2" fill="#c2410c"/>
 <text x="614" y="324" font-family="-apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#0f172a" text-anchor="start">本机不跑 vite / tsc / build</text>
@@ -62,7 +62,7 @@
 <rect x="596" y="488" width="360" height="68" rx="10" fill="#ffffff" stroke="#e2e8f0" filter="url(#shadow)"/>
 <rect x="596" y="500" width="4" height="44" rx="2" fill="#0f766e"/>
 <text x="614" y="516" font-family="-apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#0f172a" text-anchor="start">Claude Code + SKILL.md</text>
-<text x="614" y="538" font-family="-apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#475569" text-anchor="start">编辑 → 同步 → 在 Windows 上验证</text>
+<text x="614" y="538" font-family="-apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#475569" text-anchor="start">编辑 → 同步 → 在工作端验证</text>
 <line x1="416" y1="138.0" x2="584" y2="138.0" stroke="#475569" stroke-width="2"/>
 <polygon points="592,138 583,133 583,143" fill="#475569"/>
 <polygon points="408,138 417,133 417,143" fill="#475569"/>

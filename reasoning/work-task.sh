@@ -1,21 +1,21 @@
 #!/usr/bin/env bash
-# Run a local/run-task.ps1 task on the Windows workstation over the reverse tunnel.
+# Run a working/run-task.ps1 task on the working side over the reverse tunnel.
 #
-#   win-task.sh <task> [-Lines N] [-WaitSec N]   built-in or config.local.json task
-#   win-task.sh --cmd '<powershell command>' [-NoFlush] [-Isolated]
+#   work-task.sh <task> [-Lines N] [-WaitSec N]   built-in or config.local.json task
+#   work-task.sh --cmd '<powershell command>' [-NoFlush] [-Isolated]
 #                                                 ad-hoc command, sent as UTF-8 Base64
-#   win-task.sh --cmd - [-NoFlush] [-Isolated] <<'PS'
+#   work-task.sh --cmd - [-NoFlush] [-Isolated] <<'PS'
 #                                                 same, script read from stdin (no bash quoting)
-#   win-task.sh --list                            print the task names Windows knows
+#   work-task.sh --list                            print the task names the working side knows
 #
 # The exit code is run-task.ps1's exit code (255 = SSH itself failed).
-# Ad-hoc commands run in the Windows project directory (localProjectPath). Before them and
-# before config tasks (typecheck, build...) Windows flushes Mutagen once, so they see the
+# Ad-hoc commands run in the working-side project directory (workingProjectPath). Before them and
+# before config tasks (typecheck, build...) the working side flushes Mutagen once, so they see the
 # edits just made here; -NoFlush skips that. -Isolated runs the command in its own pwsh.
 set -euo pipefail
 source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/common.sh"
 load_env
-require_env WIN_ALIAS WIN_PWSH WIN_RUN_TASK
+require_env WORK_ALIAS WORK_PWSH WORK_RUN_TASK
 
 usage() { sed -n '2,12s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"; exit "${1:-2}"; }
 
@@ -60,9 +60,9 @@ case "$1" in
 esac
 
 ssh_mux_ensure
-mapfile -t mux_opts < <(win_ssh_opts)
+mapfile -t mux_opts < <(work_ssh_opts)
 set +e
-ssh "${mux_opts[@]}" "$WIN_ALIAS" "$(win_run_task_cmdline "${args[@]}")"
+ssh "${mux_opts[@]}" "$WORK_ALIAS" "$(work_run_task_cmdline "${args[@]}")"
 code=$?
 set -e
 # --list works by asking for an unknown task, which exits 1 by design.

@@ -4,8 +4,8 @@
     启动 LocalOffload 桥接：Mutagen 双向同步 + 保活 SSH 反向隧道（22/9222）。
 
 .EXAMPLE
-    pwsh -NoProfile -File .\local\start-bridge.ps1
-    pwsh -NoProfile -File .\local\start-bridge.ps1 -WithChrome
+    pwsh -NoProfile -File .\working\start-bridge.ps1
+    pwsh -NoProfile -File .\working\start-bridge.ps1 -WithChrome
 #>
 [CmdletBinding()]
 param(
@@ -23,28 +23,28 @@ function New-ConfigFromPrompt {
     param([string]$TargetPath)
     if (-not $TargetPath) { $TargetPath = Join-Path (Get-LocalOffloadDir) 'config.local.json' }
     if ([Console]::IsInputRedirected) {
-        throw "缺少 $TargetPath，且当前不是交互式终端。`n请运行：pwsh -NoProfile -File `"$(Join-Path (Get-LocalOffloadDir) 'init-config.ps1')`" -RemoteHost <host> -RemoteProjectPath <linux path> -LocalProjectPath <windows path>"
+        throw "缺少 $TargetPath，且当前不是交互式终端。`n请运行：pwsh -NoProfile -File `"$(Join-Path (Get-LocalOffloadDir) 'init-config.ps1')`" -ReasoningHost <host> -ReasoningProjectPath <linux path> -WorkingProjectPath <windows path>"
     }
 
     $examplePath = Join-Path (Get-LocalOffloadDir) 'config.example.json'
     $template = Get-Content -LiteralPath $examplePath -Raw -Encoding utf8 | ConvertFrom-Json
 
-    Write-Host '首次配置：local/config.local.json 不存在，请填写以下信息。'
-    $remoteHost = Read-Host '远程 SSH 主机（~/.ssh/config 别名或 user@ip）'
-    if ([string]::IsNullOrWhiteSpace($remoteHost)) { throw 'remoteHost 不能为空。' }
+    Write-Host '首次配置：working/config.local.json 不存在，请填写以下信息。'
+    $reasoningHost = Read-Host '推理端 SSH 主机（~/.ssh/config 别名或 user@ip）'
+    if ([string]::IsNullOrWhiteSpace($reasoningHost)) { throw 'reasoningHost 不能为空。' }
 
-    $remoteProjectPath = Read-Host '远程项目目录（Linux 绝对路径）'
-    if ([string]::IsNullOrWhiteSpace($remoteProjectPath)) { throw 'remoteProjectPath 不能为空。' }
+    $reasoningProjectPath = Read-Host '推理端项目目录（Linux 绝对路径）'
+    if ([string]::IsNullOrWhiteSpace($reasoningProjectPath)) { throw 'reasoningProjectPath 不能为空。' }
 
-    $localProjectPath = Read-Host '本地项目目录（Windows 绝对路径）'
-    if ([string]::IsNullOrWhiteSpace($localProjectPath)) { throw 'localProjectPath 不能为空。' }
-    $localProjectPath = [Environment]::ExpandEnvironmentVariables($localProjectPath)
-    if (-not (Test-Path -LiteralPath $localProjectPath)) { throw "本地目录不存在：$localProjectPath" }
-    $localProjectPath = (Resolve-Path -LiteralPath $localProjectPath).Path
+    $workingProjectPath = Read-Host '工作端项目目录（Windows 绝对路径）'
+    if ([string]::IsNullOrWhiteSpace($workingProjectPath)) { throw 'workingProjectPath 不能为空。' }
+    $workingProjectPath = [Environment]::ExpandEnvironmentVariables($workingProjectPath)
+    if (-not (Test-Path -LiteralPath $workingProjectPath)) { throw "工作端项目目录不存在：$workingProjectPath" }
+    $workingProjectPath = (Resolve-Path -LiteralPath $workingProjectPath).Path
 
-    $template.remoteHost = $remoteHost
-    $template.remoteProjectPath = $remoteProjectPath
-    $template.localProjectPath = $localProjectPath
+    $template.reasoningHost = $reasoningHost
+    $template.reasoningProjectPath = $reasoningProjectPath
+    $template.workingProjectPath = $workingProjectPath
 
     $directory = Split-Path -Parent $TargetPath
     if ($directory -and -not (Test-Path -LiteralPath $directory)) {
@@ -61,9 +61,9 @@ function Ensure-MutagenSession {
 
     $mutagen = Get-MutagenExecutable
     if (-not $mutagen) {
-        throw 'Mutagen 未安装。请运行 local/setup-host.ps1 -Install，或参考 https://github.com/mutagen-io/mutagen/releases'
+        throw 'Mutagen 未安装。请运行 working/setup-host.ps1 -Install，或参考 https://github.com/mutagen-io/mutagen/releases'
     }
-    $session = Get-MutagenSessionName -LocalProjectPath $Config.localProjectPath
+    $session = Get-MutagenSessionName -WorkingProjectPath $Config.workingProjectPath
 
     $existingOutput = (& $mutagen sync list $session 2>&1 | Out-String)
     $exists = ($LASTEXITCODE -eq 0)
@@ -76,11 +76,11 @@ function Ensure-MutagenSession {
             if ($LASTEXITCODE -ne 0) { throw "恢复 Mutagen 会话失败：$session" }
         }
     } else {
-        $remotePath = $Config.remoteProjectPath.Replace("'", "'\''")
-        Write-Host "确保远程目录存在：$($Config.remoteHost):$($Config.remoteProjectPath)"
-        & ssh -n -o BatchMode=yes -o ConnectTimeout=10 $Config.remoteHost "mkdir -p -- '$remotePath'" 2>&1 | Out-Host
+        $remotePath = $Config.reasoningProjectPath.Replace("'", "'\''")
+        Write-Host "确保推理端目录存在：$($Config.reasoningHost):$($Config.reasoningProjectPath)"
+        & ssh -n -o BatchMode=yes -o ConnectTimeout=10 $Config.reasoningHost "mkdir -p -- '$remotePath'" 2>&1 | Out-Host
         if ($LASTEXITCODE -ne 0) {
-            Write-Host '警告：无法预先创建远程目录（Mutagen 可能仍会尝试创建）。' -ForegroundColor Yellow
+            Write-Host '警告：无法预先创建推理端目录（Mutagen 可能仍会尝试创建）。' -ForegroundColor Yellow
         }
 
         Write-Host "创建 Mutagen 双向同步会话：$session"
@@ -92,8 +92,8 @@ function Ensure-MutagenSession {
             '--ignore=.git',
             '--ignore=dist',
             '--ignore=.claude',
-            $Config.localProjectPath,
-            "$($Config.remoteHost):$($Config.remoteProjectPath)"
+            $Config.workingProjectPath,
+            "$($Config.reasoningHost):$($Config.reasoningProjectPath)"
         )
         & $mutagen @arguments 2>&1 | Out-Host
         if ($LASTEXITCODE -ne 0) { throw "创建 Mutagen 会话失败：$session" }
@@ -124,11 +124,11 @@ function Start-ReverseTunnel {
         $running = Get-Process -Id ([int]$state.pid) -ErrorAction SilentlyContinue
         $commandLine = if ($running) { Get-ProcessCommandLine -ProcessId ([int]$state.pid) } else { $null }
         if ($running -and $commandLine -and $commandLine -match '\bssh(\.exe)?\b' -and $commandLine -match '\-R') {
-            if ($state.remoteHost -eq $Config.remoteHost) {
+            if ($state.reasoningHost -eq $Config.reasoningHost) {
                 Write-Host "SSH 反向隧道已在运行（PID $($state.pid)）。"
                 return [int]$state.pid
             }
-            throw "已有指向 $($state.remoteHost) 的隧道（PID $($state.pid)）。请先运行 local/stop-bridge.ps1。"
+            throw "已有指向 $($state.reasoningHost) 的隧道（PID $($state.pid)）。请先运行 working/stop-bridge.ps1。"
         }
         Remove-StateJson -Name 'ssh-tunnel.json'
     }
@@ -148,10 +148,10 @@ function Start-ReverseTunnel {
         '-o', 'ServerAliveCountMax=3',
         '-R', "127.0.0.1:$($Config.sshReversePort):127.0.0.1:22",
         '-R', "127.0.0.1:$($Config.cdpPort):127.0.0.1:$($Config.cdpPort)",
-        $Config.remoteHost
+        $Config.reasoningHost
     )
 
-    Write-Host "建立 SSH 反向隧道：$($Config.remoteHost)（远程 $($Config.sshReversePort)→本机 22，$($Config.cdpPort)→本机 $($Config.cdpPort)）"
+    Write-Host "建立 SSH 反向隧道：$($Config.reasoningHost)（推理端 $($Config.sshReversePort)→工作端 22，$($Config.cdpPort)→工作端 $($Config.cdpPort)）"
     $process = Start-Process -FilePath $ssh -ArgumentList $arguments `
         -RedirectStandardOutput $stdoutLog -RedirectStandardError $stderrLog `
         -WindowStyle Hidden -PassThru
@@ -165,7 +165,7 @@ function Start-ReverseTunnel {
 
     Write-StateJson -Name 'ssh-tunnel.json' -Value ([pscustomobject]@{
             pid        = $process.Id
-            remoteHost = $Config.remoteHost
+            reasoningHost = $Config.reasoningHost
             sshPort    = $Config.sshReversePort
             cdpPort    = $Config.cdpPort
             startedAt  = (Get-Date).ToString('o')
@@ -180,14 +180,14 @@ function Test-RemoteTunnel {
     param([Parameter(Mandatory)]$Config)
     $pattern = "127\.0\.0\.1:($($Config.sshReversePort)|$($Config.cdpPort))"
     $remoteCommand = "ss -ltn 2>/dev/null | grep -E '$pattern'"
-    $output = (& ssh -n -o BatchMode=yes -o ConnectTimeout=10 $Config.remoteHost $remoteCommand 2>&1 | Out-String)
+    $output = (& ssh -n -o BatchMode=yes -o ConnectTimeout=10 $Config.reasoningHost $remoteCommand 2>&1 | Out-String)
     $exitCode = $LASTEXITCODE
     if ($exitCode -eq 0 -and -not [string]::IsNullOrWhiteSpace($output)) {
-        Write-Host '远程监听检查：'
+        Write-Host '推理端监听检查：'
         Write-Host $output.TrimEnd()
         return $true
     }
-    Write-Host "警告：无法通过 SSH 验证远程端口（exit $exitCode）。隧道可能仍在建立，或远程缺少 ss。" -ForegroundColor Yellow
+    Write-Host "警告：无法通过 SSH 验证推理端口（exit $exitCode）。隧道可能仍在建立，或推理端缺少 ss。" -ForegroundColor Yellow
     if (-not [string]::IsNullOrWhiteSpace($output) -and $output.Trim()) { Write-Host $output.TrimEnd() }
     return $false
 }
@@ -222,7 +222,7 @@ function Enable-DebugChrome {
         Write-CdpSummary -Version $version -Port $Config.cdpPort
         return $true
     }
-    Write-Host "警告：30 秒内 CDP（127.0.0.1:$($Config.cdpPort)）未就绪，请查看 local/chrome-cdp.log。" -ForegroundColor Yellow
+    Write-Host "警告：30 秒内 CDP（127.0.0.1:$($Config.cdpPort)）未就绪，请查看 working/chrome-cdp.log。" -ForegroundColor Yellow
     return $false
 }
 
@@ -238,9 +238,9 @@ try {
 
     Write-Host ''
     Write-Host '=== LocalOffload 桥接启动 ===' -ForegroundColor Cyan
-    Write-Host "远程主机 : $($config.remoteHost)"
-    Write-Host "本地项目 : $($config.localProjectPath)"
-    Write-Host "远程项目 : $($config.remoteProjectPath)"
+    Write-Host "推理端主机 : $($config.reasoningHost)"
+    Write-Host "工作端项目 : $($config.workingProjectPath)"
+    Write-Host "推理端项目 : $($config.reasoningProjectPath)"
     Write-Host ''
 
     $session = $null
@@ -263,7 +263,7 @@ try {
     Write-Host ''
     Write-Host '桥接已就绪。' -ForegroundColor Green
     if ($session) { Write-Host "  Mutagen 会话：$session" }
-    Write-Host '  远程端首次配置所需的参数与交接消息：'
+    Write-Host '  推理端首次配置所需的参数与交接消息：'
     Write-Host "    pwsh -NoProfile -File `"$(Join-Path (Get-LocalOffloadDir) 'handoff.ps1')`""
     if (-not $chromeReady) {
         Write-Host '注意：隧道/同步已建立，但调试 Chrome 未就绪。' -ForegroundColor Yellow

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Idempotently register a browser MCP server that drives the Windows GPU Chrome
+# Idempotently register a browser MCP server that drives the working side's GPU Chrome
 # through the tunnelled CDP port. No browser is ever downloaded onto this host.
 #
 #   setup-mcp.sh [--name chrome-devtools] [--scope user|project|local] [--update]
@@ -7,7 +7,7 @@
 # Uses chrome-devtools-mcp (puppeteer-core, no bundled Chromium, native
 # --browserUrl support). It is installed globally once so Claude Code does not
 # pay an `npx` cold start on every session. --update reinstalls the latest.
-# --scope project writes $REMOTE_PROJECT/.mcp.json (shared with the repo);
+# --scope project writes $REASONING_PROJECT/.mcp.json (shared with the repo);
 # the default, user, writes ~/.claude.json and applies to every project.
 set -euo pipefail
 source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/common.sh"
@@ -67,8 +67,8 @@ desired="$(jq -cn --arg cmd "$bin" --arg url "http://127.0.0.1:$CDP_PORT" '{
 config_file() {
   case "$SCOPE" in
     user|local) echo "$HOME/.claude.json" ;;
-    project) [[ -n "$REMOTE_PROJECT" ]] || die "--scope project needs REMOTE_PROJECT (setup-ssh-alias.sh --remote-project)."
-             echo "$REMOTE_PROJECT/.mcp.json" ;;
+    project) [[ -n "$REASONING_PROJECT" ]] || die "--scope project needs REASONING_PROJECT (setup-ssh-alias.sh --remote-project)."
+             echo "$REASONING_PROJECT/.mcp.json" ;;
   esac
 }
 
@@ -83,7 +83,7 @@ current_entry() {
 
 normalize() { jq -cS '{type: (.type // "stdio"), command, args, env: (.env // {})}'; }
 
-cd "${REMOTE_PROJECT:-$PWD}" 2>/dev/null || true  # local/project scopes key off the cwd
+cd "${REASONING_PROJECT:-$PWD}" 2>/dev/null || true  # working/project scopes key off the cwd
 current="$(current_entry)"
 if [[ -n "$current" && "$(normalize <<<"$current")" == "$(normalize <<<"$desired")" ]]; then
   ok "MCP server '$NAME' ($SCOPE scope) is already configured."
@@ -96,8 +96,8 @@ else
   ok "Registered MCP server '$NAME' ($SCOPE scope) -> http://127.0.0.1:$CDP_PORT"
 fi
 
-# Warn about other browser MCPs that would launch a local Chromium here.
-for file in "$HOME/.claude.json" "${REMOTE_PROJECT:+$REMOTE_PROJECT/.mcp.json}"; do
+# Warn about other browser MCPs that would launch a Chromium on this host.
+for file in "$HOME/.claude.json" "${REASONING_PROJECT:+$REASONING_PROJECT/.mcp.json}"; do
   [[ -n "$file" && -f "$file" ]] || continue
   jq -r --arg n "$NAME" '
     [.mcpServers // {}, (.projects // {} | to_entries[] | .value.mcpServers // {})]
@@ -105,7 +105,7 @@ for file in "$HOME/.claude.json" "${REMOTE_PROJECT:+$REMOTE_PROJECT/.mcp.json}";
     | select(.key != $n)
     | select((.value.command // "") + " " + ((.value.args // []) | join(" ")) | test("playwright|chrome-devtools-mcp|puppeteer"))
     | .key' "$file" 2>/dev/null | sort -u | while read -r other; do
-      warn "Another browser MCP '$other' is configured in $file; it may launch a local browser. Consider removing it."
+      warn "Another browser MCP '$other' is configured in $file; it may launch a browser on this host. Consider removing it."
     done
 done
 
@@ -113,6 +113,6 @@ done
 if curl -sf -m 5 "http://127.0.0.1:$CDP_PORT/json/version" >/dev/null; then
   ok "CDP endpoint answers on 127.0.0.1:$CDP_PORT."
 else
-  warn "CDP is not answering on 127.0.0.1:$CDP_PORT yet. Run: remote/win-task.sh chrome-start"
+  warn "CDP is not answering on 127.0.0.1:$CDP_PORT yet. Run: reasoning/work-task.sh chrome-start"
 fi
 echo "Restart Claude Code (or run /mcp) to load '$NAME'."

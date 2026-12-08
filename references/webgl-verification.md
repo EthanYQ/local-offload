@@ -1,6 +1,6 @@
 # Verifying Three.js / WebGL on the real GPU
 
-The debug Chrome runs on Windows in the user's desktop session, so it should render
+The debug Chrome runs on the working side, in the user's Windows desktop session, so it should render
 with the discrete GPU through ANGLE/Direct3D. If it was started from the SSH service
 session (Session 0) or the GPU process crashed, Chrome silently falls back to
 SwiftShader (software). Screenshots then look plausible but are slow, can differ in
@@ -9,9 +9,9 @@ precision, and hide GPU-only bugs. Confirm the renderer before judging any 3D ou
 ## 1. Make sure Chrome and Vite are up
 
 ```bash
-WIN=~/.claude/skills/local-offload/remote/win-task.sh
-$WIN chrome-start     # no-op when healthy
-$WIN dev-start        # no-op when 5173 already listens
+WORK=~/.claude/skills/local-offload/reasoning/work-task.sh
+$WORK chrome-start     # no-op when healthy
+$WORK dev-start        # no-op when 5173 already listens
 ```
 
 ## 2. Open the page with the MCP
@@ -24,7 +24,7 @@ $WIN dev-start        # no-op when 5173 already listens
 
 ## 3. Ask WebGL which GPU it uses
 
-Quick browser-level answer without the MCP: `$WIN chrome-gpu` (exit 0 hardware, 2
+Quick browser-level answer without the MCP: `$WORK chrome-gpu` (exit 0 hardware, 2
 software; it probes a throwaway background tab). It does not tell you about the app's own
 canvas, so for a 3D page also run the check below inside that page.
 
@@ -53,8 +53,8 @@ A probe canvas is used so the check does not depend on the app exposing its rend
 | Result | Meaning |
 | --- | --- |
 | `renderer` like `ANGLE (<vendor>, <GPU name> … Direct3D11 …)`, `software: false` | Hardware GPU. Good. |
-| `renderer` contains `SwiftShader` (`Google SwiftShader`, `ANGLE (Google, Vulkan … SwiftShader …)`) | Software fallback. `$WIN chrome-restart`, re-check; if still software, tell the user. |
-| `webgl: false` | WebGL disabled or the GPU process is gone: `$WIN chrome-restart`. |
+| `renderer` contains `SwiftShader` (`Google SwiftShader`, `ANGLE (Google, Vulkan … SwiftShader …)`) | Software fallback. `$WORK chrome-restart`, re-check; if still software, tell the user. |
+| `webgl: false` | WebGL disabled or the GPU process is gone: `$WORK chrome-restart`. |
 | `canvases` empty or `[300,150]` | The app has not mounted its canvas yet, or crashed: read console messages. |
 
 Last verified renderer on this setup (2026-12-07):
@@ -72,7 +72,7 @@ returns that same context, so this also works:
 - `[error]` entries, uncaught exceptions, `[vite] Internal server error`, failed module
   imports (HTTP 404/500 in `list_network_requests`).
 - `THREE.WebGLRenderer: Context Lost.`, `WebGL: CONTEXT_LOST_WEBGL`,
-  `GL_OUT_OF_MEMORY` → `$WIN chrome-restart`, reopen the page, retest. If it recurs, the
+  `GL_OUT_OF_MEMORY` → `$WORK chrome-restart`, reopen the page, retest. If it recurs, the
   scene is likely leaking GPU memory (undisposed geometries/textures/render targets).
 - Shader compile errors (`THREE.WebGLProgram: Shader Error`): the log includes the GLSL line.
 

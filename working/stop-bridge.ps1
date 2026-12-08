@@ -4,9 +4,9 @@
     停止 LocalOffload 桥接：SSH 反向隧道、Mutagen 会话，可选调试 Chrome。
 
 .EXAMPLE
-    pwsh -NoProfile -File .\local\stop-bridge.ps1
-    pwsh -NoProfile -File .\local\stop-bridge.ps1 -StopChrome
-    pwsh -NoProfile -File .\local\stop-bridge.ps1 -TerminateMutagen
+    pwsh -NoProfile -File .\working\stop-bridge.ps1
+    pwsh -NoProfile -File .\working\stop-bridge.ps1 -StopChrome
+    pwsh -NoProfile -File .\working\stop-bridge.ps1 -TerminateMutagen
 #>
 [CmdletBinding()]
 param(
@@ -39,7 +39,7 @@ function Stop-ReverseTunnel {
         foreach ($process in $processes) {
             if ($process.CommandLine -and
                 $process.CommandLine.IndexOf($marker, [StringComparison]::OrdinalIgnoreCase) -ge 0 -and
-                $process.CommandLine.IndexOf($Config.remoteHost, [StringComparison]::OrdinalIgnoreCase) -ge 0) {
+                $process.CommandLine.IndexOf($Config.reasoningHost, [StringComparison]::OrdinalIgnoreCase) -ge 0) {
                 $targets.Add([int]$process.ProcessId)
             }
         }
@@ -65,7 +65,7 @@ function Stop-ReverseTunnel {
 
 function Stop-MutagenSync {
     param($Config, [switch]$Terminate)
-    if (-not $Config -or [string]::IsNullOrWhiteSpace($Config.localProjectPath)) {
+    if (-not $Config -or [string]::IsNullOrWhiteSpace($Config.workingProjectPath)) {
         Write-Host '未找到有效配置，跳过 Mutagen。'
         return
     }
@@ -75,7 +75,7 @@ function Stop-MutagenSync {
         Write-Host 'Mutagen 未安装，跳过。'
         return
     }
-    $session = Get-MutagenSessionName -LocalProjectPath $Config.localProjectPath
+    $session = Get-MutagenSessionName -WorkingProjectPath $Config.workingProjectPath
 
     & $mutagen sync list $session *> $null
     if ($LASTEXITCODE -ne 0) {
@@ -111,7 +111,7 @@ function Stop-DebugChrome {
 try {
     $config = Read-LocalOffloadConfig -Path $ConfigPath -AllowMissing
     if ($config) {
-        Write-Host "桥接目标：$($config.remoteHost) ←→ $($config.localProjectPath)"
+        Write-Host "桥接目标：$($config.reasoningHost) ←→ $($config.workingProjectPath)"
     } else {
         Write-Host '未找到 config.local.json，仅按运行状态清理。'
     }

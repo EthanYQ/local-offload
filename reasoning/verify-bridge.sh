@@ -1,17 +1,17 @@
 #!/usr/bin/env bash
-# Five-step health check of the Windows bridge. Exits non-zero on the first failure.
+# Five-step health check of the bridge to the working side. Exits non-zero on the first failure.
 #
 #   verify-bridge.sh [--no-wake] [--sync-timeout SEC] [--no-gpu]
 #
-#   1. TCP listeners on 127.0.0.1:$WIN_SSH_PORT (SSH) and :$CDP_PORT (CDP)
-#   2. ssh win-local -> run-task.ps1 -Task chrome-status (chrome-start if CDP is down)
+#   1. TCP listeners on 127.0.0.1:$WORK_SSH_PORT (SSH) and :$CDP_PORT (CDP)
+#   2. ssh working-side -> run-task.ps1 -Task chrome-status (chrome-start if CDP is down)
 #   3. curl /json/version through the tunnel
-#   4. Mutagen round trip: remote -> Windows, Windows -> remote, delete -> Windows
+#   4. Mutagen round trip: reasoning -> working side, working -> reasoning side, delete -> working side
 #   5. chrome-gpu: WebGL in the debug Chrome renders on the hardware GPU, not SwiftShader
 set -euo pipefail
 source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/common.sh"
 load_env
-require_env WIN_ALIAS WIN_PWSH WIN_RUN_TASK REMOTE_PROJECT
+require_env WORK_ALIAS WORK_PWSH WORK_RUN_TASK REASONING_PROJECT
 
 WAKE=1
 GPU=1
@@ -27,30 +27,30 @@ while (($#)); do
 done
 [[ "$SYNC_TIMEOUT" =~ ^[0-9]+$ ]] || die "--sync-timeout must be a number of seconds."
 
-WIN_TASK="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/win-task.sh"
+WORK_TASK="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/work-task.sh"
 started=$SECONDS
 
 # ------------------------------------------------------------------ 1
 echo "== 1/5 Tunnel listeners"
-for port in "$WIN_SSH_PORT" "$CDP_PORT"; do
+for port in "$WORK_SSH_PORT" "$CDP_PORT"; do
   if tcp_listening "$port"; then
     ok "127.0.0.1:$port is listening"
   else
-    die "127.0.0.1:$port is not listening. Ask the user to double-click \"local-offload bridge\" on the Windows desktop (local\\start-bridge.cmd)."
+    die "127.0.0.1:$port is not listening. Ask the user to double-click \"local-offload bridge\" on the Windows desktop (working\\start-bridge.cmd)."
   fi
 done
 
 # ------------------------------------------------------------------ 2
-echo "== 2/5 ssh $WIN_ALIAS -> run-task.ps1"
-if ! status="$("$WIN_TASK" chrome-status 2>&1 | tr -d '\r')"; then
+echo "== 2/5 ssh $WORK_ALIAS -> run-task.ps1"
+if ! status="$("$WORK_TASK" chrome-status 2>&1 | tr -d '\r')"; then
   printf '%s\n' "$status" | tail -8 >&2
-  die "run-task.ps1 -Task chrome-status failed (ssh $WIN_ALIAS)."
+  die "run-task.ps1 -Task chrome-status failed (ssh $WORK_ALIAS)."
 fi
 if grep -q 'CDP *: healthy' <<<"$status"; then
   ok "chrome-status: debug Chrome is healthy"
 elif ((WAKE)); then
   info "CDP not healthy; waking Chrome with chrome-start..."
-  if ! out="$("$WIN_TASK" chrome-start 2>&1 | tr -d '\r')"; then
+  if ! out="$("$WORK_TASK" chrome-start 2>&1 | tr -d '\r')"; then
     printf '%s\n' "$out" | tail -15 >&2
     die "chrome-start failed. Is the Windows user logged in to the desktop?"
   fi
@@ -67,19 +67,19 @@ fi
 ok "Browser: $(jq -r '.Browser' <<<"$version" 2>/dev/null || grep -o '"Browser"[^,]*' <<<"$version")"
 
 # ------------------------------------------------------------------ 4
-echo "== 4/5 Mutagen sync ($REMOTE_PROJECT)"
-[[ -d "$REMOTE_PROJECT" ]] || die "REMOTE_PROJECT $REMOTE_PROJECT does not exist."
+echo "== 4/5 Mutagen sync ($REASONING_PROJECT)"
+[[ -d "$REASONING_PROJECT" ]] || die "REASONING_PROJECT $REASONING_PROJECT does not exist."
 token="$(date +%s)-$$-$RANDOM"
 up=".local-offload-probe-up-$token.txt"
 down=".local-offload-probe-down-$token.txt"
 cleanup() {
-  rm -f "$REMOTE_PROJECT/$up" "$REMOTE_PROJECT/$down"
+  rm -f "$REASONING_PROJECT/$up" "$REASONING_PROJECT/$down"
 }
 trap cleanup EXIT
 
-# One PowerShell call per check: poll on Windows instead of paying SSH per tick.
-# Commands run in localProjectPath, so relative names address the synced root.
-win_wait() { # win_wait <present|absent> <file> [expected-content]
+# One PowerShell call per check: poll on the working side instead of paying SSH per tick.
+# Commands run in workingProjectPath, so relative names address the synced root.
+work_wait() { # work_wait <present|absent> <file> [expected-content]
   local want="$1" file="$2" expect="${3:-}"
   local ps
   ps="\$deadline = (Get-Date).AddSeconds($SYNC_TIMEOUT)
@@ -94,44 +94,44 @@ while ((Get-Date) -lt \$deadline) {
 }
 Write-Output 'SYNC-TIMEOUT'; exit 3"
   local out
-  out="$("$WIN_TASK" --cmd "$ps" 2>&1 | tr -d '\r')" || true
+  out="$("$WORK_TASK" --cmd "$ps" 2>&1 | tr -d '\r')" || true
   grep -q '^SYNC-OK$' <<<"$out"
 }
 
 t0=$SECONDS
-printf '%s\n' "$token" >"$REMOTE_PROJECT/$up"
-win_wait present "$up" "$token" || die "Remote -> Windows: $up did not reach Windows within ${SYNC_TIMEOUT}s. Check 'mutagen sync list' on Windows."
-ok "Remote -> Windows in ~$((SECONDS - t0))s"
+printf '%s\n' "$token" >"$REASONING_PROJECT/$up"
+work_wait present "$up" "$token" || die "Reasoning -> working side: $up did not arrive within ${SYNC_TIMEOUT}s. Check 'mutagen sync list' on the working side."
+ok "Reasoning -> working side in ~$((SECONDS - t0))s"
 
 t0=$SECONDS
-"$WIN_TASK" --cmd "Set-Content -NoNewline -Encoding utf8NoBOM -LiteralPath '$down' -Value '$token'" >/dev/null 2>&1 \
-  || die "Could not write $down on Windows."
+"$WORK_TASK" --cmd "Set-Content -NoNewline -Encoding utf8NoBOM -LiteralPath '$down' -Value '$token'" >/dev/null 2>&1 \
+  || die "Could not write $down on the working side."
 deadline=$((SECONDS + SYNC_TIMEOUT))
-until [[ -f "$REMOTE_PROJECT/$down" && "$(cat "$REMOTE_PROJECT/$down" 2>/dev/null)" == "$token" ]]; do
-  ((SECONDS < deadline)) || die "Windows -> remote: $down did not arrive within ${SYNC_TIMEOUT}s."
+until [[ -f "$REASONING_PROJECT/$down" && "$(cat "$REASONING_PROJECT/$down" 2>/dev/null)" == "$token" ]]; do
+  ((SECONDS < deadline)) || die "Working -> reasoning side: $down did not arrive within ${SYNC_TIMEOUT}s."
   sleep 0.25
 done
-ok "Windows -> remote in ~$((SECONDS - t0))s"
+ok "Working -> reasoning side in ~$((SECONDS - t0))s"
 
 t0=$SECONDS
 cleanup
-win_wait absent "$up" && win_wait absent "$down" \
-  || die "Deleting the probes on the remote did not propagate to Windows within ${SYNC_TIMEOUT}s."
+work_wait absent "$up" && work_wait absent "$down" \
+  || die "Deleting the probes here did not propagate to the working side within ${SYNC_TIMEOUT}s."
 ok "Deletes propagate in ~$((SECONDS - t0))s"
 
 # ------------------------------------------------------------------ 5
 echo "== 5/5 WebGL renderer (chrome-gpu)"
 if ((GPU)); then
   set +e
-  gpu="$("$WIN_TASK" chrome-gpu 2>&1 | tr -d '\r')"
+  gpu="$("$WORK_TASK" chrome-gpu 2>&1 | tr -d '\r')"
   code=$?
   set -e
   renderer="$(sed -n 's/^Renderer *: //p' <<<"$gpu")"
   case "$code" in
     0) ok "Hardware GPU: $renderer" ;;
-    2) die "Software rendering ($renderer). Run: win-task.sh chrome-restart; if it persists the Windows user is not at the desktop." ;;
+    2) die "Software rendering ($renderer). Run: work-task.sh chrome-restart; if it persists the Windows user is not at the desktop." ;;
     *) printf '%s\n' "$gpu" | tail -5 >&2
-       die "chrome-gpu failed (exit $code). Is run-task.ps1 on Windows older than this checkout? git pull there." ;;
+       die "chrome-gpu failed (exit $code). Is run-task.ps1 on the working side older than this checkout? Run work-task.sh self-update." ;;
   esac
 else
   info "skipped (--no-gpu)"

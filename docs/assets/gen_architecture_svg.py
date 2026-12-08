@@ -14,37 +14,37 @@ MONO = "'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace"
 L = {
   "zh": dict(
     title="local-offload 工作原理",
-    win="本地 Windows 工作站", win_sub="独显 · 大内存 · 真实桌面会话",
-    lin="远程 Linux（2C2G）", lin_sub="Claude Code 只负责编辑代码",
+    win="工作端 · Windows 工作站", win_sub="独显 · 大内存 · 真实桌面会话",
+    lin="推理端 · Linux（2C2G）", lin_sub="Claude Code 在这里思考、编辑代码",
     proj="项目目录", proj_win="D:\\…\\my-app", proj_lin="/root/dev/my-app",
     sshd="OpenSSH Server", sshd_sub="执行 run-task.ps1 任务",
     vite="Vite · tsc · build", vite_sub="由 run-task 在后台启动，脱离 SSH 会话",
     chrome="GPU Chrome", chrome_sub="计划任务在桌面会话启动 · 独立 profile",
     bridge="start-bridge.ps1", bridge_sub="主动连出：建立隧道并启动 Mutagen",
-    winssh="ssh win-local", winssh_sub="remote/win-task.sh（命令自动 Base64）",
+    winssh="ssh working-side", winssh_sub="reasoning/work-task.sh（命令自动 Base64）",
     noheavy="本机不跑 vite / tsc / build", noheavy_sub="2 GB 内存会 OOM，一律 offload",
     mcp="chrome-devtools MCP", mcp_sub="截图 · 控制台 · WebGL 验证",
-    claude="Claude Code + SKILL.md", claude_sub="编辑 → 同步 → 在 Windows 上验证",
+    claude="Claude Code + SKILL.md", claude_sub="编辑 → 同步 → 在工作端验证",
     mutagen="Mutagen 双向同步", mutagen_sub="约 1–2 秒",
-    tunnel="SSH 反向隧道", tunnel_sub1="只绑定远程", tunnel_sub2="127.0.0.1",
+    tunnel="SSH 反向隧道", tunnel_sub1="只绑定推理端", tunnel_sub2="127.0.0.1",
     proj_win_sub="node_modules 只在这里安装", proj_lin_sub="Claude Code 在这里改代码",
     spawns="启动", loads="访问 :5173", opens="建立",
   ),
   "en": dict(
     title="How local-offload works",
-    win="Local Windows workstation", win_sub="discrete GPU · plenty of RAM · real desktop",
-    lin="Remote Linux (2C2G)", lin_sub="Claude Code only edits code here",
+    win="Working side · Windows workstation", win_sub="discrete GPU · plenty of RAM · real desktop",
+    lin="Reasoning side · Linux (2C2G)", lin_sub="Claude Code thinks and edits code here",
     proj="Project folder", proj_win="D:\\…\\my-app", proj_lin="/root/dev/my-app",
     sshd="OpenSSH Server", sshd_sub="runs run-task.ps1 tasks",
     vite="Vite · tsc · build", vite_sub="started by run-task, detached from SSH",
     chrome="GPU Chrome", chrome_sub="desktop session via scheduled task · own profile",
     bridge="start-bridge.ps1", bridge_sub="outbound only: opens tunnel, starts Mutagen",
-    winssh="ssh win-local", winssh_sub="remote/win-task.sh (commands sent as Base64)",
+    winssh="ssh working-side", winssh_sub="reasoning/work-task.sh (commands sent as Base64)",
     noheavy="No vite / tsc / build here", noheavy_sub="2 GB RAM would OOM: always offload",
     mcp="chrome-devtools MCP", mcp_sub="screenshots · console · WebGL checks",
-    claude="Claude Code + SKILL.md", claude_sub="edit → sync → verify on Windows",
+    claude="Claude Code + SKILL.md", claude_sub="edit → sync → verify on the working side",
     mutagen="Mutagen two-way sync", mutagen_sub="~1–2 s",
-    tunnel="SSH reverse tunnel", tunnel_sub1="remote 127.0.0.1", tunnel_sub2="only",
+    tunnel="SSH reverse tunnel", tunnel_sub1="reasoning side's", tunnel_sub2="127.0.0.1 only",
     proj_win_sub="node_modules is installed only here", proj_lin_sub="Claude Code edits files here",
     spawns="spawns", loads="loads :5173", opens="opens",
   ),
@@ -61,7 +61,7 @@ C = dict(
 
 ROWS = dict(A=104, B=200, C=296, D=392, E=488)
 BH = 68
-WX, LX, BW = 44, 596, 360   # box x for Windows / Linux, box width
+WX, LX, BW = 44, 596, 360   # box x for the working / reasoning side, box width
 
 def t(x, y, s, size=13, weight=400, fill=None, family=SANS, anchor="start"):
     return (f'<text x="{x}" y="{y}" font-family="{family}" font-size="{size}" font-weight="{weight}" '
@@ -130,13 +130,13 @@ def render(lang):
       t(mid, r["B"] - 3, s["tunnel"], 12.5, 700, C["tun_accent"], anchor="middle"),
       t(mid, r["E"] - 16, s["tunnel_sub1"], 11, 400, C["tun_accent"], anchor="middle"),
       t(mid, r["E"] - 2, s["tunnel_sub2"], 11, 400, C["tun_accent"], anchor="middle"),
-      # Windows boxes
+      # working-side boxes
       box(WX, r["A"], s["proj"], s["proj_win_sub"], s["proj_win"], C["win_accent"]),
       box(WX, r["B"], s["sshd"], s["sshd_sub"], ":22", C["win_accent"]),
       box(WX, r["C"], s["vite"], s["vite_sub"], ":5173", C["win_accent"]),
       box(WX, r["D"], s["chrome"], s["chrome_sub"], ":9222", C["win_accent"], pill="GPU"),
       box(WX, r["E"], s["bridge"], s["bridge_sub"], None, C["win_accent"]),
-      # Linux boxes
+      # reasoning-side boxes
       box(LX, r["A"], s["proj"], s["proj_lin_sub"], s["proj_lin"], C["lin_accent"]),
       box(LX, r["B"], s["winssh"], s["winssh_sub"], "127.0.0.1:2222", C["lin_accent"]),
       box(LX, r["C"], s["noheavy"], s["noheavy_sub"], None, C["warn_accent"], C["warn_fill"], C["warn_stroke"]),
@@ -146,7 +146,7 @@ def render(lang):
       hline(WX + BW + 4, LX - 4, r["A"] + BH / 2, C["muted"], start=True),
       t(mid, r["A"] + BH / 2 - 9, s["mutagen"], 12, 600, C["ink"], anchor="middle"),
       t(mid, r["A"] + BH / 2 + 18, s["mutagen_sub"], 11.5, 400, C["muted"], anchor="middle"),
-      # tunnel forwards: requests flow Linux -> Windows
+      # tunnel forwards: requests flow reasoning side -> working side
       hline(LX - 4, WX + BW + 4, r["B"] + BH / 2, C["tun_accent"]),
       t(mid, r["B"] + BH / 2 - 9, "-R 2222 → 22", 12, 600, C["tun_accent"], MONO, "middle"),
       hline(LX - 4, WX + BW + 4, r["D"] + BH / 2, C["tun_accent"]),
@@ -155,7 +155,7 @@ def render(lang):
       f'<path d="M {WX + BW + 4} {r["E"] + BH / 2} H {mid} V {r["E"] + 19}" fill="none" stroke="{C["tun_accent"]}" stroke-width="1.6" stroke-dasharray="5 4"/>',
       head(mid, r["E"] + 11, "up", C["tun_accent"], 8),
       t(mid + 8, r["E"] + BH / 2 - 2, s["opens"], 11.5, 600, C["tun_accent"]),
-      # Windows inner arrows
+      # working-side inner arrows
       vline(WX + 110, r["B"] + BH, r["C"] - 3, C["line"]),
       t(WX + 118, r["B"] + BH + 18, s["spawns"], 11.5, 400, C["muted"]),
       vline(WX + 250, r["D"], r["C"] + BH + 3, C["line"]),

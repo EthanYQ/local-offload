@@ -201,6 +201,31 @@ moves the side that is behind to the same commit and branch without touching any
   becomes LF on commit. `probe.sh` warns `git-eol` when that is missing: `git-align.sh --eol`.
 - Push from either side; each side fetches `origin` itself.
 
+## Other tools: extensions
+
+Tools beyond Vite and Chrome (a Blender MCP, a local service) run on the working side and
+reach this host through **extensions**: an `extension.json` per tool in the user's
+extensions folder on the working side (`%USERPROFILE%\.local-offload\extensions`, outside
+the skill checkout so updates never touch it). Each lists ports to forward over a second
+tunnel, so reloading it never drops the main one. Contract and the Blender example:
+[docs/extending.md](docs/extending.md).
+
+```bash
+$WORK ext-list                      # extensions, forwards, is the tool up, is the extension tunnel up
+$WORK ext-reload                    # after adding or editing an extension.json
+$WORK ext-start -Extension <name>   # forwards up; starts a headless tool; exit 2 = the user must start it
+```
+
+- An MCP tool of an extension fails to connect: `$WORK ext-list`. Tunnel stopped or the
+  port missing in `ss -ltn` here: `$WORK ext-reload`. Tool `down`: `$WORK ext-start
+  -Extension <name>`; exit 2 means it has a window (Blender), so ask the user to start it.
+  Never start GUI tools yourself: they would take the user's focus.
+- To add a tool for the user: write its `extension.json` there with `$WORK --cmd -`
+  (start from `examples/extensions/`), `$WORK ext-reload`, then register its MCP server here
+  (`claude mcp add --scope user …`; a restart of Claude Code is needed for new tools). Keep
+  only light processes on this host; set `PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1` for anything
+  Playwright-based.
+
 ## Recovery playbook
 
 | Symptom | Do this |

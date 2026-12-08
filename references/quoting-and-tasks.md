@@ -26,6 +26,7 @@ ssh working-side "<WORK_PWSH>" -NoProfile -NonInteractive -File "<WORK_RUN_TASK>
 | `-ReasoningHead <sha>`, `-Sha <sha>`, `-Branch <name>` | `git-state`, `git-adopt`, `project-apply`, and the HEAD check before project tasks |
 | `-WorkingPathB64`, `-CloneUrlB64`, `-Push` | `project-*` tasks (pairing, driven by `reasoning/pair.sh`) |
 | `-SyncMode two-way-resolved\|two-way-safe` | `sync-create`. Default `two-way-resolved` |
+| `-Extension <name>` | `ext-start`, `ext-stop` |
 
 Paths and URLs travel as base64url without padding (`b64url` in `reasoning/common.sh`),
 because `cmd.exe` passes `[-A-Za-z0-9_]` through untouched. `work-task.sh <task> [args…]`
@@ -44,7 +45,7 @@ directory itself; `$LOCAL_OFFLOAD_PROJECT_DIR` overrides it).
 When the folder is in no paired project, project tasks print `UNPAIRED=<folder>` and a
 hint, and exit **4**; run `reasoning/pair.sh` there. `-CommandBase64` still runs, in the
 user's home folder, after the same `UNPAIRED=` line. The other tasks (`chrome-*`,
-`self-update`, `host-repair`, `projects`, `project-*`) need no project.
+`self-update`, `host-repair`, `projects`, `project-*`, `ext-*`) need no project.
 
 ## Built-in tasks
 
@@ -74,6 +75,10 @@ user's home folder, after the same `UNPAIRED=` line. The other tasks (`chrome-*`
 | `project-apply` | `-WorkingPathB64 -ReasoningPathB64 -Sha <snapshot> [-Branch]`: fetches the reasoning side's snapshot, stashes uncommitted work (`local-offload: before pairing`), keeps a branch tip that is not an ancestor as `local-offload-backup/<branch>-<time>`, moves branch and HEAD to the snapshot's parent and writes its files. Prints `STASHED=`, `BACKUP=`. | 0 / 1 |
 | `project-add` | `-Project <name> -WorkingPathB64 -ReasoningPathB64`: adds the pair to `projects` in `config.local.json`. | 0 added or already there / 1 conflicts with another project |
 | `project-remove` | `-Project <name>`: terminates its Mutagen session and removes it from the config; both folders stay. | 0 / 1 |
+| `ext-list` | `EXTENSIONS_PATH=`, `EXT_TUNNEL=running pid …: <forwards>` or `stopped`, and one `EXT=<name>⇥<status>⇥forwards: …⇥start\|no start⇥<description>` line per extension (status: `enabled, up` / `enabled, down` / `disabled` / `invalid: <reason>`). See docs/extending.md. | 0 |
+| `ext-reload` | Restarts the extension tunnel (a second SSH tunnel, through WMI so it outlives the call) with the forwards of every enabled, valid extension; the main tunnel is untouched. | 0 / 1 failed (prints `working/ext-tunnel.log`) |
+| `ext-start` | `-Extension <name>`: makes sure the extension tunnel runs; if the tool's health port is not listening, runs its `start` command detached (no window) and waits `waitSec`. | 0 up / 2 not running and no `start` (the user starts it) / 1 failed |
+| `ext-stop` | `-Extension <name>`: runs its `stop` command, else stops what `ext-start` started. | 0 / the stop command's code |
 
 ## Config tasks
 

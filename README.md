@@ -125,6 +125,8 @@ reasoning/work-task.sh projects              # 已配对的项目；--project <n
 
 全部任务与退出码：[references/quoting-and-tasks.md](references/quoting-and-tasks.md)。
 
+其他工具（比如 Blender MCP）：在工作端的扩展目录（`%USERPROFILE%\.local-offload\extensions`，在 skill 副本之外，更新不会碰到）里为它放一个 `extension.json`，写明要转发的端口，推理端 `reasoning/work-task.sh ext-reload` 即可，不用重启主隧道。格式、校验规则和 Blender 的完整例子见 [docs/extending.md](docs/extending.md)。
+
 更新：在推理端的 skill 目录里 `git pull --ff-only`，再运行 `reasoning/work-task.sh self-update` 让工作端的副本跟上（工作端有未提交的改动时它会拒绝，不会覆盖）。两边必须是同一版本（推理端脚本调用的是工作端的 `run-task.ps1`），两个 probe 都会比对版本。版本之间的重要变化和升级步骤记在 [CHANGELOG.md](CHANGELOG.md)。
 
 不要移动工作端的副本（项目目录可以移动：`project-remove` 后在推理端重新 `pair.sh --with <新路径>`）：计划任务、桌面快捷方式和推理端 `reasoning.env` 里的 `WORK_RUN_TASK` 都指向它。移动后运行 `run-task.ps1 -Task host-repair`（重新指向计划任务和快捷方式），并更新 `WORK_RUN_TASK`。
@@ -137,6 +139,7 @@ reasoning/work-task.sh projects              # 已配对的项目；--project <n
 | `docs/setup-working-side.md` | 人 | 工作端每一步的细节与可选参数 |
 | `docs/troubleshooting.md` | 人 | 故障排查 |
 | `docs/architecture.md` | 人 | 设计说明 |
+| `docs/extending.md` | 人 | 扩展：给其他工具（如 Blender MCP）开端口；`examples/extensions/` 是示例 |
 | `reasoning/README.md` | 人 | 推理端脚本一览 |
 | `CHANGELOG.md` | 人 | 重要变化与升级步骤 |
 | `SKILL.md` | Claude | 术语；判断本机角色；推理端规则、编辑→同步→验证循环、恢复手册 |
@@ -144,6 +147,7 @@ reasoning/work-task.sh projects              # 已配对的项目；--project <n
 | `references/deploy-reasoning.md` | Claude（推理端） | 推理端收尾、MCP 冒烟测试、推理端先行时如何交接 |
 | `references/quoting-and-tasks.md` | Claude（人也可查） | `run-task.ps1` 任务、参数、退出码、Base64 |
 | `references/webgl-verification.md` | Claude | Three.js / WebGL 真 GPU 验证步骤 |
+| `references/projects.md` | Claude（人也可查） | 多项目与配对（`pair.sh`）的细节 |
 
 `references/` 只放 `SKILL.md` 按需加载的资料；给人看的文档放 `docs/`。
 

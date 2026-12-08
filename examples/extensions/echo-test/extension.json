@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "name": "echo-test",
+  "description": "Test extension: a tiny Node HTTP server on the working side, forwarded to the reasoning side. Shows start/stop; delete it after trying.",
+  "forwards": [
+    { "reasoningPort": 18080, "workingPort": 8080 }
+  ],
+  "start": {
+    "command": "node -e \"require('http').createServer((q, r) => r.end('echo-test ok')).listen(8080, '127.0.0.1')\"",
+    "waitSec": 15
+  }
+}

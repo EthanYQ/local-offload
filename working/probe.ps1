@@ -171,6 +171,22 @@ if ($mutagen -and $config -and $config.projects.Count) {
     Add-Result 'sync' 'skip' 'needs mutagen and at least one paired project'
 }
 
+if ($config) {
+    $extensions = Get-Extensions -Config $config   # a List already; @() would nest it
+    $invalid = @($extensions | Where-Object { $_.error })
+    $forwarding = @(Get-ExtensionForwardSpecs -Config $config)
+    $extTunnel = Get-ExtensionTunnel
+    if (-not $extensions.Count) {
+        Add-Result 'extensions' 'info' "none (add tools under $($config.extensionsPath); see docs/extending.md)"
+    } elseif ($invalid.Count) {
+        Add-Result 'extensions' 'fail' (($invalid | ForEach-Object { "$($_.name): $($_.error)" }) -join '; ') "fix the extension.json under $($config.extensionsPath), then run-task.ps1 -Task ext-reload"
+    } elseif ($forwarding.Count -and -not $extTunnel.Process) {
+        Add-Result 'extensions' 'warn' "extension tunnel not running ($($forwarding -join ' '))" 'run-task.ps1 -Task ext-reload'
+    } else {
+        Add-Result 'extensions' 'ok' (($extensions | ForEach-Object { "$($_.name)$(if (-not $_.enabled) { ' (disabled)' })" }) -join ', ')
+    }
+}
+
 $cdpPort = if ($config) { $config.cdpPort } else { 9222 }
 $version = Get-CdpVersion -Port $cdpPort
 if ($version) { Add-Result 'cdp' 'ok' "$($version.Browser) on 127.0.0.1:$cdpPort" }

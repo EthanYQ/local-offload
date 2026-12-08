@@ -127,6 +127,7 @@ try {
     Write-Host ''
     Write-Host '=== LocalOffload 桥接停止 ===' -ForegroundColor Cyan
     Stop-ReverseTunnel -Config $config
+    if ((Get-ExtensionTunnel).Process) { Write-Host '停止扩展隧道。'; Stop-ExtensionTunnel }
     Stop-MutagenSync -Config $config -Terminate:$TerminateMutagen
     if ($StopChrome) { Stop-DebugChrome }
 

@@ -1,0 +1,9 @@
+{
+  "schema": 1,
+  "name": "blender",
+  "description": "MCP for Blender: forwards the Blender add-on's socket server (port 9876). Start Blender and its MCP add-on server on the working side; the MCP server (uvx mcp-for-blender) runs on the reasoning side and connects to 127.0.0.1:9876 there.",
+  "forwards": [
+    { "port": 9876 }
+  ],
+  "health": { "port": 9876 }
+}

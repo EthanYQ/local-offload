@@ -41,6 +41,13 @@
       project-add     -Project <name> -WorkingPathB64 -ReasoningPathB64：登记到 config.local.json
       project-remove  -Project <name>：结束该项目的 Mutagen 会话并从配置删除（两端目录保留）
 
+    扩展（自定义工具的端口转发，见 docs/extending.md；extension.json 放在 extensionsPath 下）：
+      ext-list        列出扩展、各自的转发、工作端端口是否在监听、扩展隧道是否在运行
+      ext-reload      按当前的 extension.json 重启扩展隧道（第二条 SSH 隧道，不影响主隧道）
+      ext-start       -Extension <name>：确保扩展隧道在运行；有 start 命令时在后台启动该工具（无窗口）
+                      并等它的端口；没有 start 命令且未运行时退出 2（请用户启动）
+      ext-stop        -Extension <name>：运行 stop 命令，或停止 ext-start 启动的进程树
+
     项目任务（配置任务、临时命令、dev-*、sync-*、git-*）在哪个项目里运行：-Project <name>，
     否则是 -ReasoningPathB64（推理端调用方所在目录）所在的项目，都没给时是第一个项目。
     给了目录却没有配对的项目时打印 UNPAIRED=<目录> 并退出 4；临时命令则改在用户主目录运行。
@@ -92,6 +99,8 @@ param(
     [ValidatePattern('^[A-Za-z0-9_-]*$')][string]$WorkingPathB64 = '',
     [ValidatePattern('^[A-Za-z0-9_-]*$')][string]$CloneUrlB64 = '',
     [ValidateSet('two-way-resolved', 'two-way-safe')][string]$SyncMode = 'two-way-resolved',
+    # ext-start / ext-stop
+    [ValidatePattern('^[A-Za-z0-9._-]*$')][string]$Extension = '',
     [switch]$Push
 )
 
@@ -247,18 +256,7 @@ function Restart-Chrome {
 
 function Assert-TrackedProcess {
     param($State, $Config)
-    if (-not $State -or -not $State.pid) { return $null }
-    $processId = [int]$State.pid
-    $process = Get-Process -Id $processId -ErrorAction SilentlyContinue
-    if (-not $process) { return $null }
-    # 防止重启后 PID 被复用：启动时间需与记录接近。
-    try {
-        $recorded = [datetime]::Parse([string]$State.startedAt)
-        if ([Math]::Abs(($process.StartTime - $recorded).TotalSeconds) -gt 10) { return $null }
-    } catch {
-        return $null
-    }
-    return $process
+    return (Get-TrackedProcess -State $State)
 }
 
 function Start-DevServer {
@@ -310,58 +308,9 @@ function Start-DevServer {
     }
 
     $logPath = Join-Path (Get-LocalOffloadDir) 'vite.log'
-    $launcherPath = Join-Path (Get-StateDirectory) 'dev-start.ps1'
-    $escapedCwd = $workingDirectory.Replace("'", "''")
-    $escapedLog = $logPath.Replace("'", "''")
+    $processId = Start-DetachedCommand -Name 'dev-start' -Command $command -WorkingDirectory $workingDirectory -LogPath $logPath
+    if (-not $processId) { return 1 }
 
-    # WMI 进程继承的是 WmiPrvSE 的系统环境；把当前用户的 PATH / profile 变量补回去。
-    $machinePath = [Environment]::GetEnvironmentVariable('Path', 'Machine')
-    $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
-    $combinedPath = (@($machinePath, $userPath) | Where-Object { $_ }) -join ';'
-    $envPairs = [ordered]@{
-        Path         = $combinedPath
-        USERPROFILE  = $env:USERPROFILE
-        HOME         = $env:USERPROFILE
-        APPDATA      = $env:APPDATA
-        LOCALAPPDATA = $env:LOCALAPPDATA
-        TEMP         = $env:TEMP
-        TMP          = $env:TEMP
-    }
-    $envLines = foreach ($name in $envPairs.Keys) {
-        "`$env:$name = '$(([string]$envPairs[$name]).Replace("'", "''"))'"
-    }
-    $envBlock = $envLines -join "`r`n"
-
-    # 日志由 launcher 自身重定向：SSH 会话结束后子进程仍在写文件。
-    $launcher = @"
-[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new(`$false)
-`$OutputEncoding = [System.Text.UTF8Encoding]::new(`$false)
-$envBlock
-Set-Location -LiteralPath '$escapedCwd'
-& {
-$command
-} *>> '$escapedLog'
-`$ok = `$?
-if (`$null -ne `$LASTEXITCODE -and `$LASTEXITCODE -ne 0) { exit `$LASTEXITCODE }
-if (-not `$ok) { exit 1 }
-exit 0
-"@
-    [System.IO.File]::WriteAllText($launcherPath, $launcher, [System.Text.UTF8Encoding]::new($false))
-    Add-Content -LiteralPath $logPath -Encoding utf8 `
-        -Value "`n===== $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') dev-start: $command ====="
-
-    $pwsh = Get-PwshWmiExecutable
-    $commandLine = "`"$pwsh`" -NoProfile -NonInteractive -File `"$launcherPath`""
-    $result = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{
-        CommandLine      = $commandLine
-        CurrentDirectory = $workingDirectory
-    }
-    if ($result.ReturnValue -ne 0 -or -not $result.ProcessId) {
-        Write-Host "Win32_Process.Create 失败（ReturnValue=$($result.ReturnValue)）。"
-        return 1
-    }
-
-    $processId = [int]$result.ProcessId
     Write-StateJson -Name 'vite.json' -Value ([pscustomobject]@{
             project   = $config.project
             pid       = $processId
@@ -1009,12 +958,89 @@ function Invoke-ProjectRemove {
     return 0
 }
 
+# ---------------------------------------------------------------- extensions
+function Get-NamedExtension {
+    param($Config)
+    if (-not $Extension) { Write-Host '需要 -Extension <name>'; return $null }
+    $ext = (Get-Extensions -Config $Config) | Where-Object { $_.name -eq $Extension } | Select-Object -First 1
+    if (-not $ext) { Write-Host "没有扩展 $Extension（$($Config.extensionsPath)）"; return $null }
+    if ($ext.error) { Write-Host "扩展 $Extension 的 extension.json 无效：$($ext.error)"; return $null }
+    if (-not $ext.enabled) { Write-Host "扩展 $Extension 已停用（enabled: false）"; return $null }
+    return $ext
+}
+
+function Show-Extensions {
+    $config = Get-RequiredConfig
+    $tunnel = Get-ExtensionTunnel
+    Write-Host "EXTENSIONS_PATH=$($config.extensionsPath)"
+    Write-Host "EXT_TUNNEL=$(if ($tunnel.Process) { "running pid $($tunnel.Process.Id): $($tunnel.State.forwards)" } else { 'stopped' })"
+    foreach ($ext in (Get-Extensions -Config $config)) {
+        $status = if ($ext.error) { "invalid: $($ext.error)" } elseif (-not $ext.enabled) { 'disabled' }
+        elseif (-not $ext.healthPort) { 'enabled' }
+        elseif (Test-TcpPort -Port $ext.healthPort) { "enabled, up (port $($ext.healthPort) listens)" }
+        else { "enabled, down (port $($ext.healthPort) not listening)" }
+        $forwards = ($ext.forwards | ForEach-Object { Format-Forward $_ }) -join ' '
+        $start = if ($ext.start) { 'start' } else { 'no start' }
+        Write-Host "EXT=$($ext.name)`t$status`tforwards: $(if ($forwards) { $forwards } else { '-' })`t$start`t$($ext.description)"
+    }
+    return 0
+}
+
+function Invoke-ExtStart {
+    $config = Get-RequiredConfig
+    $ext = Get-NamedExtension $config
+    if (-not $ext) { return 1 }
+    if ((Start-ExtensionTunnel -Config $config) -ne 0) { return 1 }
+    if ($ext.healthPort -and (Test-TcpPort -Port $ext.healthPort)) {
+        Write-Host "$($ext.name) 已在运行（工作端端口 $($ext.healthPort) 在监听）。"
+        return 0
+    }
+    if (-not $ext.start) {
+        Write-Host "扩展 $($ext.name) 没有 start 命令：请用户在工作端启动这个工具。$($ext.description)"
+        return 2
+    }
+    $stateName = "ext-$($ext.name).json"
+    if (Get-TrackedProcess -State (Read-StateJson -Name $stateName)) {
+        Write-Host "$($ext.name) 已启动，仍在等待端口 $($ext.healthPort)。"
+    } else {
+        $logPath = Join-Path (Get-LocalOffloadDir) "ext-$($ext.name).log"
+        $processId = Start-DetachedCommand -Name "ext-$($ext.name)" -Command $ext.start.command -WorkingDirectory $ext.start.cwd -LogPath $logPath
+        if (-not $processId) { return 1 }
+        Write-StateJson -Name $stateName -Value ([pscustomobject]@{ pid = $processId; startedAt = (Get-Date).ToString('o'); log = $logPath }) | Out-Null
+        Write-Host "已启动 $($ext.name)（PID $processId），日志：$logPath"
+    }
+    if (-not $ext.healthPort) { return 0 }
+    $deadline = (Get-Date).AddSeconds($ext.start.waitSec)
+    while ((Get-Date) -lt $deadline) {
+        if (Test-TcpPort -Port $ext.healthPort) { Write-Host "$($ext.name) 就绪：端口 $($ext.healthPort)"; return 0 }
+        Start-Sleep -Milliseconds 500
+    }
+    Write-Host "$($ext.start.waitSec)s 内端口 $($ext.healthPort) 没有监听。最近日志："
+    Show-LogTail -Path (Join-Path (Get-LocalOffloadDir) "ext-$($ext.name).log") -Lines $Lines
+    return 1
+}
+
+function Invoke-ExtStop {
+    $config = Get-RequiredConfig
+    $ext = Get-NamedExtension $config
+    if (-not $ext) { return 1 }
+    $code = 0
+    if ($ext.stop) { $code = Invoke-ChildCommand -Command $ext.stop.command -WorkingDirectory $ext.stop.cwd }
+    $stateName = "ext-$($ext.name).json"
+    $state = Read-StateJson -Name $stateName
+    $process = Get-TrackedProcess -State $state
+    if ($process) { [void](Stop-ProcessTree -ProcessId $process.Id); Write-Host "已停止 $($ext.name)（PID $($process.Id)）。" }
+    elseif (-not $ext.stop) { Write-Host "没有由 ext-start 启动的 $($ext.name) 进程。" }
+    if ($state) { Remove-StateJson -Name $stateName }
+    return $code
+}
+
 function Invoke-NamedTask {
     param([string]$Name, $Config)
     $definition = Get-TaskDefinition -Config $Config -Name $Name
     if (-not $definition -or [string]::IsNullOrWhiteSpace($definition.command)) {
         Write-Host "未知任务：$Name"
-        Write-Host '内置任务：chrome-start, chrome-restart, chrome-status, chrome-gpu, dev-start, dev-stop, dev-logs, sync-status, sync-resume, sync-flush, sync-create, sync-pause, host-repair, self-update, git-state, git-adopt, git-eol, projects, project-lookup, project-clone, project-snapshot, project-apply, project-add, project-remove'
+        Write-Host '内置任务：chrome-start, chrome-restart, chrome-status, chrome-gpu, dev-start, dev-stop, dev-logs, sync-status, sync-resume, sync-flush, sync-create, sync-pause, host-repair, self-update, git-state, git-adopt, git-eol, projects, project-lookup, project-clone, project-snapshot, project-apply, project-add, project-remove, ext-list, ext-reload, ext-start, ext-stop'
         $names = @($Config.tasks.PSObject.Properties.Name)
         if ($names.Count -gt 0) { Write-Host "配置任务：$($names -join ', ')" }
         Write-Host '临时命令：-CommandBase64 <base64>'
@@ -1076,6 +1102,10 @@ try {
         'project-apply' { exit (Invoke-ProjectApply) }
         'project-add' { exit (Invoke-ProjectAdd) }
         'project-remove' { exit (Invoke-ProjectRemove) }
+        'ext-list' { exit (Show-Extensions) }
+        'ext-reload' { exit (Start-ExtensionTunnel -Config $config -Force) }
+        'ext-start' { exit (Invoke-ExtStart) }
+        'ext-stop' { exit (Invoke-ExtStop) }
         '__list__' {
             [void](Select-TaskProject -Config $config -Quiet)
             exit (Invoke-NamedTask -Name $name -Config $config)

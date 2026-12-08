@@ -4,6 +4,33 @@ Notable changes, newest first. Each entry says what changed and what an existing
 has to do. Terms: the **working side** is the user's workstation (Windows today), the
 **reasoning side** is where Claude Code runs (a small Linux server today).
 
+## Extensions: ports for other tools
+
+Tools beyond Vite and Chrome (a Blender MCP, a local service) can now be connected without
+editing the skill.
+
+- An extension is an `extension.json` (`schema: 1`) in a folder under the user's extensions
+  folder: `%USERPROFILE%\.local-offload\extensions` by default, `extensionsPath` in
+  `config.local.json` to move it. It lists ports to forward (`reasoningPort` on the
+  reasoning side to `workingHost:workingPort`), a health port, and optional `start` / `stop`
+  commands for headless tools (started through WMI: no window, survives the SSH call).
+- The folder is outside the skill checkout on purpose (not a git submodule): updates never
+  touch it and `self-update` never sees it as a local change. Users who want history make
+  that folder their own git repository. The `schema` number guards the format: a newer
+  schema is reported as unsupported instead of being misread.
+- Extension forwards ride a second SSH tunnel, so `ext-reload` from the reasoning side never
+  drops the main tunnel (2222/9222), which carries the reasoning side's own calls.
+  `start-bridge` / `stop-bridge` start and stop it with the main one.
+- Validation: the main tunnel's ports are refused, a reasoning-side port can belong to one
+  extension only (folder-name order), reasoning ports are 1024-65535.
+- New run-task tasks `ext-list`, `ext-reload`, `ext-start`, `ext-stop`; `probe.ps1` adds an
+  `extensions` check. Examples in `examples/extensions/` (`blender`, `echo-test`); guide in
+  `docs/extending.md`, agent rules in SKILL.md ("Other tools: extensions").
+- `dev-start`'s detached launcher is now shared (`Start-DetachedCommand` in `common.ps1`).
+
+**Upgrade:** pull on the reasoning side and `reasoning/work-task.sh self-update`. Nothing
+else changes until an extension is added.
+
 ## Several projects, and pairing
 
 The bridge used to serve one project, fixed at deployment. It now serves any number, each

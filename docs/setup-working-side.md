@@ -66,6 +66,7 @@ pwsh -NoProfile -File .\working\init-config.ps1          # 只显示当前值；
 | `devServerPort` | 否 | Vite 端口，默认 `5173`（项目可单独设置） |
 | `chromePath` | 否 | 留空自动查找 Chrome |
 | `chromeProfileDir` | 否 | 调试 Chrome 的独立数据目录，默认 `C:\Temp\chrome-remote-dev` |
+| `extensionsPath` | 否 | 用户扩展目录（每个工具一个 `extension.json`），默认 `%USERPROFILE%\.local-offload\extensions`，见 [extending.md](extending.md) |
 | `tasks` | 否 | 推理端可调用的任务表：`"name": "command"` 或 `"name": { "command": "…", "cwd": "…" }` |
 
 `tasks` 命令可用占位符 `{{devServerPort}}`、`{{workingProjectPath}}`、`{{reasoningProjectPath}}`（都指当前项目的值）。`cwd` 默认是项目的工作端目录。名为 `dev-start` 的任务会替换内置 Vite 启动命令。

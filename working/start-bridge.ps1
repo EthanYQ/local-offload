@@ -201,6 +201,12 @@ try {
         if ($tunnelPid -eq 0) { throw 'SSH 反向隧道未能启动。' }
         Start-Sleep -Milliseconds 800
         [void](Test-RemoteTunnel -Config $config)
+        # Ports of user extensions (docs/extending.md) ride a second tunnel.
+        if (@(Get-ExtensionForwardSpecs -Config $config).Count) {
+            if ((Start-ExtensionTunnel -Config $config) -ne 0) {
+                Write-Host '警告：扩展隧道未能启动（见 working/ext-tunnel.log）；主隧道不受影响。' -ForegroundColor Yellow
+            }
+        }
     }
 
     $chromeReady = $true

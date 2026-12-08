@@ -125,6 +125,8 @@ reasoning/work-task.sh projects              # the paired projects; --project <n
 
 All tasks and exit codes: [references/quoting-and-tasks.md](references/quoting-and-tasks.md).
 
+Other tools (a Blender MCP, say): put an `extension.json` for the tool in the working side's extensions folder (`%USERPROFILE%\.local-offload\extensions`, outside the skill checkout, so updates never touch it) listing the ports to forward, then run `reasoning/work-task.sh ext-reload` on the reasoning side; the main tunnel keeps running. Format, validation rules and a complete Blender example (in Chinese): [docs/extending.md](docs/extending.md).
+
 Updating: run `git pull --ff-only` in the skill folder on the reasoning side, then `reasoning/work-task.sh self-update` to bring the working-side checkout up to date (it refuses, without overwriting anything, if that checkout has uncommitted changes). Both sides must run the same revision (the reasoning-side scripts call `run-task.ps1` on the working side); both probes compare them. Notable changes and upgrade steps are in [CHANGELOG.md](CHANGELOG.md).
 
 Don't move the working-side checkout (project folders can move: `project-remove`, then `pair.sh --with <new path>` on the reasoning side): the scheduled task, the desktop shortcut and `WORK_RUN_TASK` in the reasoning side's `reasoning.env` all point into it. If you move it, run `run-task.ps1 -Task host-repair` (re-points the scheduled task and the shortcut) and update `WORK_RUN_TASK`.
@@ -137,6 +139,7 @@ Don't move the working-side checkout (project folders can move: `project-remove`
 | `docs/setup-working-side.md` | people | Every working-side step, with options (Chinese) |
 | `docs/troubleshooting.md` | people | Troubleshooting (Chinese) |
 | `docs/architecture.md` | people | Design notes (Chinese) |
+| `docs/extending.md` | people | Extensions: ports for other tools such as a Blender MCP (Chinese); examples in `examples/extensions/` |
 | `reasoning/README.md` | people | Reasoning-side scripts at a glance (Chinese) |
 | `CHANGELOG.md` | people | Notable changes and upgrade steps |
 | `SKILL.md` | Claude | Terms; which side am I on; reasoning-side rules, edit → sync → verify loop, recovery playbook |
@@ -144,6 +147,7 @@ Don't move the working-side checkout (project folders can move: `project-remove`
 | `references/deploy-reasoning.md` | Claude (reasoning side) | Finishing on the reasoning side, MCP smoke test, what to do when starting there |
 | `references/quoting-and-tasks.md` | Claude (people too) | `run-task.ps1` tasks, parameters, exit codes, Base64 |
 | `references/webgl-verification.md` | Claude | Verifying Three.js / WebGL on the real GPU |
+| `references/projects.md` | Claude (people too) | Several projects and pairing (`pair.sh`) in detail |
 
 `references/` only holds material that `SKILL.md` loads on demand; documentation for people lives in `docs/`.
 

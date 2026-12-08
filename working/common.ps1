@@ -161,6 +161,8 @@ function Read-LocalOffloadConfig {
         devServerPort        = if ($first -and $first.devServerPort) { $first.devServerPort } else { $devServerPort }
         chromePath           = [string](Get-ConfigProperty $raw 'chromePath' '')
         chromeProfileDir     = [string](Get-ConfigProperty $raw 'chromeProfileDir' 'C:\Temp\chrome-remote-dev')
+        # User extensions live outside this checkout (docs/extending.md).
+        extensionsPath       = [Environment]::ExpandEnvironmentVariables([string](Get-ConfigProperty $raw 'extensionsPath' (Join-Path $env:USERPROFILE '.local-offload\extensions')))
         globalTasks          = $globalTasks
         tasks                = Merge-TaskTables $globalTasks $(if ($first) { $first.tasks } else { $null })
     }
@@ -575,6 +577,74 @@ function Get-PwshWmiExecutable {
     return (Get-PwshExecutable)
 }
 
+# Start a PowerShell command detached from the caller: through WMI (Win32_Process.Create),
+# so it survives the SSH session that started it, with no window, and with the user's
+# PATH and profile variables (a WMI process inherits WmiPrvSE's environment). Output is
+# appended to $LogPath by the launcher itself. Returns the launcher's PID, 0 on failure.
+function Start-DetachedCommand {
+    param(
+        [Parameter(Mandatory)][string]$Name,
+        [Parameter(Mandatory)][string]$Command,
+        [Parameter(Mandatory)][string]$WorkingDirectory,
+        [Parameter(Mandatory)][string]$LogPath
+    )
+    $launcherPath = Join-Path (Get-StateDirectory) "$Name.ps1"
+    $machinePath = [Environment]::GetEnvironmentVariable('Path', 'Machine')
+    $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+    $envPairs = [ordered]@{
+        Path         = (@($machinePath, $userPath) | Where-Object { $_ }) -join ';'
+        USERPROFILE  = $env:USERPROFILE
+        HOME         = $env:USERPROFILE
+        APPDATA      = $env:APPDATA
+        LOCALAPPDATA = $env:LOCALAPPDATA
+        TEMP         = $env:TEMP
+        TMP          = $env:TEMP
+    }
+    $envBlock = (@(foreach ($key in $envPairs.Keys) {
+                "`$env:$key = '$(([string]$envPairs[$key]).Replace("'", "''"))'"
+            }) -join "`r`n")
+    $launcher = @"
+[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new(`$false)
+`$OutputEncoding = [System.Text.UTF8Encoding]::new(`$false)
+$envBlock
+Set-Location -LiteralPath '$($WorkingDirectory.Replace("'", "''"))'
+& {
+$Command
+} *>> '$($LogPath.Replace("'", "''"))'
+`$ok = `$?
+if (`$null -ne `$LASTEXITCODE -and `$LASTEXITCODE -ne 0) { exit `$LASTEXITCODE }
+if (-not `$ok) { exit 1 }
+exit 0
+"@
+    [System.IO.File]::WriteAllText($launcherPath, $launcher, [System.Text.UTF8Encoding]::new($false))
+    Add-Content -LiteralPath $LogPath -Encoding utf8 -Value "`n===== $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') ${Name}: $Command ====="
+    $result = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{
+        CommandLine      = "`"$(Get-PwshWmiExecutable)`" -NoProfile -NonInteractive -File `"$launcherPath`""
+        CurrentDirectory = $WorkingDirectory
+    }
+    if ($result.ReturnValue -ne 0 -or -not $result.ProcessId) {
+        Write-Host "Win32_Process.Create 失败（ReturnValue=$($result.ReturnValue)）。"
+        return 0
+    }
+    return [int]$result.ProcessId
+}
+
+# A process recorded in a state file, if it is still the same process (PID reuse after a
+# reboot is caught by comparing start times).
+function Get-TrackedProcess {
+    param($State)
+    if (-not $State -or -not $State.pid) { return $null }
+    $process = Get-Process -Id ([int]$State.pid) -ErrorAction SilentlyContinue
+    if (-not $process) { return $null }
+    try {
+        $recorded = [datetime]::Parse([string]$State.startedAt)
+        if ([Math]::Abs(($process.StartTime - $recorded).TotalSeconds) -gt 10) { return $null }
+    } catch {
+        return $null
+    }
+    return $process
+}
+
 function Show-LogTail {
     param([string]$Path, [int]$Lines = 30)
     if (-not (Test-Path -LiteralPath $Path)) {
@@ -665,6 +735,154 @@ function Ensure-ProjectSync {
     Write-Host '警告：未在 60 秒内确认 Mutagen 进入 watching 状态，当前输出如下：' -ForegroundColor Yellow
     Write-Host $lastOutput
     return $session
+}
+
+# ---------------------------------------------------------------- extensions
+# A tool that needs ports of its own (the backend of an MCP server, say) is described by an
+# extension.json in a folder under extensionsPath, outside this checkout, so updating the
+# skill never touches it. Its forwards ride a second SSH tunnel, so adding or reloading an
+# extension never drops the main tunnel (which carries the reasoning side's own SSH calls).
+# Contract: docs/extending.md.
+$script:ExtensionSchema = 1
+
+function Get-Extensions {
+    param([Parameter(Mandatory)]$Config)
+    $list = New-Object System.Collections.Generic.List[object]
+    $root = $Config.extensionsPath
+    if (-not $root -or -not (Test-Path -LiteralPath $root -PathType Container)) { return , $list }
+    $reserved = @{}
+    $reserved[[int]$Config.sshReversePort] = 'the main tunnel (sshReversePort)'
+    $reserved[[int]$Config.cdpPort] = 'the main tunnel (cdpPort)'
+    $taken = @{}
+    foreach ($dir in @(Get-ChildItem -LiteralPath $root -Directory | Sort-Object Name)) {
+        $manifest = Join-Path $dir.FullName 'extension.json'
+        if (-not (Test-Path -LiteralPath $manifest -PathType Leaf)) { continue }
+        $ext = [pscustomobject]@{
+            name = $dir.Name; dir = $dir.FullName; description = ''; enabled = $true
+            forwards = @(); healthPort = 0; start = $null; stop = $null; error = ''
+        }
+        try {
+            $raw = Get-Content -LiteralPath $manifest -Raw -Encoding utf8 | ConvertFrom-Json
+            $schema = [int](Get-ConfigProperty $raw 'schema' 0)
+            if ($schema -ne $script:ExtensionSchema) {
+                throw "schema $schema is not supported (this version reads schema $($script:ExtensionSchema))"
+            }
+            $ext.name = [string](Get-ConfigProperty $raw 'name' $dir.Name)
+            if ($ext.name -notmatch '^[A-Za-z0-9._-]+$') { throw "name '$($ext.name)': use letters, digits, '.', '_' and '-' only" }
+            $ext.description = [string](Get-ConfigProperty $raw 'description' '')
+            $ext.enabled = [bool](Get-ConfigProperty $raw 'enabled' $true)
+            $forwards = foreach ($entry in @(Get-ConfigProperty $raw 'forwards' @())) {
+                $port = [int](Get-ConfigProperty $entry 'port' 0)
+                $forward = [pscustomobject]@{
+                    reasoningPort = [int](Get-ConfigProperty $entry 'reasoningPort' $port)
+                    workingHost   = [string](Get-ConfigProperty $entry 'workingHost' '127.0.0.1')
+                    workingPort   = [int](Get-ConfigProperty $entry 'workingPort' $port)
+                }
+                if ($forward.reasoningPort -lt 1024 -or $forward.reasoningPort -gt 65535) { throw "reasoningPort $($forward.reasoningPort): use 1024-65535" }
+                if ($forward.workingPort -lt 1 -or $forward.workingPort -gt 65535) { throw "workingPort $($forward.workingPort) is not a port" }
+                if ($forward.workingHost -notmatch '^[A-Za-z0-9.-]+$') { throw "workingHost '$($forward.workingHost)' is not a host name" }
+                if ($reserved.ContainsKey($forward.reasoningPort)) { throw "reasoningPort $($forward.reasoningPort) is used by $($reserved[$forward.reasoningPort])" }
+                $forward
+            }
+            $ext.forwards = @($forwards)
+            $health = Get-ConfigProperty $raw 'health' $null
+            $ext.healthPort = [int](Get-ConfigProperty $health 'port' 0)
+            if (-not $ext.healthPort -and $ext.forwards.Count -and $ext.forwards[0].workingHost -in '127.0.0.1', 'localhost') {
+                $ext.healthPort = $ext.forwards[0].workingPort
+            }
+            foreach ($kind in 'start', 'stop') {
+                $value = Get-ConfigProperty $raw $kind $null
+                if ($null -eq $value) { continue }
+                $spec = if ($value -is [string]) { [pscustomobject]@{ command = $value } } else { $value }
+                $command = [string](Get-ConfigProperty $spec 'command' '')
+                if (-not $command) { throw "$kind needs a command" }
+                $cwd = [string](Get-ConfigProperty $spec 'cwd' '')
+                if ($cwd -and -not [System.IO.Path]::IsPathRooted($cwd)) { $cwd = Join-Path $dir.FullName $cwd }
+                $ext.$kind = [pscustomobject]@{
+                    command = $command
+                    cwd     = $(if ($cwd) { $cwd } else { $dir.FullName })
+                    waitSec = [int](Get-ConfigProperty $spec 'waitSec' 30)
+                }
+            }
+        } catch {
+            $ext.error = $_.Exception.Message
+        }
+        if ($ext.enabled -and -not $ext.error) {
+            foreach ($forward in $ext.forwards) {
+                if ($taken.ContainsKey($forward.reasoningPort)) {
+                    $ext.error = "reasoningPort $($forward.reasoningPort) is already used by extension $($taken[$forward.reasoningPort])"
+                }
+            }
+            if (-not $ext.error) { foreach ($forward in $ext.forwards) { $taken[$forward.reasoningPort] = $ext.name } }
+        }
+        $list.Add($ext)
+    }
+    return , $list
+}
+
+function Format-Forward {
+    param($Forward)
+    return "$($Forward.reasoningPort)->$($Forward.workingHost):$($Forward.workingPort)"
+}
+
+# Forwards of every enabled, valid extension, as ssh -R specs.
+function Get-ExtensionForwardSpecs {
+    param([Parameter(Mandatory)]$Config)
+    $specs = foreach ($ext in (Get-Extensions -Config $Config)) {
+        if (-not $ext.enabled -or $ext.error) { continue }
+        foreach ($forward in $ext.forwards) { "127.0.0.1:$($forward.reasoningPort):$($forward.workingHost):$($forward.workingPort)" }
+    }
+    return @($specs)
+}
+
+function Get-ExtensionTunnel {
+    $state = Read-StateJson -Name 'ext-tunnel.json'
+    $process = Get-TrackedProcess -State $state
+    return [pscustomobject]@{ State = $state; Process = $process }
+}
+
+function Stop-ExtensionTunnel {
+    $tunnel = Get-ExtensionTunnel
+    if ($tunnel.Process) { [void](Stop-ProcessTree -ProcessId $tunnel.Process.Id) }
+    if ($tunnel.State) { Remove-StateJson -Name 'ext-tunnel.json' }
+}
+
+# (Re)start the extensions' tunnel when its forwards changed or it is not running.
+# Returns 0 running (or nothing to forward), 1 failed.
+function Start-ExtensionTunnel {
+    param([Parameter(Mandatory)]$Config, [switch]$Force)
+    $specs = @(Get-ExtensionForwardSpecs -Config $Config)
+    $tunnel = Get-ExtensionTunnel
+    $wanted = ($specs -join ' ')
+    if (-not $Force -and $tunnel.Process -and $tunnel.State.forwards -eq $wanted -and $tunnel.State.reasoningHost -eq $Config.reasoningHost) {
+        Write-Host "扩展隧道已在运行（PID $($tunnel.Process.Id)）：$wanted"
+        return 0
+    }
+    Stop-ExtensionTunnel
+    if (-not $specs.Count) { Write-Host '没有需要转发的扩展端口。'; return 0 }
+    $ssh = (Get-Command ssh -ErrorAction Stop).Source
+    $arguments = @('-N', '-o', 'ExitOnForwardFailure=yes', '-o', 'ServerAliveInterval=30', '-o', 'ServerAliveCountMax=3', '-o', 'BatchMode=yes')
+    foreach ($spec in $specs) { $arguments += @('-R', $spec) }
+    $arguments += $Config.reasoningHost
+    $command = "& '$($ssh.Replace("'", "''"))' $(($arguments | ForEach-Object { "'$($_.Replace("'", "''"))'" }) -join ' ')"
+    $logPath = Join-Path (Get-LocalOffloadDir) 'ext-tunnel.log'
+    $processId = Start-DetachedCommand -Name 'ext-tunnel' -Command $command -WorkingDirectory $env:USERPROFILE -LogPath $logPath
+    if (-not $processId) { return 1 }
+    Write-StateJson -Name 'ext-tunnel.json' -Value ([pscustomobject]@{
+            pid           = $processId
+            startedAt     = (Get-Date).ToString('o')
+            reasoningHost = $Config.reasoningHost
+            forwards      = $wanted
+        }) | Out-Null
+    Start-Sleep -Seconds 3
+    if (-not (Get-Process -Id $processId -ErrorAction SilentlyContinue)) {
+        Remove-StateJson -Name 'ext-tunnel.json'
+        Write-Host "扩展隧道启动后退出（端口被占用？）。最近日志（$logPath）："
+        Show-LogTail -Path $logPath -Lines 15
+        return 1
+    }
+    Write-Host "扩展隧道已启动（PID $processId）：$wanted"
+    return 0
 }
 
 # Register (or re-register) the scheduled task that starts the debug Chrome in the user's

@@ -74,7 +74,7 @@ esac
 # Tasks that run in a project get the caller's project. Not the others: self-update above
 # all must keep working against an older run-task.ps1 that does not know these parameters,
 # and project-* tasks name their folders themselves.
-global_re='^(self-update|host-repair|chrome-task-repair|chrome-.*|projects|project-.*)$'
+global_re='^(self-update|host-repair|chrome-task-repair|chrome-.*|projects|project-.*|ext-.*)$'
 if [[ ! "$mode" =~ $global_re ]]; then
   if [[ -n "$project" ]]; then
     args+=(-Project "$project")

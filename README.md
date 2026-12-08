@@ -67,7 +67,7 @@ remote/verify-bridge.sh   # 隧道端口 → ssh + run-task → CDP → Mutagen 
 
 ## 日常使用
 
-Windows（开机或重新登录后）：
+Windows（远程 Claude Code 开始工作前）：
 
 ```powershell
 pwsh -NoProfile -File .\local\start-bridge.ps1 -WithChrome   # 启动
@@ -105,6 +105,6 @@ remote/win-task.sh chrome-restart       # WebGL Context Lost 时恢复
 
 ## 安全
 
-- 隧道只绑定远程 `127.0.0.1`，不暴露公网端口；Windows 默认不开放 22 入站。
+- 隧道只绑定远程 `127.0.0.1`，不暴露公网端口；本地 Windows 默认不开放 22 入站。
 - 调试 Chrome 使用独立 `--user-data-dir`，`chrome-restart` / `-StopChrome` 只结束该 profile 的进程。
 - 机器相关信息不进仓库：`local/config.local.json`、`local/.state/`、`local/*.log`、远程 `~/.config/local-offload/remote.env`。

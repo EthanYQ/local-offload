@@ -1,7 +1,7 @@
 #Requires -Version 7.0
 <#
 .SYNOPSIS
-    Print what the remote Linux side needs, derived from this machine and config.local.json.
+    Print what the reasoning side needs, derived from this machine and config.local.json.
 
 .DESCRIPTION
     -Format env   reasoning.env content (bash, single-quoted). Pipe it to the reasoning side:
@@ -79,7 +79,7 @@ try {
         }
         'text' {
             $lines = @(
-                'Use the local-offload skill: run the remote phase in references/deploy-reasoning.md.',
+                'Use the local-offload skill: run the reasoning-side phase in references/deploy-reasoning.md.',
                 "The working side ($env:COMPUTERNAME) is set up; $tunnelNote",
                 'If ~/.config/local-offload/reasoning.env is missing, write it with exactly these lines:',
                 ''

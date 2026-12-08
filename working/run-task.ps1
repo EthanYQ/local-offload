@@ -431,7 +431,7 @@ function Invoke-InProcessCommand {
     }
 }
 
-# Push the reasoning side's latest edits to the working side before a check runs (Mutagen's Linux side only
+# Push the reasoning side's latest edits to the working side before a check runs (Mutagen on the reasoning side only
 # rescans every 10 s). Never fatal: a paused or missing session only prints a warning.
 function Invoke-SyncFlush {
     param($Config, [int]$TimeoutSec = 20, [switch]$Verbose)

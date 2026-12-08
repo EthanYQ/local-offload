@@ -1,6 +1,6 @@
 ---
 name: local-offload
-description: Offload heavy frontend work from this small 2C2G Linux host (the reasoning side) to the user's Windows workstation (the working side) over an SSH reverse tunnel. Use whenever a task would run vite, npm run build/dev, tsc, webpack, a bundler, tests that need a browser, or Chromium; whenever you need to start, stop or read logs of the Vite dev server; and whenever you must look at a page, take a screenshot, check console errors, or verify Three.js / WebGL rendering on a real GPU. Also use it, on either side, to deploy, set up, check or repair the local-offload bridge.
+description: Offload heavy frontend work from this small 2C2G Linux host (the reasoning side) to the user's Windows workstation (the working side) over an SSH reverse tunnel. Use whenever a task would run vite, npm run build/dev, tsc, webpack, a bundler, tests that need a browser, or Chromium; whenever you need to start, stop or read logs of the Vite dev server; and whenever you must look at a page, take a screenshot, check console errors, or verify Three.js / WebGL rendering on a real GPU. Also use it when starting work in a project folder (to pair it with the working side), to connect other working-side tools such as a Blender MCP (extensions), and, on either side, to deploy, set up, check or repair the local-offload bridge.
 ---
 
 # local-offload
@@ -99,8 +99,8 @@ Details: [references/projects.md](references/projects.md).
    **Never take focus on the user's desktop:** do not pass `bringToFront: true` to
    `select_page`; the Chrome window keeps rendering behind their windows, so nothing needs
    it in front. Use `new_page` normally (it switches the tab, not the user's window).
-4. The dev server URL is `http://127.0.0.1:5173` **as seen from the working side**. Open it in the
-   MCP browser; do not `curl` it from this host (the tunnel does not forward 5173).
+4. The dev server URL is `http://127.0.0.1:5173` **as seen from the working side** (a project
+   can set another port: the last column of `$WORK projects`). Open it in the MCP browser; do not `curl` it from this host (the tunnel does not forward 5173).
    Vite is also started on demand: just open or reload the page. Only when that fails with
    `net::ERR_CONNECTION_REFUSED` run `$WORK dev-start`, then retry. One project's dev
    server runs at a time: `dev-start` in another project stops the previous one, so after
@@ -161,7 +161,7 @@ So:
 
 ## Edit → sync → verify loop
 
-1. Edit files in the project directory on this host.
+1. Edit files in the (paired) project folder on this host.
 2. Nothing to wait for before `$WORK` checks: they flush Mutagen first. Before looking at
    the page, give HMR a moment; if it still shows the old version, `$WORK sync-flush`.
 3. Verify on the working side:
@@ -185,7 +185,8 @@ For 3D scenes also confirm the page renders on the real GPU before judging visua
 Each side has its own `.git`; Mutagen syncs the files but not `.git`. So a commit, branch
 switch or reset on one side leaves the other side's repository behind, and that side then
 shows the changes as uncommitted. `reasoning/git-align.sh` (in `~/.claude/skills/local-offload`)
-moves the side that is behind to the same commit and branch without touching any file.
+moves the side that is behind to the same commit and branch without touching any file. It
+works on the project of the current folder: run it there.
 
 - Run git here, as usual (it is fast and native). Run `git-align.sh`:
   - **before you commit**: the user may have committed on the working side (an IDE,

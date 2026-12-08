@@ -222,7 +222,7 @@ echo __LOCAL_OFFLOAD_END__
         $raw = $capture.Output
     }
     if ($remoteOk -and -not $capture.Ok) {
-        Add-Result 'reasoning' 'fail' "remote probe incomplete: $(if ($capture.TimedOut) { 'timed out' } else { $capture.Error.Trim() })" "ssh $($config.reasoningHost) and run ~/.claude/skills/local-offload/reasoning/probe.sh by hand"
+        Add-Result 'reasoning' 'fail' "reasoning-side probe incomplete: $(if ($capture.TimedOut) { 'timed out' } else { $capture.Error.Trim() })" "ssh $($config.reasoningHost) and run ~/.claude/skills/local-offload/reasoning/probe.sh by hand"
     } elseif ($remoteOk) {
         $kv = @{}
         foreach ($line in ($raw -split "`r?`n")) {

@@ -53,11 +53,21 @@ case "$1" in
     shift
     # Extra arguments go through cmd.exe unquoted, so only allow safe tokens.
     for a in "$@"; do
-      [[ "$a" =~ ^[-A-Za-z0-9_.:]+$ ]] || die "Unsafe argument '$a'. Use --cmd for anything that needs quoting."
+      [[ "$a" =~ ^[-A-Za-z0-9_.:/]+$ ]] || die "Unsafe argument '$a'. Use --cmd for anything that needs quoting."
       args+=("$a")
     done
     ;;
 esac
+
+# Let the working side warn when the two git repositories are on different commits
+# (reasoning/git-align.sh fixes that). Costs one local rev-parse. Only for project tasks and
+# --cmd: built-in tasks, self-update above all, must keep working against an older
+# run-task.ps1 that does not know -ReasoningHead.
+builtin_re='^(self-update|host-repair|chrome-task-repair|chrome-.*|dev-.*|sync-.*|git-.*)$'
+if [[ "$mode" != --list && ! "$mode" =~ $builtin_re && " ${args[*]} " != *" -ReasoningHead "* && -n "${REASONING_PROJECT:-}" ]]; then
+  head="$(git -C "$REASONING_PROJECT" rev-parse -q --verify HEAD 2>/dev/null || true)"
+  [[ "$head" =~ ^[0-9a-f]{40}$ ]] && args+=(-ReasoningHead "$head")
+fi
 
 ssh_mux_ensure
 mapfile -t mux_opts < <(work_ssh_opts)

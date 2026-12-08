@@ -94,8 +94,9 @@ if ((tunnel)) && [[ -n "${WORK_RUN_TASK:-}" ]] && grep -qxF "# >>> local-offload
   # One call proves key auth, the pwsh path and run-task.ps1, and reads the working-side checkout's revision.
   ssh_opts=()
   [[ "${SSH_CONFIG:-$HOME/.ssh/config}" == "$HOME/.ssh/config" ]] || ssh_opts=(-F "$SSH_CONFIG")
-  b64="$(printf "git -C '%s' rev-parse --short HEAD 2>\$null; 'run-task-ok'" "${WORK_RUN_TASK%\\*\\run-task.ps1}" | base64 -w0)"
-  out="$(timeout 30 ssh "${ssh_opts[@]}" -n "$WORK_ALIAS" "$(work_run_task_cmdline -CommandBase64 "$b64")" 2>&1 | tr -d '\r')"
+  # It runs in the working-side project directory, so plain `git` reads the project repo.
+  b64="$(printf "git -C '%s' rev-parse --short HEAD 2>\$null; \"PROJ_HEAD=\$(git rev-parse -q --verify HEAD 2>\$null)\"; \"PROJ_EOL=\$(git config --get core.autocrlf 2>\$null)\"; 'run-task-ok'" "${WORK_RUN_TASK%\\*\\run-task.ps1}" | base64 -w0)"
+  out="$(timeout 30 ssh "${ssh_opts[@]}" -n "$WORK_ALIAS" "$(work_run_task_cmdline -CommandBase64 "$b64" -NoFlush)" 2>&1 | tr -d '\r')"
   if grep -q '^run-task-ok$' <<<"$out"; then
     add working-ssh ok "ssh $WORK_ALIAS -> run-task.ps1"
     work_rev="$(grep -E '^[0-9a-f]{7,}$' <<<"$out" | head -1)"
@@ -103,6 +104,19 @@ if ((tunnel)) && [[ -n "${WORK_RUN_TASK:-}" ]] && grep -qxF "# >>> local-offload
     if [[ -z "$work_rev" ]]; then add versions warn "working-side checkout revision unknown (not a git checkout?)"
     elif [[ "$work_rev" == "$my_rev" ]]; then add versions ok "both sides at $my_rev"
     else add versions warn "reasoning side at $my_rev, working side at $work_rev" "git pull --ff-only on the side that is behind"; fi
+    # The project's two git repositories (Mutagen syncs files, not .git).
+    proj_head="$(sed -n 's/^PROJ_HEAD=//p' <<<"$out" | head -1)"
+    proj_eol="$(sed -n 's/^PROJ_EOL=//p' <<<"$out" | head -1)"
+    if [[ -n "${REASONING_PROJECT:-}" ]] && git -C "$REASONING_PROJECT" rev-parse -q --verify HEAD >/dev/null 2>&1; then
+      r_head="$(git -C "$REASONING_PROJECT" rev-parse HEAD)"
+      r_eol="$(git -C "$REASONING_PROJECT" config --get core.autocrlf || true)"
+      if [[ -z "$proj_head" ]]; then add git warn "the working-side project is not a git repository (or has no commits)" "clone it there, see references/projects.md"
+      elif [[ "$proj_head" == "$r_head" ]]; then add git ok "both project repositories at ${r_head:0:12}"
+      else add git warn "project repositories differ: reasoning ${r_head:0:12}, working ${proj_head:0:12}" "reasoning/git-align.sh"; fi
+      if [[ -n "$proj_head" && ( "$proj_eol" != input || "$r_eol" != input ) ]]; then
+        add git-eol warn "core.autocrlf: reasoning '${r_eol:-unset}', working '${proj_eol:-unset}'; checkouts can differ in line endings" "reasoning/git-align.sh --eol"
+      fi
+    fi
   elif grep -qiE 'permission denied|publickey' <<<"$out"; then
     add working-ssh fail "key not authorized on the working side" "on the working side: phase 4 of references/deploy-working.md, or reasoning/setup-ssh-alias.sh (prints the command)"
   else

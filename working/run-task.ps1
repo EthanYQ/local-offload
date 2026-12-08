@@ -18,6 +18,12 @@
       host-repair     把计划任务（conhost --headless，不抢焦点）和桌面快捷方式重新指向本仓库；
                       改名前的配置键一并改写。chrome-task-repair 是它的旧名
       self-update     git pull --ff-only 本仓库；有未提交的改动时不动，退出 2
+      git-state       项目仓库的 HEAD / 分支 / 暂存区 / HEAD 最后移动时间（key=value）；
+                      与 -ReasoningHead/-Branch 不同时，先和推理端仓库互换这两个提交
+      git-adopt       -Sha <sha> [-Branch <name>]：把项目仓库的分支、HEAD 和暂存区移到该提交，
+                      不碰工作区文件（文件已由 Mutagen 同步）。有暂存的改动退出 3，非快进退出 2
+      git-eol         项目仓库设 core.autocrlf=input：检出不转换换行，提交时 CRLF 转 LF，
+                      两端检出的字节相同
 
     配置任务（typecheck、build 等）和 -CommandBase64 运行前会先 flush 一次 Mutagen，
     保证工作端看到推理端刚做的修改；-NoFlush 跳过。临时命令默认在本进程内运行，
@@ -50,7 +56,12 @@ param(
     [switch]$NoFlush,
 
     # Run -CommandBase64 / config tasks in a separate pwsh process instead of in-process.
-    [switch]$Isolated
+    [switch]$Isolated,
+
+    # git-state / git-adopt, and the HEAD check before project tasks (see reasoning/git-align.sh).
+    [ValidatePattern('^([0-9a-f]{40})?$')][string]$ReasoningHead = '',
+    [ValidatePattern('^[0-9a-f]{40}$')][string]$Sha,
+    [ValidatePattern('^[A-Za-z0-9._/-]*$')][string]$Branch = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -423,6 +434,127 @@ function Invoke-SyncFlush {
     return 0
 }
 
+# ---------------------------------------------------------------- project git
+# Both sides keep their own .git (Mutagen does not sync it). reasoning/git-align.sh keeps
+# them on the same commit; these are its working-side halves. Every transfer is started
+# here, over this side's existing SSH access to the reasoning side.
+
+function Invoke-ProjectGit {
+    # Invoke-ProjectGit <repo> <git args...>. No param block on purpose: git flags such as -q
+    # must reach git, not be bound as PowerShell parameters.
+    $repo = [string]$args[0]
+    $gitArgs = @($args | Select-Object -Skip 1 | ForEach-Object { [string]$_ })
+    $output = & git -C $repo @gitArgs 2>&1
+    $code = $LASTEXITCODE
+    return [pscustomobject]@{ Code = $code; Text = (($output | ForEach-Object { "$_" }) -join "`n").Trim() }
+}
+
+function Get-ProjectGitState {
+    param([Parameter(Mandatory)][string]$Repo)
+    $head = Invoke-ProjectGit $Repo rev-parse -q --verify HEAD
+    $branch = Invoke-ProjectGit $Repo symbolic-ref -q --short HEAD
+    $staged = Invoke-ProjectGit $Repo diff --cached --quiet
+    $moved = Invoke-ProjectGit $Repo log -g -1 --format=%ct HEAD
+    $eol = Invoke-ProjectGit $Repo config --get core.autocrlf
+    return [ordered]@{
+        HEAD     = if ($head.Code -eq 0) { $head.Text } else { '' }
+        BRANCH   = if ($branch.Code -eq 0) { $branch.Text } else { '' }
+        STAGED   = if ($staged.Code -eq 0) { '0' } else { '1' }
+        MOVED    = if ($moved.Code -eq 0) { $moved.Text } else { '0' }
+        AUTOCRLF = $eol.Text
+    }
+}
+
+function Test-ProjectRepo {
+    param($Config)
+    $inside = Invoke-ProjectGit $Config.workingProjectPath rev-parse --is-inside-work-tree
+    if ($inside.Code -ne 0 -or $inside.Text -ne 'true') {
+        Write-Host "不是 git 仓库：$($Config.workingProjectPath)"
+        return $false
+    }
+    return $true
+}
+
+function Invoke-GitState {
+    param($Config)
+    if (-not (Test-ProjectRepo $Config)) { return 1 }
+    $repo = $Config.workingProjectPath
+    $state = Get-ProjectGitState $repo
+    if ($ReasoningHead -and ($ReasoningHead -ne $state.HEAD -or $Branch -ne $state.BRANCH)) {
+        # Make each side's HEAD commit available on the other, under refs/local-offload/*.
+        $remote = "$($Config.reasoningHost):$($Config.reasoningProjectPath)"
+        if ($state.HEAD) {
+            $push = Invoke-ProjectGit $repo push -q --no-verify $remote '+HEAD:refs/local-offload/working/HEAD'
+            if ($push.Code -ne 0) { Write-Host "push 到推理端失败：$($push.Text)"; return 1 }
+        }
+        $fetch = Invoke-ProjectGit $repo fetch -q --no-tags $remote "+$($ReasoningHead):refs/local-offload/reasoning/HEAD"
+        if ($fetch.Code -ne 0) {
+            # Servers that refuse fetching a bare SHA: take their HEAD instead.
+            $fetch = Invoke-ProjectGit $repo fetch -q --no-tags $remote '+HEAD:refs/local-offload/reasoning/HEAD'
+        }
+        if ($fetch.Code -ne 0) { Write-Host "从推理端 fetch 失败：$($fetch.Text)"; return 1 }
+        $state.EXCHANGED = '1'
+    }
+    foreach ($key in $state.Keys) { Write-Host "$key=$($state[$key])" }
+    return 0
+}
+
+function Invoke-GitAdopt {
+    param($Config)
+    if (-not $Sha) { Write-Host 'git-adopt 需要 -Sha <40 位提交号>'; return 1 }
+    if (-not (Test-ProjectRepo $Config)) { return 1 }
+    $repo = $Config.workingProjectPath
+    if ((Invoke-ProjectGit $repo cat-file -e "$Sha^{commit}").Code -ne 0) {
+        Write-Host "工作端仓库里没有提交 $Sha（先运行 git-state 交换提交）"; return 1
+    }
+    if ((Invoke-ProjectGit $repo diff --cached --quiet).Code -ne 0) {
+        Write-Host '工作端仓库有已暂存（staged）的改动；对齐会清空暂存区，所以没有动。请先提交或取消暂存。'
+        return 3
+    }
+    $message = 'local-offload: align with the reasoning side'
+    if ($Branch) {
+        $current = Invoke-ProjectGit $repo rev-parse -q --verify "refs/heads/$Branch"
+        if ($current.Code -eq 0 -and $current.Text -ne $Sha -and
+            (Invoke-ProjectGit $repo merge-base --is-ancestor $current.Text $Sha).Code -ne 0) {
+            Write-Host "工作端分支 $Branch 在 $($current.Text)，不是 $Sha 的祖先：不是快进，没有动。"
+            return 2
+        }
+        $steps = @(
+            @('update-ref', '-m', $message, "refs/heads/$Branch", $Sha),
+            @('symbolic-ref', '-m', $message, 'HEAD', "refs/heads/$Branch"))
+    } else {
+        $steps = @(, @('update-ref', '-m', $message, '--no-deref', 'HEAD', $Sha))
+    }
+    foreach ($step in $steps + @(, @('reset', '-q'))) {
+        $result = Invoke-ProjectGit $repo @step
+        if ($result.Code -ne 0) { Write-Host "git $($step -join ' ') 失败：$($result.Text)"; return 1 }
+    }
+    $label = if ($Branch) { $Branch } else { '(detached)' }
+    Write-Host "工作端仓库已对齐：$label @ $($Sha.Substring(0, 12))（工作区文件未改动）"
+    return 0
+}
+
+function Invoke-GitEol {
+    param($Config)
+    if (-not (Test-ProjectRepo $Config)) { return 1 }
+    $repo = $Config.workingProjectPath
+    $set = Invoke-ProjectGit $repo config core.autocrlf input
+    if ($set.Code -ne 0) { Write-Host "设置失败：$($set.Text)"; return 1 }
+    [void](Invoke-ProjectGit $repo update-index -q --refresh)
+    Write-Host "core.autocrlf=input：$repo"
+    return 0
+}
+
+# Before a project task: warn when the reasoning side's HEAD (passed by work-task.sh) differs.
+function Write-GitHeadWarning {
+    param($Config)
+    if (-not $ReasoningHead) { return }
+    $head = Invoke-ProjectGit $Config.workingProjectPath rev-parse -q --verify HEAD
+    if ($head.Code -eq 0 -and $head.Text -ne $ReasoningHead) {
+        Write-Host "[local-offload] 两端 git HEAD 不同：工作端 $($head.Text.Substring(0, 12))，推理端 $($ReasoningHead.Substring(0, 12))。运行 reasoning/git-align.sh 对齐。"
+    }
+}
+
 function Update-SelfCheckout {
     $repo = Split-Path -Parent $PSScriptRoot
     $dirty = @(& git -C $repo status --porcelain 2>&1)
@@ -485,7 +617,7 @@ function Invoke-NamedTask {
     $definition = Get-TaskDefinition -Config $Config -Name $Name
     if (-not $definition -or [string]::IsNullOrWhiteSpace($definition.command)) {
         Write-Host "未知任务：$Name"
-        Write-Host '内置任务：chrome-start, chrome-restart, chrome-status, chrome-gpu, dev-start, dev-stop, dev-logs, sync-status, sync-resume, sync-flush, host-repair, self-update'
+        Write-Host '内置任务：chrome-start, chrome-restart, chrome-status, chrome-gpu, dev-start, dev-stop, dev-logs, sync-status, sync-resume, sync-flush, host-repair, self-update, git-state, git-adopt, git-eol'
         $names = @($Config.tasks.PSObject.Properties.Name)
         if ($names.Count -gt 0) { Write-Host "配置任务：$($names -join ', ')" }
         Write-Host '临时命令：-CommandBase64 <base64>'
@@ -519,6 +651,7 @@ try {
         $command = [System.Text.Encoding]::UTF8.GetString($bytes)
         if ([string]::IsNullOrWhiteSpace($command)) { throw '解码后的命令为空。' }
         if (-not $NoFlush) { [void](Invoke-SyncFlush -Config $config) }
+        Write-GitHeadWarning -Config $config
         exit (Invoke-ChildCommand -Command $command -WorkingDirectory $config.workingProjectPath)
     }
 
@@ -536,7 +669,13 @@ try {
         'sync-flush' { exit (Invoke-SyncFlush -Config $config -Verbose) }
         'self-update' { exit (Update-SelfCheckout) }
         { $_ -in 'host-repair', 'chrome-task-repair' } { exit (Invoke-HostRepair) }
-        default { exit (Invoke-NamedTask -Name $Task -Config $config) }
+        'git-state' { exit (Invoke-GitState -Config $config) }
+        'git-adopt' { exit (Invoke-GitAdopt -Config $config) }
+        'git-eol' { exit (Invoke-GitEol -Config $config) }
+        default {
+            Write-GitHeadWarning -Config $config
+            exit (Invoke-NamedTask -Name $Task -Config $config)
+        }
     }
 } catch {
     Write-Host "错误：$($_.Exception.Message)"

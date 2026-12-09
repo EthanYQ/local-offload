@@ -79,16 +79,17 @@ refresh_paired_cache() {
   fi
 }
 
-# Whether $NAME is already a project's name. project-lookup's NAME_TAKEN covers the folder
-# name; a --name that differs is checked against the project list.
+# Whether $NAME is already a project's name: 0 taken, 1 free, 2 the project list could not
+# be read. project-lookup's NAME_TAKEN covers the folder name; a --name that differs is
+# checked against the project list. Names compare case-insensitively, as on the working side.
 name_taken() {
   if [[ "$NAME" == "$(basename "$DIR")" ]]; then
     [[ "${KV[NAME_TAKEN]:-}" == 1 ]]
     return
   fi
   local out
-  out="$("$WORK" projects 2>/dev/null | tr -d '\r')" || die "could not list the paired projects on the working side."
-  awk -F'\t' -v name="$NAME" '$1 == "PROJECT=" name { found = 1 } END { exit !found }' <<<"$out"
+  out="$("$WORK" projects 2>/dev/null | tr -d '\r')" || return 2
+  awk -F'\t' -v name="$NAME" 'tolower($1) == tolower("PROJECT=" name) { found = 1 } END { exit !found }' <<<"$out"
 }
 
 lookup() {
@@ -122,7 +123,7 @@ pair_with() {
     exit 2
   elif ((code != 0)); then
     [[ -n "${KV[MOVED_TO]:-}" ]] && warn "the folder's old contents are in ${KV[MOVED_TO]:-}"
-    [[ -n "${KV[ERROR]:-}" ]] || die "could not prepare $target: project-prepare exit $code. An older working side lacks this task: run $WORK self-update, then reasoning/probe.sh."
+    [[ -n "${KV[ERROR]:-}" ]] || die "could not prepare $target: project-prepare exit $code. The working side may lack this task (an older version): run $WORK self-update, then reasoning/probe.sh."
     die "could not prepare $target: ${KV[ERROR]:-}"
   fi
   target="${KV[PREPARED]:-$target}"
@@ -188,7 +189,9 @@ if [[ "$MODE" == status ]]; then
   fi
   describe_candidate
   [[ -n "${KV[USED_BY]:-}" ]] && warn "that folder is already paired with project ${KV[USED_BY]:-}"
-  name_taken && warn "the name $NAME is taken by another project: pass --name"
+  taken=0; name_taken || taken=$?
+  ((taken == 0)) && warn "the name $NAME is taken by another project: pass --name"
+  ((taken == 2)) && warn "could not list the paired projects to check the name $NAME"
   if [[ "${KV[EXISTS]:-}" == 1 && "${KV[EMPTY]:-}" != 1 ]]; then
     warn "not paired; a working-side folder of the same name holds files."
     info "pairing moves it aside to a backup folder ($TARGET.local-offload-bak-<yyyyMMdd-HHmmss>)"
@@ -202,5 +205,7 @@ fi
 
 [[ -n "$TARGET" ]] || die "no working-side dev folder configured: pass --with '<working-side path>'."
 [[ -z "${KV[USED_BY]:-}" ]] || { err "$TARGET is already paired with project ${KV[USED_BY]:-}."; exit 2; }
-! name_taken || { err "the name $NAME is taken by another project: pass --name <name>."; exit 2; }
+taken=0; name_taken || taken=$?
+((taken != 0)) || { err "the name $NAME is taken by another project: pass --name <name>."; exit 2; }
+((taken != 2)) || die "could not list the paired projects on the working side to check the name $NAME."
 pair_with "$TARGET"

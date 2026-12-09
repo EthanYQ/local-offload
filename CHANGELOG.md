@@ -17,7 +17,7 @@ side** is the host where Claude Code runs (Linux).
 
 ### Fixed
 
-- `pair.sh --name <name>` checks that name, not the folder name, against the paired projects before anything moves. A taken name exits 2; a taken folder name with a free `--name` pairs.
+- `pair.sh --name <name>` checks that name (case-insensitively), not the folder name, against the paired projects before anything moves. A taken name exits 2; a taken folder name with a free `--name` pairs.
 - `pair.sh` names the retry command when the first sync fails for a reason other than conflicts.
 - `pair.sh` suggests `self-update` and `probe.sh` when the working side does not know `project-prepare`.
 

@@ -12,7 +12,7 @@
 | Chrome CDP | 页面渲染、WebGL、自动化调试 | 使用日常 Chrome 的 profile |
 | `run-task.ps1` | 推理端调用工作端功能的统一入口 | 自定义协议 |
 | `reasoning/work-task.sh` | 封装 `ssh working-side … run-task.ps1`：临时命令以 Base64 传输，并附带调用方所在的项目目录 | 在推理端执行构建 |
-| `reasoning/pair.sh` | 将推理端项目目录与工作端目录配对：克隆、对齐文件、登记、创建会话 | 覆盖任一端未提交的改动 |
+| `reasoning/pair.sh` | 将推理端项目目录与工作端目录配对：准备空的工作端目录（原内容移到备份目录）、登记、创建会话 | 删除任何一端的内容 |
 | `chrome-devtools-mcp` | 推理端 Claude Code 通过 `--browserUrl http://127.0.0.1:9222` 控制工作端的 Chrome | 在推理端下载或启动浏览器 |
 | `SKILL.md` | 约束推理端 Claude Code：禁止在推理端运行重负载，规定编辑→同步→验证流程 | 部署步骤 |
 

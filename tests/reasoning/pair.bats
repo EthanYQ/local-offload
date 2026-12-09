@@ -289,3 +289,30 @@ prepare_moved() {
   [ "$status" -eq 1 ]
   [[ "$output" == *"work-task.sh --project my-app sync-create -SyncMode two-way-safe"* ]]
 }
+
+@test "--name compares case-insensitively: My-App with my-app taken exits 2 before prepare" {
+  answer project-lookup $'PAIRED=\r\nCANDIDATE=D:\\dev\\my-app\r\nEXISTS=0\r\nNAME_TAKEN=0\r'
+  local dir="$BATS_TEST_TMPDIR/dev/elsewhere"
+  mkdir -p "$dir"
+  cd "$dir"
+  run "$PAIR" --clone --name My-App
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"the name My-App is taken"* ]]
+  [ "$(grep -c project-prepare "$WORK_LOG")" -eq 0 ]
+}
+
+@test "--status --name: a failed projects call warns and keeps exit 10 or 11; pairing dies" {
+  answer projects "" 255
+  lookup_not_empty
+  cd "$PROJECT"
+  run "$PAIR" --status --name fresh
+  [ "$status" -eq 10 ]
+  [[ "$output" == *"[WARN]"*"could not list the paired projects"* ]]
+  answer project-lookup $'PAIRED=\r\nCANDIDATE=D:\\dev\\my-app\r\nEXISTS=0\r'
+  run "$PAIR" --status --name fresh
+  [ "$status" -eq 11 ]
+  run "$PAIR" --clone --name fresh
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"could not list the paired projects"* ]]
+  [ "$(grep -c project-prepare "$WORK_LOG")" -eq 0 ]
+}

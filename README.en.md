@@ -53,13 +53,7 @@ In Claude Code on the working side, enter: **"Use the local-offload skill to dep
 
 The user only has to confirm the UAC prompt, enter the reasoning side's password once if there is no key, and log in to Claude Code on the reasoning side the first time.
 
-An existing working-side checkout does not need a new clone; a directory junction is enough (no administrator rights needed):
-
-```powershell
-New-Item -ItemType Junction -Path $env:USERPROFILE\.claude\skills\local-offload -Target <checkout>
-```
-
-The junction is needed only when Claude Code on the working side deploys or repairs the bridge; day-to-day, the scripts run from the checkout.
+The working side's skill must be installed at `%USERPROFILE%\.claude\skills\local-offload`, and the bridge runs from there: the scheduled task, the desktop shortcut and `WORK_RUN_TASK` in the reasoning side's `reasoning.env` all point to it. Clones elsewhere (such as a checkout for developing this skill) do not run the bridge. When the bridge runs from another folder, `probe.ps1` (`skill`) and `probe.sh` (`working-skill`) warn; see "Moving the working-side checkout" to migrate.
 
 ### Option 2: manual deployment
 
@@ -170,7 +164,20 @@ Both sides must run the same revision (the reasoning-side scripts call `run-task
 
 ### Moving the working-side checkout
 
-The scheduled task, the desktop shortcut and `WORK_RUN_TASK` in the reasoning side's `reasoning.env` all point into the working-side checkout. After moving it, run `run-task.ps1 -Task host-repair` (updates the scheduled task and the shortcut) and update `WORK_RUN_TASK`. Project folders can move: `project-remove`, then `pair.sh --with <new path>` on the reasoning side.
+The scheduled task, the desktop shortcut and `WORK_RUN_TASK` in the reasoning side's `reasoning.env` all point to the checkout that runs the bridge, which should be `%USERPROFILE%\.claude\skills\local-offload`. When the bridge runs from another folder, migrate on the working side:
+
+```powershell
+$skill = "$env:USERPROFILE\.claude\skills\local-offload"
+git clone <repository URL> $skill                                     # skip if installed
+Copy-Item <old checkout>\working\config.local.json $skill\working\
+pwsh -NoProfile -File <old checkout>\working\stop-bridge.ps1          # stops the tunnels, pauses sync
+pwsh -NoProfile -File $skill\working\run-task.ps1 -Task host-repair    # scheduled task and shortcut -> new checkout
+pwsh -NoProfile -File $skill\working\handoff.ps1 -Format env           # prints the new WORK_RUN_TASK
+```
+
+Then start the bridge from the desktop shortcut and update `WORK_RUN_TASK` in `~/.config/local-offload/reasoning.env` on the reasoning side. Extensions, machine notes and Mutagen sessions live outside the checkout and need no migration. The old checkout no longer runs the bridge; delete it or keep it for development only.
+
+Project folders can move: `project-remove`, then `pair.sh --with <new path>` on the reasoning side.
 
 ## User files
 

@@ -98,7 +98,24 @@ if ((tunnel)) && [[ -n "${WORK_RUN_TASK:-}" ]] && grep -qxF "# >>> local-offload
   ssh_opts=()
   [[ "${SSH_CONFIG:-$HOME/.ssh/config}" == "$HOME/.ssh/config" ]] || ssh_opts=(-F "$SSH_CONFIG")
   # It runs in the working-side project directory, so plain `git` reads the project repo.
-  b64="$(printf "git -C '%s' rev-parse --short HEAD 2>\$null; \"PROJ_HEAD=\$(git rev-parse -q --verify HEAD 2>\$null)\"; \"PROJ_EOL=\$(git config --get core.autocrlf 2>\$null)\"; 'run-task-ok'" "${WORK_RUN_TASK%\\*\\run-task.ps1}" | base64 -w0)"
+  # It also reports whether that checkout is the installed skill (%USERPROFILE%\.claude\skills\local-offload).
+  checkout="${WORK_RUN_TASK%\\*\\run-task.ps1}"
+  ps="$(cat <<'PS'
+git -C '@CHECKOUT@' rev-parse --short HEAD 2>$null
+"PROJ_HEAD=$(git rev-parse -q --verify HEAD 2>$null)"
+"PROJ_EOL=$(git config --get core.autocrlf 2>$null)"
+$skill = Join-Path $HOME '.claude\skills\local-offload'
+$item = Get-Item -LiteralPath $skill -ErrorAction Ignore
+"SKILL_HOME=$skill"
+if (-not $item -or -not (Test-Path -LiteralPath (Join-Path $skill 'SKILL.md'))) { 'SKILL_SAME=missing' }
+else {
+    $resolved = if ($item.Target) { [string]@($item.Target)[0] } else { $skill }
+    "SKILL_SAME=$([IO.Path]::GetFullPath($resolved).TrimEnd('\') -ieq [IO.Path]::GetFullPath('@CHECKOUT@').TrimEnd('\'))"
+}
+'run-task-ok'
+PS
+)"
+  b64="$(printf '%s' "${ps//@CHECKOUT@/$checkout}" | base64 -w0)"
   path_args=()
   [[ -n "$PROJECT_DIR" ]] && path_args=(-ReasoningPathB64 "$(b64url "$PROJECT_DIR")")
   out="$(timeout 30 ssh "${ssh_opts[@]}" -n "$WORK_ALIAS" "$(work_run_task_cmdline -CommandBase64 "$b64" -NoFlush "${path_args[@]}")" 2>&1 | tr -d '\r')"
@@ -109,6 +126,12 @@ if ((tunnel)) && [[ -n "${WORK_RUN_TASK:-}" ]] && grep -qxF "# >>> local-offload
     if [[ -z "$work_rev" ]]; then add versions warn "working-side checkout revision unknown (not a git checkout?)"
     elif [[ "$work_rev" == "$my_rev" ]]; then add versions ok "both sides at $my_rev"
     else add versions warn "reasoning side at $my_rev, working side at $work_rev" "git pull --ff-only on the side that is behind"; fi
+    skill_home="$(sed -n 's/^SKILL_HOME=//p' <<<"$out" | head -1)"
+    case "$(sed -n 's/^SKILL_SAME=//p' <<<"$out" | head -1)" in
+      True) add working-skill ok "the bridge runs from the installed skill $skill_home" ;;
+      False) add working-skill warn "the bridge runs from $checkout, not from the installed skill $skill_home" "on the working side: README 'Moving the working-side checkout'" ;;
+      missing) add working-skill warn "skill not installed at $skill_home on the working side; the bridge runs from $checkout" "on the working side: git clone <repo-url> into it, then README 'Moving the working-side checkout'" ;;
+    esac
     # The project's two git repositories (Mutagen syncs files, not .git).
     proj_head="$(sed -n 's/^PROJ_HEAD=//p' <<<"$out" | head -1)"
     proj_eol="$(sed -n 's/^PROJ_EOL=//p' <<<"$out" | head -1)"

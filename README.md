@@ -53,13 +53,7 @@ git clone git@github.com:EthanYQ/local-offload.git $env:USERPROFILE\.claude\skil
 
 需要用户完成的操作：确认 UAC；没有密钥时输入一次推理端密码；首次在推理端登录 Claude Code。
 
-已有工作端副本时无需重新克隆，创建目录联接即可（无需管理员权限）：
-
-```powershell
-New-Item -ItemType Junction -Path $env:USERPROFILE\.claude\skills\local-offload -Target <工作副本>
-```
-
-该联接仅在由工作端的 Claude Code 部署或修复桥接时需要；日常运行直接使用工作副本中的脚本。
+工作端的 skill 必须安装在 `%USERPROFILE%\.claude\skills\local-offload`，桥接从该目录运行：计划任务、桌面快捷方式和推理端 `reasoning.env` 中的 `WORK_RUN_TASK` 都指向它。其他位置的克隆（如用于开发本 skill 的副本）不运行桥接。桥接不是从该目录运行时，`probe.ps1`（`skill`）和 `probe.sh`（`working-skill`）给出警告；迁移步骤见“移动工作副本”。
 
 ### 方式二：手动部署
 
@@ -170,7 +164,20 @@ reasoning/work-task.sh self-update                     # 工作端副本（有�
 
 ### 移动工作副本
 
-计划任务、桌面快捷方式和推理端 `reasoning.env` 中的 `WORK_RUN_TASK` 都指向工作端副本。移动副本后，运行 `run-task.ps1 -Task host-repair`（更新计划任务和快捷方式），并修改 `WORK_RUN_TASK`。项目目录可以移动：先 `project-remove`，再在推理端运行 `pair.sh --with <新路径>`。
+计划任务、桌面快捷方式和推理端 `reasoning.env` 中的 `WORK_RUN_TASK` 都指向运行桥接的工作端副本，该副本应为 `%USERPROFILE%\.claude\skills\local-offload`。桥接从其他目录运行时，在工作端按以下步骤迁移：
+
+```powershell
+$skill = "$env:USERPROFILE\.claude\skills\local-offload"
+git clone <仓库地址> $skill                                          # 已安装则跳过
+Copy-Item <旧副本>\working\config.local.json $skill\working\
+pwsh -NoProfile -File <旧副本>\working\stop-bridge.ps1               # 停止隧道、扩展隧道，暂停同步
+pwsh -NoProfile -File $skill\working\run-task.ps1 -Task host-repair   # 计划任务和桌面快捷方式指向新副本
+pwsh -NoProfile -File $skill\working\handoff.ps1 -Format env          # 输出新的 WORK_RUN_TASK
+```
+
+然后双击桌面快捷方式启动桥接，并在推理端 `~/.config/local-offload/reasoning.env` 中更新 `WORK_RUN_TASK`。扩展、本机笔记和 Mutagen 会话不在副本中，无需迁移。旧副本此后不再运行桥接，可删除或仅作开发用途。
+
+项目目录可以移动：先 `project-remove`，再在推理端运行 `pair.sh --with <新路径>`。
 
 ## 用户文件
 

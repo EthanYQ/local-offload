@@ -124,15 +124,11 @@ pwsh -NoProfile -File .\working\handoff.ps1 -Format args        # reasoning/setu
 
 `probe.ps1` 不做任何修改，每个失败项附带修复命令；`-Json` 输出机器可读结果。
 
-## 6. 在工作端安装 skill（可选）
+## 6. skill 的安装位置
 
-工作端的 Claude Code 只在部署或修复桥接时需要加载本 skill。加载的必须是计划任务所用的同一个工作副本：克隆到 `%USERPROFILE%\.claude\skills\local-offload`，或为已有副本创建目录联接：
+工作端的 skill 必须安装在 `%USERPROFILE%\.claude\skills\local-offload`，桥接从该目录运行：计划任务、桌面快捷方式和推理端 `reasoning.env` 中的 `WORK_RUN_TASK` 都指向它，工作端的 Claude Code 也从这里加载本 skill。其他位置的克隆（如用于开发本 skill 的副本）不运行桥接，也不保存 `config.local.json`。
 
-```powershell
-New-Item -ItemType Junction -Path $env:USERPROFILE\.claude\skills\local-offload -Target <工作副本>
-```
-
-移动工作副本后，运行 `pwsh -NoProfile -File .\working\run-task.ps1 -Task host-repair`（或在推理端运行 `reasoning/work-task.sh host-repair`）更新计划任务和桌面快捷方式，并修改推理端 `reasoning.env` 中的 `WORK_RUN_TASK`。`probe.ps1` 的 `schtask` 检查会提示路径不一致。
+桥接从其他目录运行时，`probe.ps1` 的 `skill` 检查和推理端 `probe.sh` 的 `working-skill` 检查给出警告。迁移步骤见 README 的“移动工作副本”。
 
 ## 7. 安全软件
 

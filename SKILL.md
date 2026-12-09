@@ -41,7 +41,7 @@ outside the repository; skill updates do not affect them.
 
 | What | Working side | Reasoning side |
 | --- | --- | --- |
-| Settings | `working/config.local.json` (git-ignored; template `working/config.example.json`) | `~/.config/local-offload/reasoning.env` |
+| Settings | `working/config.local.json` in the installed skill, `%USERPROFILE%\.claude\skills\local-offload` (git-ignored; template `working/config.example.json`) | `~/.config/local-offload/reasoning.env` |
 | Extensions | `%USERPROFILE%\.local-offload\extensions\` (templates: `examples/extensions/`) | none |
 | Machine notes | `%USERPROFILE%\.local-offload\notes.md` | `~/.config/local-offload/notes.md` |
 | Developer notes | `%USERPROFILE%\.local-offload\dev-notes.md` | `~/.config/local-offload/dev-notes.md` |
@@ -265,6 +265,7 @@ $WORK ext-start -Extension <name>   # forwards up; starts a headless tool; exit 
 | User reports windows losing focus | `$WORK host-repair` (an outdated scheduled task flashes a console). Never use `bringToFront`. |
 | `probe.sh` warns `versions` (working-side checkout behind this one) | `$WORK self-update` (fast-forward only; exit 2 = the working side has uncommitted changes: tell the user, never overwrite them). If the working side is *ahead*, `git pull --ff-only` here instead. |
 | Edited file not visible on the working side after `$WORK sync-flush` | `$WORK sync-status`. Exit 1 (paused/erroring): `$WORK sync-resume`. Exit 2 (conflicts): show the user the conflicting paths and ask which side wins. No session at all: `$WORK sync-create`. |
+| `probe.sh` warns `working-skill` (the working side runs the bridge from a folder other than `%USERPROFILE%\.claude\skills\local-offload`) | Tell the user; the move needs them to restart the bridge. Steps: README "Moving the working-side checkout". Never treat another clone (a development checkout) as the install. |
 | `probe.sh` warns `git` (project repositories differ) | `reasoning/git-align.sh`. Exit 2: show the user its message and ask. |
 | `$WORK` exits 4 and prints `UNPAIRED=<folder>` | This folder is in no paired project: `pair.sh --status` there and follow "Projects" above, or `--project <name>`. |
 | A task dies at once with nothing in its log, `$WORK` returns 255 while `probe.sh` finds the tunnel up, or the user reports a security-software alert | Security software on the working side may be blocking the bridge. Check the working side's machine notes, then give the user the allowlist in [docs/setup-working-side.md](docs/setup-working-side.md#7-安全软件) (section 7) and record the outcome in those notes. Never disable the product or change its settings yourself. |

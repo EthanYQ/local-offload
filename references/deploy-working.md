@@ -6,7 +6,10 @@ run) from whatever state they are in to a verified bridge, then hand the user on
 for Claude Code on the reasoning side. Run it as a workflow, not a conversation. Call the
 two machines by these names when you talk to the user, never "local" and "remote".
 
-`$SKILL` below is the directory this file's SKILL.md was loaded from. Run every script as
+`$SKILL` below is the directory this file's SKILL.md was loaded from. It must be the
+installed skill, `%USERPROFILE%\.claude\skills\local-offload`: the bridge runs from
+there. If it is any other clone (a development checkout, a test copy), deploy nothing from
+it: tell the user to install the skill there first. Run every script as
 `pwsh -NoProfile -File "$SKILL/working/<script>.ps1" …` (from Git Bash or PowerShell alike).
 Read human-facing details in `$SKILL/docs/setup-working-side.md` only if a step fails in a way
 this file does not cover.
@@ -149,9 +152,9 @@ lists what is still missing. Drop `-Install` when nothing is missing. `-DesktopS
 puts a "local-offload bridge" shortcut to `working\start-bridge.cmd` on the desktop: the one
 thing the user does after a reboot.
 
-Then the skill itself on this machine (`skill` check): Claude Code here must load the same
-checkout the scheduled task runs. If `$SKILL` is not that checkout, follow the probe's fix
-(a junction, no admin needed).
+Then the `skill` check: the bridge must run from the installed skill (see `$SKILL` above).
+If it warns that an existing bridge runs from another folder, move it with README "Moving
+the working-side checkout"; the user restarts the bridge from the desktop shortcut.
 
 Security software: if the machine runs endpoint security beyond Windows Defender, give the
 user the allowlist in `$SKILL/docs/setup-working-side.md` (section 7) now, before the

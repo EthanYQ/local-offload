@@ -95,15 +95,20 @@ if (-not $task) {
     }
 }
 
+# The bridge runs from the installed skill, %USERPROFILE%\.claude\skills\local-offload. A
+# checkout anywhere else (a development clone) must not run it: two copies with their own
+# config.local.json and .state\ drift apart.
 $skillLink = Join-Path $env:USERPROFILE '.claude\skills\local-offload'
+$moveFix = "move the bridge there: README 'Moving the working-side checkout'"
 if (Test-Path -LiteralPath (Join-Path $skillLink 'SKILL.md')) {
     $target = (Get-Item -LiteralPath $skillLink).Target
     $resolved = if ($target) { [string]@($target)[0] } else { $skillLink }
     $same = [System.IO.Path]::GetFullPath($resolved).TrimEnd('\') -ieq [System.IO.Path]::GetFullPath($repo).TrimEnd('\')
-    if ($same) { Add-Result 'skill' 'ok' "$skillLink -> $repo" }
-    else { Add-Result 'skill' 'warn' "$skillLink is a different copy than $repo" "keep one copy: Remove-Item '$skillLink' -Recurse; New-Item -ItemType Junction -Path '$skillLink' -Target '$repo'" }
+    if ($same) { Add-Result 'skill' 'ok' "bridge runs from the installed skill $skillLink" }
+    else { Add-Result 'skill' 'warn' "this checkout ($repo) is not the installed skill ($skillLink)" "$moveFix" }
 } else {
-    Add-Result 'skill' 'info' "not installed for Claude Code on the working side (optional: only lets Claude Code here deploy or repair the bridge; add it with New-Item -ItemType Junction -Path '$skillLink' -Target '$repo')"
+    $origin = (& git -C $repo remote get-url origin 2>$null)
+    Add-Result 'skill' 'warn' "skill not installed at $skillLink; the bridge runs from $repo" "git clone $(if ($origin) { $origin } else { '<repository URL>' }) '$skillLink', then $moveFix"
 }
 
 # ---------------------------------------------------------------- config + bridge

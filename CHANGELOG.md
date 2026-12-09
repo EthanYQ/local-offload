@@ -4,6 +4,26 @@ Notable changes, newest first. Each entry lists what changed and the steps an ex
 install needs. The **working side** is the user's workstation (Windows); the **reasoning
 side** is the host where Claude Code runs (Linux).
 
+## Standard install location on the working side — 2026-12-09
+
+### Changed
+
+- The working side's skill must be installed at `%USERPROFILE%\.claude\skills\local-offload`,
+  and the bridge runs from there. Clones elsewhere, such as a checkout for developing the
+  skill, do not run the bridge. The directory-junction install is no longer documented.
+- `probe.ps1`: the `skill` check is a warning again when the skill is not installed there
+  or the bridge runs from another checkout. Its fix points to the migration steps.
+
+### Added
+
+- `probe.sh`: `working-skill` check, the same warning seen from the reasoning side.
+- README "Moving the working-side checkout": step-by-step migration of a running bridge.
+
+### Upgrade
+
+`reasoning/work-task.sh self-update`, then `reasoning/probe.sh`. If `working-skill` warns,
+follow README "Moving the working-side checkout" on the working side.
+
 ## User files: machine notes and developer notes — 2026-12-09
 
 ### Added

@@ -100,6 +100,8 @@ reasoning/probe.sh                                       # 推理端
 
 开机或重新登录后，在工作端双击桌面上的 **local-offload bridge** 启动器（指向 `working\start-bridge.cmd`，部署时创建，也可用 `setup-host.ps1 -DesktopShortcut` 创建）。它启动同步和隧道；成功后窗口自动关闭，失败时保留窗口并显示原因。重复运行是安全的。停止桥接时双击 **local-offload bridge (stop)**（指向 `working\stop-bridge.cmd`，与启动器一同创建）。
 
+桥接也可以在空闲时自动停止：在 `config.local.json` 中设置 `tunnelIdleHours`（或 `init-config.ps1 -TunnelIdleHours <小时>`），连续该时长没有推理端 SSH 会话和 CDP 连接时，隧道关闭、同步暂停。默认 `0` 表示不自动停止。原因记录在 `working/.state/watchdog.log`；双击启动器即可重新打开。详见 [docs/setup-working-side.md](docs/setup-working-side.md#4-启动与停止)。
+
 只有工作端能建立隧道，隧道是推理端访问工作端的唯一通道。隧道建立后，其余维护（Chrome 启动与重启、Vite 启停、Mutagen 恢复）由推理端的 Claude Code 完成；隧道断开时，它会提示用户重新运行快捷方式。这些操作都在后台执行，不打开窗口、不抢占焦点；调试 Chrome 被其他窗口遮挡时仍正常渲染。
 
 ### 多个项目
@@ -218,7 +220,8 @@ skill 仓库只包含对所有安装都成立的内容：行为、默认值和�
 - 隧道只绑定推理端的 `127.0.0.1`，不暴露公网端口；工作端默认不开放 22 端口入站。
 - 调试 Chrome 使用独立的 `--user-data-dir`；`chrome-restart` 和 `-StopChrome` 只结束该 profile 的进程。
 - 机器相关信息不纳入仓库：配置、扩展和笔记见[用户文件](#用户文件)；运行状态和日志（`working/.state/`、`working/*.log`）已被 git 忽略。
-- 推理端通过 SSH 以用户的 Windows 账户执行命令；该账户是管理员时，会话同样具有管理员权限。能登录推理端并读取其 SSH 私钥的人即可控制工作端。请保护推理端账户，不使用时运行 `stop-bridge.cmd` 断开隧道。
+- 推理端通过 SSH 以用户的 Windows 账户执行命令；该账户是管理员时，会话同样具有管理员权限。能登录推理端并读取其 SSH 私钥的人即可控制工作端。请保护推理端账户，不使用时运行 `stop-bridge.cmd` 断开隧道，或设置 `tunnelIdleHours` 让桥接在空闲时自动停止。
+- 工作端授权推理端公钥时加上 `restrict`：该密钥不能转发端口或 agent，也不能分配 pty。
 
 ## 卸载
 

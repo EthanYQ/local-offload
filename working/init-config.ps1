@@ -41,6 +41,7 @@ param(
     [ValidateRange(1, 65535)][int]$DevServerPort,
     [string]$ChromePath,
     [string]$ChromeProfileDir,
+    [ValidateRange(0, 8760)][int]$TunnelIdleHours,
     [string]$ConfigPath
 )
 
@@ -143,6 +144,7 @@ try {
         DevServerPort     = 'devServerPort'
         ChromePath        = 'chromePath'
         ChromeProfileDir  = 'chromeProfileDir'
+        TunnelIdleHours   = 'tunnelIdleHours'
     }
     foreach ($parameter in $map.Keys) {
         if ($PSBoundParameters.ContainsKey($parameter)) {
@@ -170,6 +172,7 @@ try {
         Write-Host ("project          : {0}  {1} <-> {2}" -f $project.name, $project.reasoningPath, $project.workingPath)
     }
     Write-Host ("ports            : ssh {0}, cdp {1}, dev {2}" -f $config.sshReversePort, $config.cdpPort, $config.globalDevServerPort)
+    Write-Host ("tunnelIdleHours  : {0}" -f $(if ($config.tunnelIdleHours -gt 0) { $config.tunnelIdleHours } else { '0 (off)' }))
 
     $missing = New-Object System.Collections.Generic.List[string]
     if (-not $config.reasoningHost) { $missing.Add('reasoningHost') }

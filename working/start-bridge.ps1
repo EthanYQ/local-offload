@@ -1,7 +1,7 @@
 #Requires -Version 7.0
 <#
 .SYNOPSIS
-    启动 LocalOffload 桥接：每个已配对项目一个 Mutagen 双向同步会话 + 保活 SSH 反向隧道（22/9222）。
+    启动 LocalOffload 桥接：每个已配对项目一个 Mutagen 双向同步会话 + 保活 SSH 反向隧道（22/9222）；tunnelIdleHours 大于 0 时另启空闲看门狗（bridge-watchdog.ps1）。
 
 .EXAMPLE
     pwsh -NoProfile -File .\working\start-bridge.ps1
@@ -137,6 +137,41 @@ function Test-RemoteTunnel {
     return $false
 }
 
+# Start bridge-watchdog.ps1 in the background when tunnelIdleHours is above 0 (or the test
+# override LOCAL_OFFLOAD_IDLE_MINUTES is set); stop a running one when the setting is 0.
+function Start-BridgeWatchdog {
+    param([Parameter(Mandatory)]$Config)
+    $enabled = $Config.tunnelIdleHours -gt 0 -or [bool]$env:LOCAL_OFFLOAD_IDLE_MINUTES
+    $running = Get-BridgeWatchdog
+    if (-not $enabled) {
+        if ($running -and (Stop-BridgeWatchdog)) { Write-Host 'tunnelIdleHours 为 0：已停止空闲看门狗。' }
+        return
+    }
+    if ($running) {
+        Write-Host "空闲看门狗已在运行（PID $($running.Id)）。"
+        return
+    }
+    $watchdogPath = Join-Path (Get-LocalOffloadDir) 'bridge-watchdog.ps1'
+    $command = "& '$($watchdogPath.Replace("'", "''"))' -ConfigPath '$($Config.configPath.Replace("'", "''"))'"
+    # The detached process does not inherit this one's environment: pass the test overrides on.
+    foreach ($name in 'LOCAL_OFFLOAD_IDLE_MINUTES', 'LOCAL_OFFLOAD_WATCHDOG_DRYRUN') {
+        $value = [Environment]::GetEnvironmentVariable($name)
+        if ($value) { $command = "`$env:$name = '$($value.Replace("'", "''"))'; $command" }
+    }
+    $logPath = Join-Path (Get-StateDirectory) 'watchdog.out.log'
+    $processId = Start-DetachedCommand -Name 'watchdog' -Command $command -WorkingDirectory (Get-LocalOffloadDir) -LogPath $logPath
+    if (-not $processId) {
+        Write-Host '警告：空闲看门狗未能启动；隧道不会自动关闭。' -ForegroundColor Yellow
+        return
+    }
+    Write-StateJson -Name 'watchdog.json' -Value ([pscustomobject]@{
+            pid       = $processId
+            startedAt = (Get-Date).ToString('o')
+        }) | Out-Null
+    $limit = if ($env:LOCAL_OFFLOAD_IDLE_MINUTES) { "$($env:LOCAL_OFFLOAD_IDLE_MINUTES) 分钟" } else { "$($Config.tunnelIdleHours) 小时" }
+    Write-Host "空闲看门狗已启动（PID $processId）：连续 ${limit}没有推理端 SSH 会话和 CDP 连接时停止桥接。"
+}
+
 function Enable-DebugChrome {
     param([Parameter(Mandatory)]$Config)
     $version = Get-CdpVersion -Port $Config.cdpPort
@@ -207,6 +242,7 @@ try {
                 Write-Host '警告：扩展隧道未能启动（见 working/ext-tunnel.log）；主隧道不受影响。' -ForegroundColor Yellow
             }
         }
+        Start-BridgeWatchdog -Config $config
     }
 
     $chromeReady = $true

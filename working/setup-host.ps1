@@ -406,6 +406,106 @@ function Repair-AuthorizedKeysAcl {
     if ($LASTEXITCODE -ne 0) { throw "icacls 修复失败（exit $LASTEXITCODE）。" }
 }
 
+# One authorized_keys line as Options (text before the key type, '' if none), Key (type,
+# data and comment) and Id (type and data: the same key whatever its options or comment).
+# $null when the line holds no public key. Option values may be quoted and contain spaces.
+function Split-AuthorizedKeyLine {
+    param([Parameter(Mandatory)][AllowEmptyString()][string]$Line)
+    $text = $Line.Trim()
+    if (-not $text -or $text.StartsWith('#')) { return $null }
+    $options = ''
+    if ($text -notmatch '^(ssh-|ecdsa-|sk-)') {
+        $quoted = $false
+        $end = -1
+        for ($i = 0; $i -lt $text.Length; $i++) {
+            $char = $text[$i]
+            if ($char -eq '\' -and $quoted) { $i++; continue }
+            if ($char -eq '"') { $quoted = -not $quoted; continue }
+            if (-not $quoted -and [char]::IsWhiteSpace($char)) { $end = $i; break }
+        }
+        if ($end -lt 0) { return $null }
+        $options = $text.Substring(0, $end)
+        $text = $text.Substring($end).TrimStart()
+    }
+    $fields = $text -split '\s+', 3
+    if ($fields.Count -lt 2 -or $fields[0] -notmatch '^(ssh-|ecdsa-|sk-)') { return $null }
+    return [pscustomobject]@{ Options = $options; Key = $text; Id = "$($fields[0]) $($fields[1])" }
+}
+
+# The authorized_keys line for the reasoning side's key: `restrict` (no port, agent or X11
+# forwarding, no pty) in front of the key and any options it already has. Commands, scp
+# and sftp still work; every tunnel is opened by the working side, so none is lost.
+function Format-AuthorizedKeyLine {
+    param([Parameter(Mandatory)][string]$PublicKey)
+    $parts = Split-AuthorizedKeyLine -Line $PublicKey
+    if (-not $parts) { throw "不是 SSH 公钥：$PublicKey" }
+    $options = @(if ($parts.Options) { $parts.Options })
+    if (-not ($parts.Options -split ',' | Where-Object { $_.Trim() -ieq 'restrict' })) {
+        $options = @('restrict') + $options
+    }
+    return "$($options -join ',') $($parts.Key)"
+}
+
+# authorized_keys content with $PublicKey authorized and restricted: a line for the same key
+# (with or without options) is upgraded in place, else the key is appended.
+# Returns Lines and Action (added, upgraded or unchanged).
+function Update-AuthorizedKeyLines {
+    param(
+        [Parameter(Mandatory)][AllowEmptyCollection()][AllowEmptyString()][string[]]$Lines,
+        [Parameter(Mandatory)][string]$PublicKey
+    )
+    $wanted = Split-AuthorizedKeyLine -Line $PublicKey
+    if (-not $wanted) { throw "不是 SSH 公钥：$PublicKey" }
+    $result = [System.Collections.Generic.List[string]]::new()
+    $action = 'added'
+    foreach ($line in $Lines) {
+        $parts = Split-AuthorizedKeyLine -Line $line
+        if ($parts -and $parts.Id -eq $wanted.Id) {
+            # Every line for the key: sshd may match any of them.
+            $restricted = Format-AuthorizedKeyLine -PublicKey $line.Trim()
+            if ($restricted -ne $line.Trim()) { $action = 'upgraded' }
+            elseif ($action -eq 'added') { $action = 'unchanged' }
+            $result.Add($restricted)
+        } else {
+            $result.Add($line)
+        }
+    }
+    if ($action -eq 'added') { $result.Add((Format-AuthorizedKeyLine -PublicKey $PublicKey)) }
+    return [pscustomobject]@{ Lines = [string[]]$result.ToArray(); Action = $action }
+}
+
+# Authorize and restrict each of $PublicKeys in the authorized_keys file $Path (which must
+# exist). When it changes a non-empty file, the old one is kept as <file>.bak-<stamp>.
+# Returns the backup's path, or $null when nothing was backed up.
+function Update-AuthorizedKeysFile {
+    param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][string[]]$PublicKeys)
+    $content = @(Get-Content -LiteralPath $Path -Encoding utf8)
+    $changed = $false
+    foreach ($key in $PublicKeys) {
+        $update = Update-AuthorizedKeyLines -Lines $content -PublicKey $key
+        $label = (Split-AuthorizedKeyLine -Line $key).Key
+        $label = "$($label.Substring(0, [Math]::Min(40, $label.Length)))..."
+        switch ($update.Action) {
+            'unchanged' { Write-Host "公钥已授权（restrict），跳过：$label" }
+            'upgraded' { Write-Host "已为现有公钥加上 restrict：$label" }
+            default { Write-Host "已追加公钥（restrict）：$label" }
+        }
+        if ($update.Action -ne 'unchanged') { $changed = $true }
+        $content = $update.Lines
+    }
+    if (-not $changed) { return $null }
+    $backup = $null
+    if ((Get-Item -LiteralPath $Path).Length -gt 0) {
+        $backup = "$Path.bak-$(Get-Date -Format 'yyyyMMdd-HHmmss')"
+        Copy-Item -LiteralPath $Path -Destination $backup
+        Write-Host "原文件已备份：$backup"
+    }
+    # Rewrite the content of the existing file: its ACL stays as it is.
+    $text = ($content -join [Environment]::NewLine) + [Environment]::NewLine
+    [System.IO.File]::WriteAllText($Path, $text, [System.Text.UTF8Encoding]::new($false))
+    return $backup
+}
+
 function Test-AuthorizedKeys {
     Write-Section 'authorized_keys（推理端免密回连工作端）'
     $keyPath = Get-EffectiveAuthorizedKeysPath
@@ -425,15 +525,7 @@ function Test-AuthorizedKeys {
         if (-not (Test-Path -LiteralPath $directory)) { New-Item -ItemType Directory -Path $directory -Force | Out-Null }
         if (-not (Test-Path -LiteralPath $keyPath)) { New-Item -ItemType File -Path $keyPath -Force | Out-Null }
 
-        $existing = @(Get-Content -LiteralPath $keyPath -Encoding utf8 -ErrorAction SilentlyContinue)
-        foreach ($line in $lines) {
-            if ($existing -contains $line) {
-                Write-Host "公钥已存在，跳过：$($line.Substring(0, [Math]::Min(40, $line.Length)))..."
-            } else {
-                Add-Content -LiteralPath $keyPath -Value $line -Encoding utf8
-                Write-Host "已追加公钥：$($line.Substring(0, [Math]::Min(40, $line.Length)))..."
-            }
-        }
+        [void](Update-AuthorizedKeysFile -Path $keyPath -PublicKeys $lines)
     }
 
     if (-not (Test-Path -LiteralPath $keyPath)) {

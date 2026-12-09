@@ -23,7 +23,7 @@ pwsh -NoProfile -File .\working\setup-host.ps1 -Install   # 安装缺失组件�
 | --- | --- |
 | `-Install` | 安装缺失组件。OpenSSH Server 优先使用 winget 的官方 MSI（DISM 可选功能在部分机器上会长时间停在 CBS）；`sshd` 服务注册丢失时用 `sc.exe create` 重建 |
 | `-MutagenInstallDir 'C:\Tools\Mutagen'` | Mutagen 不在 winget 中，默认从 GitHub Releases 下载到 `%LOCALAPPDATA%\Mutagen\bin` 并加入用户 PATH；此参数指定其他位置 |
-| `-AuthorizedKeyPath <file.pub>` | 把推理端公钥加入 `sshd` 实际读取的文件：管理员账户为 `C:\ProgramData\ssh\administrators_authorized_keys`，否则为 `%USERPROFILE%\.ssh\authorized_keys` |
+| `-AuthorizedKeyPath <file.pub>` | 把推理端公钥加入 `sshd` 实际读取的文件：管理员账户为 `C:\ProgramData\ssh\administrators_authorized_keys`，否则为 `%USERPROFILE%\.ssh\authorized_keys`。该行以 `restrict` 开头：禁止端口转发、agent 转发、X11 转发和 pty，命令、`scp` 和 `sftp` 不受影响（所有隧道都由工作端发起）。文件中已有同一公钥（无论选项和注释）时就地改写该行，不重复追加；文件有改动时，原文件备份为同目录的 `<文件名>.bak-<yyyyMMdd-HHmmss>`。ACL 处理不变 |
 | `-FixAuthorizedKeysAcl` | 将 `administrators_authorized_keys` 的 ACL 设为仅 Administrators 和 SYSTEM |
 | `-OpenFirewall` | 开放 22 端口入站。反向隧道只使用回环地址，默认不需要；仅用于局域网 SSH |
 | `-StopSshAgentService` | 停止系统级 `ssh-agent` 并改为手动启动。winget 的 OpenSSH MSI 将其注册为自动启动的 LocalSystem 服务，会与 SourceTree 等 GUI 工具的用户级 agent 冲突（`Access is denied`） |
@@ -45,6 +45,7 @@ notepad .\working\config.local.json
 ```powershell
 pwsh -NoProfile -File .\working\init-config.ps1 -ReasoningHost my-server -WorkingDevRoot D:\src -ReasoningDevRoot /home/ubuntu/projects
 pwsh -NoProfile -File .\working\init-config.ps1 -ReasoningProjectPath /home/ubuntu/projects/app -WorkingProjectPath D:\src\app   # 可选：直接登记一个项目
+pwsh -NoProfile -File .\working\init-config.ps1 -TunnelIdleHours 8                                                             # 可选：空闲 8 小时后自动停止桥接
 pwsh -NoProfile -File .\working\init-config.ps1          # 显示当前值；缺少必填项时退出码为 2 并输出 MISSING
 ```
 
@@ -63,6 +64,7 @@ pwsh -NoProfile -File .\working\init-config.ps1          # 显示当前值；缺
 | `devServerPort` | 否 | Vite 端口，默认 `5173`（可按项目设置） |
 | `chromePath` | 否 | 留空时自动查找 Chrome |
 | `chromeProfileDir` | 否 | 调试 Chrome 的独立数据目录，默认 `C:\Temp\chrome-remote-dev` |
+| `tunnelIdleHours` | 否 | 连续多少小时没有推理端 SSH 会话和 CDP 连接后自动停止桥接，默认 `0`（关闭）。见第 4 步 |
 | `extensionsPath` | 否 | 扩展目录（每个工具一个 `extension.json`），默认 `%USERPROFILE%\.local-offload\extensions`，见 [extending.md](extending.md) |
 | `tasks` | 否 | 推理端可调用的任务：`"name": "command"` 或 `"name": { "command": "…", "cwd": "…" }` |
 
@@ -102,6 +104,13 @@ pwsh -NoProfile -File .\working\start-bridge.ps1
 4. 从推理端确认端口已监听。
 
 其他参数：`-SkipMutagen`、`-SkipTunnel`、`-ConfigPath`。重复运行不会产生重复进程。
+
+`tunnelIdleHours` 大于 0 时，`start-bridge.ps1` 另在后台启动空闲看门狗 `bridge-watchdog.ps1`（无窗口）。它每 5 分钟检查一次：
+
+- 推理端的 SSH 会话：隧道的 `ssh.exe` 到本机 `sshd`（22 端口）的连接，每个会话一条；
+- CDP 客户端：到 `127.0.0.1:<cdpPort>` 的连接。
+
+两者连续 `tunnelIdleHours` 小时都为 0 时，看门狗运行 `stop-bridge.ps1`（关闭隧道和扩展隧道，暂停同步，不停止调试 Chrome），把原因写入 `working/.state/watchdog.log` 后退出。重新打开桥接：双击 “local-offload bridge”。`stop-bridge.ps1` 同时停止看门狗。推理端的 SSH 连接复用（`ControlPersist`）和保持连接的 CDP 客户端都算作活动。仅通过扩展隧道的使用不算作活动。
 
 ```powershell
 pwsh -NoProfile -File .\working\stop-bridge.ps1                    # 停止隧道，暂停 Mutagen
@@ -163,4 +172,5 @@ pwsh -NoProfile -File .\working\handoff.ps1 -Format args        # reasoning/setu
 | `working/vite.log` | `dev-start` 启动的 Vite（推理端用 `work-task.sh dev-logs` 查看） |
 | `working/ext-<name>.log` | 扩展 `start` 命令的输出 |
 | `working/.state/*.json` | 隧道、Vite 等进程的 PID 与启动时间 |
+| `working/.state/watchdog.log` | 空闲看门狗的启动、活动变化和停止桥接的原因 |
 | `working/.state/setup-host-elevated.log` | `setup-host.ps1 -Elevate` 提权进程的输出 |

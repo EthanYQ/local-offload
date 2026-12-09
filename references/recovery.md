@@ -14,7 +14,7 @@ Check the machine notes for known issues ([user-files.md](user-files.md)).
 
 | Symptom | Do this |
 | --- | --- |
-| `ssh: connect to host 127.0.0.1 port 2222: Connection refused`, or 9222 dead | The tunnel is down (reboot, logoff, network). Only the working side can reopen it: ask the user to double-click **local-offload bridge** on the Windows desktop (`working\start-bridge.cmd`). Once they say it is up, run `reasoning/probe.sh` and carry on; fix anything else it reports yourself. |
+| `ssh: connect to host 127.0.0.1 port 2222: Connection refused`, or 9222 dead | The tunnel is down (reboot, logoff, network, or the idle close: with `tunnelIdleHours` above 0 the working side stops the bridge after that many hours without an SSH session or CDP client, and logs why in `working\.state\watchdog.log`). Only the working side can reopen it: ask the user to double-click **local-offload bridge** on the Windows desktop (`working\start-bridge.cmd`). Once they say it is up, run `reasoning/probe.sh` and carry on; fix anything else it reports yourself. |
 | Page blank, Vite overlay, or `dev-start` says the process exited | `$WORK dev-logs -Lines 200`, fix the error, then `$WORK dev-stop; $WORK dev-start`. |
 | `dev-start` says the port is busy but the page will not load | `$WORK dev-stop` then `$WORK dev-start`. |
 | Console shows `WebGL: CONTEXT_LOST_WEBGL`, `THREE.WebGLRenderer: Context Lost`, or the canvas goes black / MCP calls hang | `$WORK chrome-restart`, then reopen the page with `new_page`. Old `pageId`s are gone after a restart. |

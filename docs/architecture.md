@@ -65,7 +65,7 @@ Windows 服务（包括 OpenSSH Server 的 `sshd`）运行在 Session 0。Sessio
 | 调试 Chrome | 计划任务 → `Start-Process chrome.exe` | 独立于 SSH 会话；由 `chrome-cdp.ps1 -Action stop` 结束 |
 | SSH 反向隧道 | `Start-Process ssh -N` | 在工作端长期运行；状态记录在 `working/.state/ssh-tunnel.json` |
 | Mutagen | 常驻 daemon 与会话 | `pause` 保留配置，`resume` 恢复，`terminate` 删除会话 |
-| Vite、扩展隧道、扩展的 `start` 命令 | WMI `Win32_Process.Create` → `conhost.exe --headless` → pwsh 启动脚本 | 独立于 SSH 会话，在任何会话中都不显示窗口；PID 记录在 `working/.state/*.json`，日志如 `working/vite.log` |
+| Vite、扩展隧道、扩展的 `start` 命令、空闲看门狗 | WMI `Win32_Process.Create` → `conhost.exe --headless` → pwsh 启动脚本 | 独立于 SSH 会话，在任何会话中都不显示窗口；PID 记录在 `working/.state/*.json`，日志如 `working/vite.log` |
 
 - Windows OpenSSH 在会话结束时会结束其 job object 中的子进程。WMI 创建的进程挂在 `WmiPrvSE` 下，不随 SSH 会话退出。
 - WMI 进程运行在调用者的会话中。从桌面（`start-bridge.cmd`）启动时即为用户桌面会话，因此经 `conhost.exe --headless` 启动，避免显示控制台窗口。
@@ -93,6 +93,7 @@ Windows 服务（包括 OpenSSH Server 的 `sshd`）运行在 Session 0。Sessio
 - `chrome-cdp.ps1 start`：先探测 `/json/version`，已正常运行时直接返回。
 - `start-bridge.ps1`：复用已有的 Mutagen 会话，检测已运行的隧道 PID，重复运行不会产生重复进程。
 - `stop-bridge.ps1`：按状态文件和命令行标记定位进程；找不到时只报告，不结束无关进程。
+- `setup-host.ps1 -AuthorizedKeyPath`：同一公钥只保留原有行并就地加上 `restrict`，已有 `restrict` 时不写文件。
 - `reasoning/setup-ssh-alias.sh`：只维护 `~/.ssh/config` 中带标记的托管块，内容相同时不写入。
 - `reasoning/setup-claude.sh`：已安装时不重复安装；MCP 条目与预期一致时不修改，不一致时替换；`~/.claude/settings.json` 中只替换带 `#local-offload` 标记的 hook 条目，内容不变时不写入。
 - `reasoning/verify-bridge.sh`：只读检查，退出时清理 Mutagen 探针文件。

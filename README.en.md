@@ -100,6 +100,8 @@ reasoning/probe.sh                                       # reasoning side
 
 After a reboot or a new logon, double-click the **local-offload bridge** desktop shortcut on the working side (`working\start-bridge.cmd`; deployment creates it, or run `setup-host.ps1 -DesktopShortcut`). It starts the sync and the tunnel; the window closes on success and stays open with the reason on failure. Running it again is safe. To stop the bridge, double-click **local-offload bridge (stop)** (`working\stop-bridge.cmd`, created with the start shortcut).
 
+The bridge can also stop itself when idle: set `tunnelIdleHours` in `config.local.json` (or `init-config.ps1 -TunnelIdleHours <hours>`). After that many hours with no SSH session from the reasoning side and no CDP client, the tunnel closes and sync pauses. The default `0` turns this off. The reason is logged in `working/.state/watchdog.log`; the start shortcut reopens the bridge. Details: [docs/setup-working-side.md](docs/setup-working-side.md#4-启动与停止).
+
 Only the working side can open the tunnel, and the tunnel is the reasoning side's only way in. Once it is up, Claude Code on the reasoning side handles the rest (starting and restarting Chrome, starting and stopping Vite, resuming Mutagen); if the tunnel drops, it asks the user to run the shortcut again. All of this runs in the background: no window opens, focus is never taken, and the debug Chrome keeps rendering when other windows cover it.
 
 ### Several projects
@@ -218,7 +220,8 @@ The skill repository holds only what is true for every install: behaviour, defau
 - The tunnel binds only to the reasoning side's `127.0.0.1`; no public ports are opened. The working side does not open port 22 inbound by default.
 - The debug Chrome uses its own `--user-data-dir`; `chrome-restart` and `-StopChrome` end only that profile's processes.
 - Nothing machine-specific is committed: settings, extensions and notes are [user files](#user-files); runtime state and logs (`working/.state/`, `working/*.log`) are git-ignored.
-- The reasoning side runs commands on the working side over SSH as the user's Windows account; if that account is an administrator, the session is elevated too. Anyone who can log in to the reasoning side and read its SSH private key can control the working side. Keep the reasoning-side account secure, and run `stop-bridge.cmd` to close the tunnel when it is not in use.
+- The reasoning side runs commands on the working side over SSH as the user's Windows account; if that account is an administrator, the session is elevated too. Anyone who can log in to the reasoning side and read its SSH private key can control the working side. Keep the reasoning-side account secure, and run `stop-bridge.cmd` to close the tunnel when it is not in use, or set `tunnelIdleHours` so the bridge stops itself when idle.
+- The working side authorizes the reasoning side's key with `restrict`: the key cannot forward ports or the agent, and gets no pty.
 
 ## Uninstall
 

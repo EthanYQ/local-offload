@@ -1,0 +1,119 @@
+#Requires -Version 7.0
+<#
+.SYNOPSIS
+    Stops the bridge (stop-bridge.ps1) once it has been idle for tunnelIdleHours.
+
+.DESCRIPTION
+    start-bridge.ps1 starts this script in the background when tunnelIdleHours in
+    config.local.json is above 0; stop-bridge.ps1 stops it. Every 5 minutes it counts:
+      - SSH sessions from the reasoning side: TCP connections from the tunnel's ssh.exe
+        (working/.state/ssh-tunnel.json) to the local sshd on port 22, one per session;
+      - CDP clients: established connections to 127.0.0.1:<cdpPort>.
+    When both have been 0 for tunnelIdleHours, it runs stop-bridge.ps1 (tunnels down,
+    sync paused, Chrome left alone), writes the reason to working/.state/watchdog.log and
+    exits. It also exits when the tunnel is no longer running.
+
+    -DryRun (or LOCAL_OFFLOAD_WATCHDOG_DRYRUN=1) logs "would stop the bridge: <reason>"
+    instead of stopping it. LOCAL_OFFLOAD_IDLE_MINUTES, when set, replaces tunnelIdleHours
+    with that many minutes and checks every 30 seconds (for tests).
+
+.EXAMPLE
+    pwsh -NoProfile -File .\working\bridge-watchdog.ps1 -DryRun
+#>
+[CmdletBinding()]
+param(
+    [string]$ConfigPath,
+    [switch]$DryRun
+)
+
+$ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'common.ps1')
+Initialize-Utf8Console
+
+# True when the bridge has had no activity for the idle limit: IdleMinutes when above 0,
+# else IdleHours; never when both are 0.
+function Test-BridgeIdle {
+    param(
+        [Parameter(Mandatory)][datetime]$LastActivity,
+        [Parameter(Mandatory)][datetime]$Now,
+        [Parameter(Mandatory)][int]$IdleHours,
+        [int]$IdleMinutes = 0
+    )
+    $limit = if ($IdleMinutes -gt 0) { [timespan]::FromMinutes($IdleMinutes) }
+    elseif ($IdleHours -gt 0) { [timespan]::FromHours($IdleHours) }
+    else { return $false }
+    return (($Now - $LastActivity) -ge $limit)
+}
+
+# Open SSH sessions from the reasoning side and CDP client connections.
+function Get-BridgeActivity {
+    param([Parameter(Mandatory)][int]$TunnelPid, [Parameter(Mandatory)][int]$CdpPort)
+    $ssh = @(Get-NetTCPConnection -OwningProcess $TunnelPid -RemotePort 22 -State Established -ErrorAction SilentlyContinue)
+    $cdp = @(Get-NetTCPConnection -LocalPort $CdpPort -State Established -ErrorAction SilentlyContinue)
+    return [pscustomobject]@{ Ssh = $ssh.Count; Cdp = $cdp.Count }
+}
+
+function Get-TunnelPid {
+    $state = Read-StateJson -Name 'ssh-tunnel.json'
+    if (-not $state -or -not $state.pid) { return 0 }
+    $commandLine = Get-ProcessCommandLine -ProcessId ([int]$state.pid)
+    if ($commandLine -and $commandLine -match '\bssh(\.exe)?\b' -and $commandLine -match '\-R') { return [int]$state.pid }
+    return 0
+}
+
+$logPath = Join-Path (Get-StateDirectory) 'watchdog.log'
+function Write-WatchdogLog {
+    param([string]$Message, [string]$Level = 'INFO')
+    Write-LogLine -Message $Message -Level $Level -LogPath $logPath
+}
+
+try {
+    $config = Read-LocalOffloadConfig -Path $ConfigPath
+    if ($env:LOCAL_OFFLOAD_WATCHDOG_DRYRUN -eq '1') { $DryRun = $true }
+    $idleMinutes = 0
+    if ($env:LOCAL_OFFLOAD_IDLE_MINUTES) { $idleMinutes = [int]$env:LOCAL_OFFLOAD_IDLE_MINUTES }
+    $idleHours = $config.tunnelIdleHours
+    if ($idleHours -le 0 -and $idleMinutes -le 0) {
+        Write-WatchdogLog 'tunnelIdleHours is 0: idle close is off; watchdog exits.'
+        exit 0
+    }
+    $limitText = if ($idleMinutes -gt 0) { "$idleMinutes min (LOCAL_OFFLOAD_IDLE_MINUTES)" } else { "$idleHours h" }
+    $intervalSeconds = if ($idleMinutes -gt 0) { 30 } else { 300 }
+    Write-WatchdogLog ("watchdog started (PID {0}): stops the bridge after {1} without an SSH session or CDP client; checks every {2} s{3}." -f $PID, $limitText, $intervalSeconds, $(if ($DryRun) { '; dry run' } else { '' }))
+
+    $lastActivity = Get-Date
+    $wasActive = $null
+    while ($true) {
+        $tunnelPid = Get-TunnelPid
+        if (-not $tunnelPid -or -not (Get-Process -Id $tunnelPid -ErrorAction SilentlyContinue)) {
+            Write-WatchdogLog 'the tunnel is not running; watchdog exits.'
+            exit 0
+        }
+        $activity = Get-BridgeActivity -TunnelPid $tunnelPid -CdpPort $config.cdpPort
+        $now = Get-Date
+        $active = ($activity.Ssh + $activity.Cdp) -gt 0
+        if ($active) { $lastActivity = $now }
+        if ($active -ne $wasActive) {
+            Write-WatchdogLog ("{0}: {1} SSH session(s), {2} CDP client(s)." -f $(if ($active) { 'active' } else { 'idle' }), $activity.Ssh, $activity.Cdp)
+            $wasActive = $active
+        }
+        if (Test-BridgeIdle -LastActivity $lastActivity -Now $now -IdleHours $idleHours -IdleMinutes $idleMinutes) {
+            $reason = "no SSH session from the reasoning side and no CDP client for $limitText (last activity $($lastActivity.ToString('yyyy-MM-dd HH:mm:ss')))"
+            if ($DryRun) {
+                Write-WatchdogLog "would stop the bridge: $reason"
+                exit 0
+            }
+            Write-WatchdogLog "stopping the bridge: $reason"
+            # stop-bridge.ps1 stops a running watchdog; this one is ending, so it must not be the target.
+            Remove-StateJson -Name 'watchdog.json'
+            $arguments = @('-NoProfile', '-NonInteractive', '-File', (Join-Path $PSScriptRoot 'stop-bridge.ps1'), '-ConfigPath', $config.configPath)
+            & (Get-PwshExecutable) @arguments 2>&1 | Out-Host
+            Write-WatchdogLog "stop-bridge.ps1 exited $LASTEXITCODE. Double-click the start shortcut to reopen the bridge."
+            exit 0
+        }
+        Start-Sleep -Seconds $intervalSeconds
+    }
+} catch {
+    Write-WatchdogLog "error: $($_.Exception.Message)" 'ERROR'
+    exit 1
+}

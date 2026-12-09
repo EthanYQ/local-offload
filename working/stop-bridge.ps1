@@ -1,7 +1,7 @@
 #Requires -Version 7.0
 <#
 .SYNOPSIS
-    停止 LocalOffload 桥接：SSH 反向隧道、Mutagen 会话，可选调试 Chrome。
+    停止 LocalOffload 桥接：空闲看门狗、SSH 反向隧道、Mutagen 会话，可选调试 Chrome。
 
 .EXAMPLE
     pwsh -NoProfile -File .\working\stop-bridge.ps1
@@ -126,6 +126,7 @@ try {
 
     Write-Host ''
     Write-Host '=== LocalOffload 桥接停止 ===' -ForegroundColor Cyan
+    if (Stop-BridgeWatchdog) { Write-Host '已停止空闲看门狗。' }
     Stop-ReverseTunnel -Config $config
     if ((Get-ExtensionTunnel).Process) { Write-Host '停止扩展隧道。'; Stop-ExtensionTunnel }
     Stop-MutagenSync -Config $config -Terminate:$TerminateMutagen

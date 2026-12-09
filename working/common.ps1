@@ -161,6 +161,8 @@ function Read-LocalOffloadConfig {
         devServerPort        = if ($first -and $first.devServerPort) { $first.devServerPort } else { $devServerPort }
         chromePath           = [string](Get-ConfigProperty $raw 'chromePath' '')
         chromeProfileDir     = [string](Get-ConfigProperty $raw 'chromeProfileDir' 'C:\Temp\chrome-remote-dev')
+        # Hours without an SSH session or CDP client before the watchdog stops the bridge; 0 = never.
+        tunnelIdleHours      = [int](Get-ConfigProperty $raw 'tunnelIdleHours' 0)
         # User extensions live outside this checkout (docs/extending.md).
         extensionsPath       = [Environment]::ExpandEnvironmentVariables([string](Get-ConfigProperty $raw 'extensionsPath' (Join-Path $env:USERPROFILE '.local-offload\extensions')))
         globalTasks          = $globalTasks
@@ -851,6 +853,18 @@ function Stop-ExtensionTunnel {
     $tunnel = Get-ExtensionTunnel
     if ($tunnel.Process) { [void](Stop-ProcessTree -ProcessId $tunnel.Process.Id) }
     if ($tunnel.State) { Remove-StateJson -Name 'ext-tunnel.json' }
+}
+
+# The idle watchdog (bridge-watchdog.ps1) that start-bridge.ps1 started, if it still runs.
+function Get-BridgeWatchdog {
+    return (Get-TrackedProcess -State (Read-StateJson -Name 'watchdog.json'))
+}
+
+function Stop-BridgeWatchdog {
+    $process = Get-BridgeWatchdog
+    if ($process) { [void](Stop-ProcessTree -ProcessId $process.Id) }
+    Remove-StateJson -Name 'watchdog.json'
+    return [bool]$process
 }
 
 # (Re)start the extensions' tunnel when its forwards changed or it is not running.

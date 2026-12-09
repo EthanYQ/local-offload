@@ -4,6 +4,22 @@ Notable changes, newest first. Each entry lists what changed and the steps an ex
 install needs. The **working side** is the user's workstation (Windows); the **reasoning
 side** is the host where Claude Code runs (Linux).
 
+## Restricted key and idle tunnel close — 2026-12-10
+
+### Added
+
+- Idle close: with `tunnelIdleHours` above 0 in `config.local.json` (or `init-config.ps1 -TunnelIdleHours <hours>`), the bridge stops itself after that many hours with no SSH session from the reasoning side and no CDP client. The tunnels close and sync pauses; the debug Chrome keeps running. The reason is logged in `working/.state/watchdog.log`. The default `0` keeps the bridge running. Double-click the start shortcut to reopen it.
+
+### Changed
+
+- `setup-host.ps1 -AuthorizedKeyPath` authorizes the reasoning side's key with `restrict`: no port, agent or X11 forwarding and no pty. Commands, `scp` and `sftp` still work. An existing line for the same key is changed in place instead of duplicated; the old file is kept next to it as `.bak-<yyyyMMdd-HHmmss>`.
+
+### Upgrade
+
+1. `git -C ~/.claude/skills/local-offload pull --ff-only` on the reasoning side, then `$WORK self-update`.
+2. To restrict a key authorized before this version, re-run `setup-host.ps1` once on the working side with the reasoning side's key: fetch it with `ssh <reasoningHost> "~/.claude/skills/local-offload/reasoning/setup-ssh-alias.sh --print-pubkey" > "$env:TEMP\local-offload-reasoning.pub"`, then run `pwsh -NoProfile -File "$env:USERPROFILE\.claude\skills\local-offload\working\setup-host.ps1" -AuthorizedKeyPath "$env:TEMP\local-offload-reasoning.pub" -FixAuthorizedKeysAcl -SkipScheduledTask -Elevate` (a UAC prompt appears). Then run `reasoning/verify-bridge.sh` on the reasoning side.
+3. Optional: `init-config.ps1 -TunnelIdleHours <hours>`, then restart the bridge with the start shortcut.
+
 ## Shorter SKILL.md — 2026-12-10
 
 ### Changed

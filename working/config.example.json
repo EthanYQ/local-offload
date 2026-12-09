@@ -14,6 +14,7 @@
   "devServerPort": 5173,
   "chromePath": "",
   "chromeProfileDir": "C:\\Temp\\chrome-remote-dev",
+  "tunnelIdleHours": 0,
   "tasks": {
     "typecheck": "npm run typecheck",
     "build": "npm run build",

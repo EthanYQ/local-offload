@@ -578,9 +578,15 @@ function Get-PwshWmiExecutable {
 }
 
 # Start a PowerShell command detached from the caller: through WMI (Win32_Process.Create),
-# so it survives the SSH session that started it, with no window, and with the user's
-# PATH and profile variables (a WMI process inherits WmiPrvSE's environment). Output is
-# appended to $LogPath by the launcher itself. Returns the launcher's PID, 0 on failure.
+# so it survives the SSH session (or the start-bridge.cmd window) that started it, with the
+# user's PATH and profile variables (a WMI process inherits WmiPrvSE's environment). Output
+# is appended to $LogPath by the launcher itself.
+# The process lands in the caller's session: from SSH that is session 0, where nothing is
+# seen, but from start-bridge.cmd it is the user's desktop, where a bare pwsh opened a
+# console window that stayed until the command ended (for ssh -N: never). So pwsh runs
+# under `conhost --headless`, which hosts the console with no window in any session, as
+# the Chrome scheduled task does. Returns that conhost's PID (the root of the tree, ends
+# when pwsh ends: Stop-ProcessTree and Get-TrackedProcess work on it), 0 on failure.
 function Start-DetachedCommand {
     param(
         [Parameter(Mandatory)][string]$Name,
@@ -619,7 +625,7 @@ exit 0
     [System.IO.File]::WriteAllText($launcherPath, $launcher, [System.Text.UTF8Encoding]::new($false))
     Add-Content -LiteralPath $LogPath -Encoding utf8 -Value "`n===== $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') ${Name}: $Command ====="
     $result = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{
-        CommandLine      = "`"$(Get-PwshWmiExecutable)`" -NoProfile -NonInteractive -File `"$launcherPath`""
+        CommandLine      = "`"$(Join-Path $env:SystemRoot 'System32\conhost.exe')`" --headless `"$(Get-PwshWmiExecutable)`" -NoProfile -NonInteractive -File `"$launcherPath`""
         CurrentDirectory = $WorkingDirectory
     }
     if ($result.ReturnValue -ne 0 -or -not $result.ProcessId) {

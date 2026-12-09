@@ -95,11 +95,11 @@ reasoning/probe.sh                                       # 推理端
 
 ## 日常使用
 
-工作端只有一件事：开机或重新登录后，**双击桌面上的 “local-offload bridge”**（即 `working\start-bridge.cmd`；部署时会创建这个快捷方式，也可以用 `setup-host.ps1 -DesktopShortcut` 补建）。它启动同步和隧道（独显 Chrome 由推理端的 Claude Code 在需要看页面时自己拉起），成功后窗口自动关闭，失败时停住显示原因；重复双击是安全的。要停止就双击 `working\stop-bridge.cmd`。
+工作端只有一件事：开机或重新登录后，**双击桌面上的 “local-offload bridge” 启动器**（指向 `working\start-bridge.cmd`；部署时会创建这个快捷方式，也可以用 `setup-host.ps1 -DesktopShortcut` 补建）。它启动同步和隧道（独显 Chrome 由推理端的 Claude Code 在需要看页面时自己拉起），成功后窗口自动关闭，失败时停住显示原因；重复双击是安全的。要停止就双击 `working\stop-bridge.cmd`。
 
 只有工作端能启动桥接：它建立的隧道是推理端访问工作端的唯一通道。隧道通了以后，其余的维护（Chrome 启动与重启、Vite 启停、Mutagen 恢复）都由推理端的 Claude Code 通过 skill 自己完成；隧道断了它会请你再双击一次。这些操作都在后台进行，不会弹出窗口或抢走焦点；调试 Chrome 被其他窗口挡住时也照常渲染。
 
-多个项目：每个项目是推理端的一个目录和工作端的一个目录配成的一对，各有自己的 Mutagen 会话。你在推理端克隆一个新项目、在那里让 Claude 开始干活时，它先运行 `reasoning/pair.sh --status`：工作端开发目录下已有同名目录，就问你是配对它、换一个目录还是先不配对；没有，就告诉你一声，然后克隆到工作端的开发目录（优先从 origin 克隆，连推理端未提交的改动也带过去）。两边的文件不一样时，它会列出差异，问你保留哪一边；让步的一边，未提交的改动先 stash，会丢的分支留一个 `local-offload-backup/*` 备份分支，不删任何东西。`$WORK` 的任务都在当前目录所在的项目里运行；Vite 同一时间只跑一个项目的。细节见 [references/projects.md](references/projects.md)。
+多个项目：每个项目是推理端的一个目录和工作端的一个目录配成的一对，各有自己的 Mutagen 会话。你在推理端克隆一个新项目、在那里让 Claude 开始干活时，它根据 skill 运行 `reasoning/pair.sh --status`：工作端开发目录下已有同名目录，就问你是配对它、换一个目录还是先不配对；没有，就告诉你一声，然后克隆到工作端的开发目录（优先从 origin 克隆，连推理端未提交的改动也带过去）。两边的文件不一样时，它会列出差异，问你保留哪一边；让步的一边，未提交的改动先 stash，会丢的分支留一个 `local-offload-backup/*` 备份分支，不删任何东西。`$WORK` 的任务都在当前目录所在的项目里运行；Vite 同一时间只跑一个项目的。细节见 [references/projects.md](references/projects.md)。
 
 同步的范围：Mutagen 双向同步每个项目的目录，但不同步 `node_modules`、`.git`、`dist`、`.claude`。依赖装在工作端（`reasoning/work-task.sh --cmd 'npm install'`）。
 

@@ -43,10 +43,10 @@ case "$1" in
     (($# >= 2)) || die "--cmd takes one argument (quote the whole PowerShell command)."
     if [[ "$2" == - ]]; then
       script="$(cat)"
-      [[ -n "${script//[[:space:]]/}" ]] || die "--cmd - read an empty script from stdin."
     else
       script="$2"
     fi
+    [[ -n "${script//[[:space:]]/}" ]] || die "--cmd got an empty script."
     b64="$(printf '%s' "$script" | base64 -w0)"
     args=(-CommandBase64 "$b64")
     shift 2

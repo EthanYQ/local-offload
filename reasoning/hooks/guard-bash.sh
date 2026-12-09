@@ -385,7 +385,7 @@ runner_heavy() {
 deny() {
   local seg=$1 quoted reason
   quoted=${seg//\'/\'\\\'\'}
-  reason="local-offload: '$seg' is heavy Node/Chromium work; it must not run on this 2 GB reasoning host. Run it on the working side: ~/.claude/skills/local-offload/reasoning/work-task.sh --cmd '$quoted' (or a named task: typecheck, build, dev-start). If it is genuinely light, prefix the command with LOCAL_OFFLOAD_ALLOW_HEAVY=1."
+  reason="local-offload: '$seg' is heavy Node/Chromium work; it must not run on this 2 GB reasoning host. Run it on the working side: ~/.claude/skills/local-offload/reasoning/work-task.sh --cmd '$quoted' (or a named task: typecheck, build, dev-start). If you believe this is a false positive and the command is genuinely light, ask the user; only with their agreement prefix the command with LOCAL_OFFLOAD_ALLOW_HEAVY=1."
   jq -cn --arg r "$reason" \
     '{hookSpecificOutput:{hookEventName:"PreToolUse",permissionDecision:"deny",permissionDecisionReason:$r}}'
 }

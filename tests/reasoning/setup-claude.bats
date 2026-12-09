@@ -113,3 +113,29 @@ JSON
   [[ "$output" == *"setup-claude.sh"* ]]
   [ "$(hook_entries SessionStart session-start.sh | jq length)" -eq 1 ]
 }
+
+@test "a user hook sharing a matcher group with a #local-offload entry stays; only it is left there" {
+  mkdir -p "$HOME/.claude"
+  jq -n '{hooks: {PreToolUse: [{matcher: "Bash", hooks: [
+    {type: "command", command: "/opt/my-bash-hook.sh"},
+    {type: "command", command: "/old/hooks/guard-bash.sh #local-offload"}]}]}}' >"$SETTINGS"
+  run "$SETUP"
+  [ "$status" -eq 0 ]
+  run "$SETUP"
+  [ "$status" -eq 0 ]
+  [ "$(jq -c '.hooks.PreToolUse[0]' "$SETTINGS")" = \
+    '{"matcher":"Bash","hooks":[{"type":"command","command":"/opt/my-bash-hook.sh"}]}' ]
+  [ "$(hook_entries PreToolUse guard-bash.sh | jq length)" -eq 1 ]
+  ! grep -q /old/hooks "$SETTINGS"
+}
+
+@test "a symlinked settings.json stays a symlink; its target is updated" {
+  mkdir -p "$HOME/.claude" "$BATS_TEST_TMPDIR/dotfiles"
+  echo '{"theme":"auto"}' >"$BATS_TEST_TMPDIR/dotfiles/settings.json"
+  ln -s "$BATS_TEST_TMPDIR/dotfiles/settings.json" "$SETTINGS"
+  run "$SETUP"
+  [ "$status" -eq 0 ]
+  [ -L "$SETTINGS" ]
+  [ "$(hook_entries SessionStart session-start.sh | jq length)" -eq 1 ]
+  [ "$(jq -r .theme "$BATS_TEST_TMPDIR/dotfiles/settings.json")" = auto ]
+}

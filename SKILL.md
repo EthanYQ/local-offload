@@ -106,7 +106,8 @@ Details: [references/projects.md](references/projects.md).
 
 ## Rules
 
-1. **No heavy Node work here** (vite, tsc, builds, test runners, browsers): a hook refuses heavy commands here; run them with `$WORK`.
+1. **No heavy Node work here** (vite, tsc, builds, test runners, browsers; they run this 2 GB host out of memory): a hook refuses heavy commands here; run them with `$WORK`.
+   Editing files, `git`, `grep`, `jq` and small scripts are fine here.
    `node_modules` is not synced: `$WORK --cmd 'npm install'` in the project folder.
 2. **All compute goes through `$WORK`.** Use a named task when one exists; use `--cmd` for
    anything ad hoc. Never hand-write `ssh working-side '…pwsh… "…"'` with nested quotes:
@@ -116,7 +117,8 @@ Details: [references/projects.md](references/projects.md).
 3. **Look at pages only through the `chrome-devtools` MCP.** It drives the working side's Chrome
    over CDP. Do not install or launch a browser here. A hook starts Chrome before the first
    browser call and refuses `bringToFront`; when an MCP call fails to connect (`ECONNREFUSED`,
-   `fetch failed`), run `~/.claude/skills/local-offload/reasoning/chrome-ready.sh`.
+   `fetch failed`, "Could not connect"), run `~/.claude/skills/local-offload/reasoning/chrome-ready.sh`.
+   Use `new_page` normally (it switches the tab, not the user's window).
 4. The dev server URL is `http://127.0.0.1:5173` **as seen from the working side** (a
    project can set another port: the last column of `$WORK projects`). Open it in the MCP
    browser; do not `curl` it from this host (the tunnel does not forward 5173).

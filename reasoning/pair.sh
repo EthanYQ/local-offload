@@ -72,7 +72,7 @@ refresh_paired_cache() {
   mkdir -p "$(dirname "$cache")" 2>/dev/null || return 0
   tmp="$(mktemp "$cache.XXXXXX" 2>/dev/null)" || return 0
   if sed -n 's/^PROJECT=\([^\t]*\)\t\([^\t]*\)\t.*$/\2\t\1/p' <<<"$out" >"$tmp"; then
-    mv -f "$tmp" "$cache"
+    mv -f "$tmp" "$cache" || rm -f "$tmp"
   else
     rm -f "$tmp"
   fi

@@ -51,7 +51,7 @@ assert_allowed() {
   run guard 'cd app && npm run dev'
   local reason
   reason="$(jq -r '.hookSpecificOutput.permissionDecisionReason' <<<"$output")"
-  [ "$reason" = "local-offload: 'npm run dev' is heavy Node/Chromium work; it must not run on this 2 GB reasoning host. Run it on the working side: ~/.claude/skills/local-offload/reasoning/work-task.sh --cmd 'npm run dev' (or a named task: typecheck, build, dev-start). If it is genuinely light, prefix the command with LOCAL_OFFLOAD_ALLOW_HEAVY=1." ]
+  [ "$reason" = "local-offload: 'npm run dev' is heavy Node/Chromium work; it must not run on this 2 GB reasoning host. Run it on the working side: ~/.claude/skills/local-offload/reasoning/work-task.sh --cmd 'npm run dev' (or a named task: typecheck, build, dev-start). If you believe this is a false positive and the command is genuinely light, ask the user; only with their agreement prefix the command with LOCAL_OFFLOAD_ALLOW_HEAVY=1." ]
 }
 
 @test "allowed: the brief's light and offloaded commands" {

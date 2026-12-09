@@ -135,7 +135,7 @@ fi
 desired="$(jq --arg bash "$(hook_cmd guard-bash.sh)" --arg chrome "$(hook_cmd guard-chrome.sh)" \
   --arg start "$(hook_cmd session-start.sh)" '
   def ours: (.command // "") | endswith(" #local-offload");
-  def strip: map(.hooks |= map(select(ours | not))) | map(select(.hooks | length > 0));
+  def strip: map(.hooks = ((.hooks // []) | map(select(ours | not)))) | map(select(.hooks | length > 0));
   .hooks = ((.hooks // {}) | with_entries(.value |= strip) | with_entries(select(.value | length > 0)))
   | .hooks.PreToolUse += [
       {matcher: "Bash", hooks: [{type: "command", command: $bash, timeout: 10}]},
@@ -148,16 +148,18 @@ if [[ "$(jq -cS . <<<"$current")" == "$(jq -cS . <<<"$desired")" ]]; then
   ok "local-offload hooks already registered in $SETTINGS."
 else
   mkdir -p "$(dirname "$SETTINGS")"
-  if [[ -e "$SETTINGS" ]]; then
-    backup="$SETTINGS.local-offload-bak-$(date +%Y%m%d-%H%M%S)"
-    cp -p "$SETTINGS" "$backup"
+  # Write through a symlinked settings.json: replace its target, keep the link.
+  target="$(readlink -f "$SETTINGS")" || target="$SETTINGS"
+  if [[ -e "$target" ]]; then
+    backup="$target.local-offload-bak-$(date +%Y%m%d-%H%M%S)"
+    cp -p "$target" "$backup"
     info "Previous settings kept as $backup"
   fi
-  tmp="$(mktemp "$SETTINGS.XXXXXX")"
+  tmp="$(mktemp "$target.XXXXXX")"
   trap 'rm -f "$tmp"' EXIT
   printf '%s\n' "$desired" >"$tmp"
-  [[ -e "$SETTINGS" ]] && chmod --reference="$SETTINGS" "$tmp"
-  mv -f "$tmp" "$SETTINGS"
+  [[ -e "$target" ]] && chmod --reference="$target" "$tmp"
+  mv -f "$tmp" "$target"
   ok "Registered the local-offload hooks in $SETTINGS (guard-bash, guard-chrome, session-start)."
 fi
 for script in guard-bash.sh guard-chrome.sh session-start.sh; do

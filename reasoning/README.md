@@ -13,7 +13,7 @@
 | `pair.sh` | 将当前项目与工作端目录配对：`--status`（0 已配对 / 10 工作端开发目录下有同名目录 / 11 没有）、`--clone`（克隆到工作端开发目录）、`--with <path>`，两端文件不同时用 `--keep reasoning\|working` 选择保留哪一端。被覆盖一端的未提交改动存入 stash，可能丢失的提交保留在 `local-offload-backup/*` 分支中。首次同步使用 two-way-safe，有冲突时（退出码 13）只报告不覆盖。见 `references/projects.md` |
 | `git-align.sh` | 两端各有自己的 `.git`（Mutagen 只同步文件）。本脚本将落后一端的分支、HEAD 和暂存区移到另一端的提交，不修改文件。历史分叉、落后端最近移动过 HEAD（疑似有意的 reset）或待移动的一端有暂存改动时停止（退出码 2）。`--check` 仅报告；`--eol` 为两端仓库设置 `core.autocrlf=input` |
 | `migrate-names.sh` | 一次性迁移：将使用旧名称（local/remote）的安装升级到新名称，见 `CHANGELOG.md` |
-| `hooks/guard-bash.sh` | Claude Code PreToolUse hook（Bash）：拒绝在本机运行 vite、tsc、构建、测试运行器和浏览器等重负载命令，提示改用 `work-task.sh` |
+| `hooks/guard-bash.sh` | Claude Code PreToolUse hook（Bash）：拒绝在本机运行 vite、tsc、构建、测试运行器和浏览器等重负载命令，提示改用 `work-task.sh`。误判时，以 `LOCAL_OFFLOAD_ALLOW_HEAVY=1 ` 开头的命令一律放行（agent 须先征得用户同意） |
 | `hooks/guard-chrome.sh` | Claude Code PreToolUse hook（`chrome-devtools` MCP）：拒绝 `bringToFront`；每个会话首次调用浏览器前运行 `chrome-ready.sh` |
 | `hooks/session-start.sh` | Claude Code SessionStart hook：当前目录位于推理端开发目录（`REASONING_DEV_ROOT`，未设置时取 `REASONING_PROJECT` 的上级目录）下时，在上下文中加入一行状态：隧道与 CDP 端口是否监听、目录是否已配对（读取 `pair.sh` 写入的 `~/.cache/local-offload/paired-projects`）。不使用 SSH，1 秒内完成 |
 | `common.sh` | 以上脚本共用的函数，仅供 `source` |

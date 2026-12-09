@@ -4,6 +4,26 @@ Notable changes, newest first. Each entry lists what changed and the steps an ex
 install needs. The **working side** is the user's workstation (Windows); the **reasoning
 side** is the host where Claude Code runs (Linux).
 
+## Working-side tasks for single-repository pairing — 2026-12-10
+
+### Added
+
+- Working-side tasks for the upcoming single-repository pairing: `project-prepare` empties a working-side folder for pairing (existing files move to a sibling `<folder>.local-offload-bak-<time>`), and `project-detach-git` moves a paired project's working-side `.git` to `%USERPROFILE%\.local-offload\git-backups\`. The current pairing flow is unchanged.
+- `project-lookup` reports whether the paired working-side folder holds a `.git`.
+- `handoff.ps1` passes the reasoning-side dev folder (`reasoningDevRoot`) to `setup-ssh-alias.sh`.
+
+### Changed
+
+- Protocol version 2. `probe.sh` and `probe.ps1` fail the `protocol` check until both sides are updated.
+
+### Fixed
+
+- `probe.ps1` names `setup-claude.sh` instead of the old `setup-mcp.sh` in its fix text.
+
+### Upgrade
+
+`git -C ~/.claude/skills/local-offload pull --ff-only` on the reasoning side, then `$WORK self-update` (or `git pull --ff-only` in the working-side install).
+
 ## Hooks: heavy-command guard, browser guard, session status — 2026-12-10
 
 ### Added

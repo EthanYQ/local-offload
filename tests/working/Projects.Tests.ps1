@@ -1,0 +1,230 @@
+BeforeAll {
+    . (Join-Path $PSScriptRoot 'TestHelpers.ps1')
+    $script:WorkingDir = (Resolve-Path (Join-Path $PSScriptRoot '..\..\working')).Path
+    # A space and Chinese characters in every path: they travel as base64url.
+    $script:Root = Join-Path $TestDrive '项目 测试'
+    $script:Profile = Join-Path $script:Root '用户 profile'
+    New-Item -ItemType Directory -Path $script:Root, $script:Profile -Force | Out-Null
+
+    function New-ProjectFolder {
+        param([string]$Name, [switch]$GitDir, [string]$GitFile)
+        $path = Join-Path $script:Root "工作 $Name"
+        New-Item -ItemType Directory -Path $path -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $path 'index.html') -Value '<p>keep</p>'
+        if ($GitDir) {
+            New-Item -ItemType Directory -Path (Join-Path $path '.git\objects') -Force | Out-Null
+            Set-Content -LiteralPath (Join-Path $path '.git\HEAD') -Value 'ref: refs/heads/main'
+        }
+        if ($GitFile) { Set-Content -LiteralPath (Join-Path $path '.git') -Value $GitFile }
+        return $path
+    }
+
+    $script:Paths = @{
+        alpha = New-ProjectFolder alpha
+        beta  = New-ProjectFolder beta -GitDir
+        gamma = New-ProjectFolder gamma -GitFile 'gitdir: C:/elsewhere/.git/worktrees/gamma'
+        delta = New-ProjectFolder delta
+        eps   = New-ProjectFolder eps -GitDir
+    }
+    $script:Config = New-TestConfig -Projects @(
+        foreach ($name in 'alpha', 'beta', 'gamma', 'delta', 'eps') {
+            @{ name = $name; workingPath = $script:Paths[$name]; reasoningPath = "/srv/项目 $name" }
+        }
+    )
+    $script:NewReasoning = ConvertTo-Base64Url '/srv/项目 new'
+
+    function Invoke-Prepare {
+        param([string]$Path)
+        Invoke-RunTask -Task project-prepare -ConfigPath $script:Config -WorkingPathB64 (ConvertTo-Base64Url $Path) -ReasoningPathB64 $script:NewReasoning
+    }
+
+    function Get-Backups {
+        param([string]$Path)
+        @(Get-ChildItem -LiteralPath (Split-Path -Parent $Path) -Directory -Force |
+                Where-Object { $_.Name -like "$(Split-Path -Leaf $Path).local-offload-bak-*" })
+    }
+
+    # Child processes inherit this: git backups land under $TestDrive, never in the real profile.
+    $script:SavedProfile = $env:USERPROFILE
+    $env:USERPROFILE = $script:Profile
+}
+
+AfterAll {
+    $env:USERPROFILE = $script:SavedProfile
+}
+
+Describe 'project-prepare' {
+    It 'creates a missing folder' {
+        $path = Join-Path $script:Root '新 目录\missing app'
+        $result = Invoke-Prepare $path
+        $result.ExitCode | Should -Be 0
+        $result.Kv['PREPARED'] | Should -Be $path
+        $result.Kv['MOVED_TO'] | Should -BeExactly ''
+        Test-Path -LiteralPath $path -PathType Container | Should -BeTrue
+    }
+
+    It 'leaves an empty folder as it is' {
+        $path = Join-Path $script:Root '空 文件夹'
+        New-Item -ItemType Directory -Path $path | Out-Null
+        $result = Invoke-Prepare $path
+        $result.ExitCode | Should -Be 0
+        $result.Kv['PREPARED'] | Should -Be $path
+        $result.Kv['MOVED_TO'] | Should -BeExactly ''
+        @(Get-Backups $path).Count | Should -Be 0
+    }
+
+    It 'moves a non-empty folder aside, .git included, and leaves an empty one' {
+        $path = Join-Path $script:Root '旧 项目'
+        New-Item -ItemType Directory -Path (Join-Path $path '.git') -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $path 'a.txt') -Value 'user data'
+        Set-Content -LiteralPath (Join-Path $path '.git\HEAD') -Value 'ref: refs/heads/main'
+        $result = Invoke-Prepare $path
+        $result.ExitCode | Should -Be 0
+        $result.Kv['PREPARED'] | Should -Be $path
+        $backup = $result.Kv['MOVED_TO']
+        $backup | Should -Match '\.local-offload-bak-\d{8}-\d{6}$'
+        $backup.StartsWith("$path.local-offload-bak-") | Should -BeTrue
+        Get-Content -LiteralPath (Join-Path $backup 'a.txt') | Should -Be 'user data'
+        Test-Path -LiteralPath (Join-Path $backup '.git\HEAD') | Should -BeTrue
+        @(Get-ChildItem -LiteralPath $path -Force).Count | Should -Be 0
+    }
+
+    It 'refuses a path that is a file' {
+        $path = Join-Path $script:Root '一个 文件.txt'
+        Set-Content -LiteralPath $path -Value 'x'
+        $result = Invoke-Prepare $path
+        $result.ExitCode | Should -Be 2
+        $result.Kv['REFUSED'] | Should -Not -BeNullOrEmpty
+        Get-Content -LiteralPath $path | Should -Be 'x'
+    }
+
+    It 'refuses the workingPath of a paired project and leaves it untouched' {
+        $result = Invoke-Prepare $script:Paths.alpha
+        $result.ExitCode | Should -Be 2
+        $result.Kv['REFUSED'] | Should -Match 'alpha'
+        Test-Path -LiteralPath (Join-Path $script:Paths.alpha 'index.html') | Should -BeTrue
+        @(Get-Backups $script:Paths.alpha).Count | Should -Be 0
+    }
+
+    It 'refuses a folder that contains a paired project' {
+        $result = Invoke-Prepare $script:Root
+        $result.ExitCode | Should -Be 2
+        $result.Kv['REFUSED'] | Should -Not -BeNullOrEmpty
+        Test-Path -LiteralPath (Join-Path $script:Paths.alpha 'index.html') | Should -BeTrue
+    }
+
+    It 'refuses a reasoning-side folder that is already paired with another working-side folder' {
+        $path = Join-Path $script:Root '另一个 目录'
+        New-Item -ItemType Directory -Path $path | Out-Null
+        Set-Content -LiteralPath (Join-Path $path 'a.txt') -Value 'x'
+        $result = Invoke-RunTask -Task project-prepare -ConfigPath $script:Config -WorkingPathB64 (ConvertTo-Base64Url $path) -ReasoningPathB64 (ConvertTo-Base64Url '/srv/项目 alpha')
+        $result.ExitCode | Should -Be 2
+        $result.Kv['REFUSED'] | Should -Match 'alpha'
+        Test-Path -LiteralPath (Join-Path $path 'a.txt') | Should -BeTrue
+    }
+
+    It 'exits 1 with ERROR and moves nothing when a file is held open' {
+        $path = Join-Path $script:Root '占用 目录'
+        New-Item -ItemType Directory -Path (Join-Path $path 'src') -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $path 'a.txt') -Value 'x'
+        Set-Content -LiteralPath (Join-Path $path 'src\b.txt') -Value 'y'
+        $lock = [System.IO.File]::Open((Join-Path $path 'src\b.txt'), 'Open', 'Read', 'None')
+        try {
+            $result = Invoke-Prepare $path
+        } finally {
+            $lock.Close()
+        }
+        $result.ExitCode | Should -Be 1
+        $result.Kv['ERROR'] | Should -Match ([regex]::Escape("close programs using $path"))
+        Test-Path -LiteralPath (Join-Path $path 'a.txt') | Should -BeTrue
+        Test-Path -LiteralPath (Join-Path $path 'src\b.txt') | Should -BeTrue
+        @(Get-Backups $path).Count | Should -Be 0
+    }
+
+    It 'stops the dev server that dev-start runs in that folder first' {
+        $path = Join-Path $script:Root 'vite 目录'
+        New-Item -ItemType Directory -Path $path | Out-Null
+        Set-Content -LiteralPath (Join-Path $path 'a.txt') -Value 'x'
+        $process = Start-Process -FilePath (Get-Process -Id $PID).Path -ArgumentList '-NoProfile', '-Command', 'Start-Sleep 60' -WorkingDirectory $path -PassThru
+        $stateDir = Join-Path $script:WorkingDir '.state'
+        New-Item -ItemType Directory -Path $stateDir -Force | Out-Null
+        $statePath = Join-Path $stateDir 'vite.json'
+        $saved = if (Test-Path -LiteralPath $statePath) { Get-Content -LiteralPath $statePath -Raw }
+        try {
+            @{ project = 'x'; pid = $process.Id; port = 5999; cwd = $path; startedAt = $process.StartTime.ToString('o') } |
+                ConvertTo-Json | Set-Content -LiteralPath $statePath -Encoding utf8
+            $result = Invoke-Prepare $path
+            $result.ExitCode | Should -Be 0
+            $result.Kv['MOVED_TO'] | Should -Match '\.local-offload-bak-\d{8}-\d{6}$'
+            $process.HasExited | Should -BeTrue
+            Test-Path -LiteralPath $statePath | Should -BeFalse
+        } finally {
+            if (-not $process.HasExited) { $process.Kill() }
+            if ($saved) { Set-Content -LiteralPath $statePath -Value $saved -NoNewline }
+        }
+    }
+}
+
+Describe 'project-detach-git' {
+    It 'moves a .git folder to the git-backups folder in the user profile' {
+        $result = Invoke-RunTask -Task project-detach-git -ConfigPath $script:Config -Project beta
+        $result.ExitCode | Should -Be 0
+        $moved = $result.Kv['MOVED_TO']
+        $backups = [regex]::Escape((Join-Path $script:Profile '.local-offload\git-backups'))
+        $moved | Should -Match "^$backups\\beta-\d{8}-\d{6}\\\.git$"
+        Get-Content -LiteralPath (Join-Path $moved 'HEAD') | Should -Be 'ref: refs/heads/main'
+        Test-Path -LiteralPath (Join-Path $moved 'objects') -PathType Container | Should -BeTrue
+        Test-Path -LiteralPath (Join-Path $script:Paths.beta '.git') | Should -BeFalse
+        Test-Path -LiteralPath (Join-Path $script:Paths.beta 'index.html') | Should -BeTrue
+    }
+
+    It 'moves a .git file (a worktree link) too' {
+        $result = Invoke-RunTask -Task project-detach-git -ConfigPath $script:Config -Project gamma
+        $result.ExitCode | Should -Be 0
+        $moved = $result.Kv['MOVED_TO']
+        $moved | Should -Match '\\gamma-\d{8}-\d{6}\\\.git$'
+        Get-Content -LiteralPath $moved | Should -Match '^gitdir: '
+        Test-Path -LiteralPath (Join-Path $script:Paths.gamma '.git') | Should -BeFalse
+    }
+
+    It 'prints an empty MOVED_TO when there is no .git' {
+        $result = Invoke-RunTask -Task project-detach-git -ConfigPath $script:Config -Project delta
+        $result.ExitCode | Should -Be 0
+        $result.Kv.ContainsKey('MOVED_TO') | Should -BeTrue
+        $result.Kv['MOVED_TO'] | Should -BeExactly ''
+    }
+
+    It 'exits 4 for an unknown project' {
+        $result = Invoke-RunTask -Task project-detach-git -ConfigPath $script:Config -Project no-such-project
+        $result.ExitCode | Should -Be 4
+        $result.Kv['UNPAIRED'] | Should -Be 'no-such-project'
+    }
+}
+
+Describe 'project-lookup PAIRED_HAS_GIT' {
+    It 'is 1 for a paired project with .git and 0 after project-detach-git' {
+        $reasoning = ConvertTo-Base64Url '/srv/项目 eps'
+        $before = Invoke-RunTask -Task project-lookup -ConfigPath $script:Config -ReasoningPathB64 $reasoning
+        $before.ExitCode | Should -Be 0
+        $before.Kv['PAIRED'] | Should -Be 'eps'
+        $before.Kv['PAIRED_HAS_GIT'] | Should -Be '1'
+        (Invoke-RunTask -Task project-detach-git -ConfigPath $script:Config -Project eps).ExitCode | Should -Be 0
+        $after = Invoke-RunTask -Task project-lookup -ConfigPath $script:Config -ReasoningPathB64 $reasoning
+        $after.Kv['PAIRED_HAS_GIT'] | Should -Be '0'
+    }
+
+    It 'is 0 when the folder is not paired' {
+        $result = Invoke-RunTask -Task project-lookup -ConfigPath $script:Config -ReasoningPathB64 $script:NewReasoning
+        $result.ExitCode | Should -Be 0
+        $result.Kv['PAIRED'] | Should -BeExactly ''
+        $result.Kv['PAIRED_HAS_GIT'] | Should -Be '0'
+    }
+}
+
+Describe 'built-in task list' {
+    It 'names the new project tasks' {
+        $result = Invoke-RunTask -Task no-such-task -ConfigPath $script:Config -Project alpha
+        $result.Output | Should -Match 'project-prepare'
+        $result.Output | Should -Match 'project-detach-git'
+    }
+}

@@ -29,9 +29,15 @@
 
     项目（多项目与配对，见 references/projects.md；参数里的路径和 URL 用 base64url 传递）：
       projects        列出已配对的项目和两端的开发目录
-      project-lookup  -ReasoningPathB64 [-WorkingPathB64]：该推理端目录是否已配对；工作端候选
-                      目录（默认 workingDevRoot\<同名>）是否存在、是否 git 仓库、origin、HEAD、
-                      分支、有无未提交改动（key=value）
+      project-lookup  -ReasoningPathB64 [-WorkingPathB64]：该推理端目录是否已配对、配对的工作端目录
+                      里有没有 .git（PAIRED_HAS_GIT）；工作端候选目录（默认 workingDevRoot\<同名>）
+                      是否存在、是否 git 仓库、origin、HEAD、分支、有无未提交改动（key=value）
+      project-prepare -WorkingPathB64 -ReasoningPathB64：为配对准备一个空的工作端目录。不存在则创建；
+                      不为空则整个移到同级的 <目录>.local-offload-bak-<时间>（MOVED_TO=）再建空目录。
+                      先停止在该目录运行的 dev-start 进程。是文件或已属于某个项目时 REFUSED=，退出 2；
+                      移动失败（文件被占用）时 ERROR=，退出 1，什么也没有移动
+      project-detach-git -Project <name>：把项目工作端目录里的 .git（目录，或 worktree 的 .git 文件）
+                      移到 %USERPROFILE%\.local-offload\git-backups\<name>-<时间>\.git（MOVED_TO=）
       project-clone   -WorkingPathB64 -ReasoningPathB64 [-CloneUrlB64]：克隆到工作端候选目录
                       （先试 origin，失败再从推理端仓库克隆），core.autocrlf=input
       project-snapshot -WorkingPathB64 [-ReasoningPathB64 -Push]：把工作区（含未跟踪、未忽略的
@@ -741,6 +747,7 @@ function Invoke-ProjectLookup {
         PAIRED            = if ($paired) { $paired.name } else { '' }
         PAIRED_REASONING  = if ($paired) { $paired.reasoningPath } else { '' }
         PAIRED_WORKING    = if ($paired) { $paired.workingPath } else { '' }
+        PAIRED_HAS_GIT    = if ($paired -and (Test-Path -LiteralPath (Join-Path $paired.workingPath '.git'))) { '1' } else { '0' }
         WORKING_DEV_ROOT  = $config.workingDevRoot
         NAME_TAKEN        = if (Select-ConfigProject -Config $config -Name $leaf) { '1' } else { '0' }
         CANDIDATE         = $candidate
@@ -958,6 +965,122 @@ function Invoke-ProjectRemove {
     return 0
 }
 
+# ---------------------------------------------------------------- single-git pairing
+# git lives on the reasoning side only; the working-side folder is a build mirror that the
+# first sync fills. Nothing the user owns is deleted: it is moved aside and the new place is
+# printed.
+
+function Get-BackupStamp { return (Get-Date -Format 'yyyyMMdd-HHmmss') }
+
+# One rename on the same volume: it happens completely or not at all. (Move-Item is not
+# enough: when a file inside is held open it moves what it can and leaves the rest.)
+function Move-PathAtomic {
+    param([string]$Path, [string]$Destination)
+    try {
+        if (Test-Path -LiteralPath $Path -PathType Container) { [System.IO.Directory]::Move($Path, $Destination) }
+        else { [System.IO.File]::Move($Path, $Destination) }
+    } catch {
+        $inner = $_.Exception.InnerException
+        throw $(if ($inner) { $inner.Message } else { $_.Exception.Message })
+    }
+}
+
+# True when one path is the other or lies inside it (Windows paths, case-insensitive).
+function Test-PathOverlap {
+    param([string]$First, [string]$Second)
+    $one = (Get-FullWorkingPath $First) + '\'
+    $two = (Get-FullWorkingPath $Second) + '\'
+    return ($one.StartsWith($two, [StringComparison]::OrdinalIgnoreCase) -or $two.StartsWith($one, [StringComparison]::OrdinalIgnoreCase))
+}
+
+# Stops dev-start's process tree when it runs in $Path or below.
+function Stop-DevServerIn {
+    param([string]$Path)
+    $state = Read-StateJson -Name 'vite.json'
+    if (-not $state -or -not $state.cwd) { return }
+    $inside = ((Get-FullWorkingPath $state.cwd) + '\').StartsWith((Get-FullWorkingPath $Path) + '\', [StringComparison]::OrdinalIgnoreCase)
+    if (-not $inside) { return }
+    $process = Get-TrackedProcess -State $state
+    if ($process) {
+        Write-Host "停止在该目录运行的 dev server（PID $($process.Id)）..."
+        [void](Stop-ProcessTree -ProcessId $process.Id)
+    }
+    Remove-StateJson -Name 'vite.json'
+}
+
+function Invoke-ProjectPrepare {
+    $config = Get-RequiredConfig
+    $path = Get-FullWorkingPath (Get-ArgumentPath $WorkingPathB64 '-WorkingPathB64')
+    $reasoningPath = (Get-ArgumentPath $ReasoningPathB64 '-ReasoningPathB64').TrimEnd('/')
+    $refused = ''
+    if (Test-Path -LiteralPath $path -PathType Leaf) { $refused = "$path 是一个文件，不是目录" }
+    foreach ($other in $config.projects) {
+        if ($refused) { break }
+        if (Test-PathOverlap $path $other.workingPath) {
+            $refused = "$path 与已配对项目 $($other.name) 的工作端目录 $($other.workingPath) 重叠"
+        } elseif ($other.reasoningPath -eq $reasoningPath) {
+            $refused = "推理端目录 $reasoningPath 已与项目 $($other.name) 的工作端目录 $($other.workingPath) 配对"
+        }
+    }
+    if ($refused) { Write-Host "REFUSED=$refused"; return 2 }
+
+    $movedTo = ''
+    if (Test-Path -LiteralPath $path -PathType Container) {
+        if (Get-ChildItem -LiteralPath $path -Force | Select-Object -First 1) {
+            Stop-DevServerIn $path
+            $movedTo = "$path.local-offload-bak-$(Get-BackupStamp)"
+            if (Test-Path -LiteralPath $movedTo) { Write-Host "ERROR=备份位置已存在：$movedTo; retry in a second"; return 1 }
+            try {
+                Move-PathAtomic $path $movedTo
+            } catch {
+                Write-Host "ERROR=$($_.Exception.Message); close programs using $path (an editor, a dev server) and retry"
+                return 1
+            }
+        }
+    }
+    New-Item -ItemType Directory -Path $path -Force | Out-Null
+    if ($movedTo) { Write-Host "[local-offload] 原有文件已移到 $movedTo" }
+    Write-Host "PREPARED=$path"
+    Write-Host "MOVED_TO=$movedTo"
+    return 0
+}
+
+function Invoke-ProjectDetachGit {
+    $config = Get-RequiredConfig
+    if (-not $Project) { Write-Host 'project-detach-git 需要 -Project <name>'; return 1 }
+    $entry = Select-ConfigProject -Config $config -Name $Project
+    if (-not $entry) { [void](Select-TaskProject -Config $config); return 4 }
+    $git = Join-Path $entry.workingPath '.git'
+    if (-not (Test-Path -LiteralPath $git)) { Write-Host 'MOVED_TO='; return 0 }
+    $backup = Join-Path $env:USERPROFILE ".local-offload\git-backups\$($entry.name)-$(Get-BackupStamp)"
+    if (Test-Path -LiteralPath $backup) { Write-Host "ERROR=备份位置已存在：$backup; retry in a second"; return 1 }
+    $target = Join-Path $backup '.git'
+    $staged = $git
+    try {
+        if ([System.IO.Path]::GetPathRoot((Get-FullWorkingPath $git)) -ine [System.IO.Path]::GetPathRoot((Get-FullWorkingPath $backup))) {
+            # Another volume: Move-Item copies, then deletes, and can stop half-way. Rename it out
+            # of the synced folder first (atomic, on the same volume), then move it over.
+            $staged = "$($entry.workingPath.TrimEnd('\')).local-offload-git-$(Get-BackupStamp)"
+            Move-PathAtomic $git $staged
+            New-Item -ItemType Directory -Path $backup -Force | Out-Null
+            Move-Item -LiteralPath $staged -Destination $target -ErrorAction Stop
+        } else {
+            New-Item -ItemType Directory -Path $backup -Force | Out-Null
+            Move-PathAtomic $git $target
+        }
+    } catch {
+        if (-not (Get-ChildItem -LiteralPath $backup -Force -ErrorAction SilentlyContinue | Select-Object -First 1)) {
+            Remove-Item -LiteralPath $backup -Force -ErrorAction SilentlyContinue
+        }
+        $where = if ($staged -ne $git -and (Test-Path -LiteralPath $staged)) { "；.git 现在在 $staged" } else { '' }
+        Write-Host "ERROR=$($_.Exception.Message)$where; close programs using $git (an editor, a git client) and retry"
+        return 1
+    }
+    Write-Host "[local-offload] 工作端的 .git 已移到 $target"
+    Write-Host "MOVED_TO=$target"
+    return 0
+}
+
 # ---------------------------------------------------------------- extensions
 function Get-NamedExtension {
     param($Config)
@@ -1053,8 +1176,8 @@ function Invoke-NamedTask {
     $definition = Get-TaskDefinition -Config $Config -Name $Name
     if (-not $definition -or [string]::IsNullOrWhiteSpace($definition.command)) {
         Write-Host "未知任务：$Name"
-        Write-Host '内置任务：chrome-start, chrome-restart, chrome-status, chrome-gpu, dev-start, dev-stop, dev-logs, sync-status, sync-resume, sync-flush, sync-create, sync-pause, host-repair, self-update, __version__, git-state, git-adopt, git-eol, projects, project-lookup, project-clone, project-snapshot, project-apply, project-add, project-remove, ext-list, ext-reload, ext-start, ext-stop'
-        $names = @($Config.tasks.PSObject.Properties.Name)
+        Write-Host '内置任务：chrome-start, chrome-restart, chrome-status, chrome-gpu, dev-start, dev-stop, dev-logs, sync-status, sync-resume, sync-flush, sync-create, sync-pause, host-repair, self-update, __version__, git-state, git-adopt, git-eol, projects, project-lookup, project-clone, project-snapshot, project-apply, project-add, project-remove, project-prepare, project-detach-git, ext-list, ext-reload, ext-start, ext-stop'
+        $names = @($Config.tasks.PSObject.Properties | ForEach-Object Name)
         if ($names.Count -gt 0) { Write-Host "配置任务：$($names -join ', ')" }
         Write-Host '临时命令：-CommandBase64 <base64>'
         return 1
@@ -1117,6 +1240,8 @@ try {
         'project-apply' { exit (Invoke-ProjectApply) }
         'project-add' { exit (Invoke-ProjectAdd) }
         'project-remove' { exit (Invoke-ProjectRemove) }
+        'project-prepare' { exit (Invoke-ProjectPrepare) }
+        'project-detach-git' { exit (Invoke-ProjectDetachGit) }
         'ext-list' { exit (Show-Extensions) }
         'ext-reload' { exit (Start-ExtensionTunnel -Config $config -Force) }
         'ext-start' { exit (Invoke-ExtStart) }

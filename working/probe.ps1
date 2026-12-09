@@ -277,7 +277,7 @@ echo __LOCAL_OFFLOAD_END__
 
         $mcp = & $get 'mcp'
         if ($mcp -match "127\.0\.0\.1:$cdpPort") { Add-Result 'reasoning-mcp' 'ok' "chrome-devtools -> $mcp" }
-        else { Add-Result 'reasoning-mcp' 'fail' 'chrome-devtools MCP not registered (user scope)' 'ssh <reasoningHost> ~/.claude/skills/local-offload/reasoning/setup-mcp.sh' }
+        else { Add-Result 'reasoning-mcp' 'fail' 'chrome-devtools MCP not registered (user scope)' 'ssh <reasoningHost> ~/.claude/skills/local-offload/reasoning/setup-claude.sh' }
     }
 }
 

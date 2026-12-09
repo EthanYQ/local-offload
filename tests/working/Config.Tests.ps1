@@ -108,3 +108,24 @@ Describe 'Expand-TaskCommand' {
         Expand-TaskCommand -Command 'cd "{{workingProjectPath}}"' -Config $config | Should -Be 'cd "D:\我的 项目\app one"'
     }
 }
+
+Describe 'handoff.ps1' {
+    BeforeAll {
+        $project = Join-Path $TestDrive 'handoff app'
+        New-Item -ItemType Directory -Path $project -Force | Out-Null
+        $script:HandoffConfig = New-TestConfig -Projects @(@{ name = 'app'; workingPath = $project; reasoningPath = '/srv/dev/app' }) -Extra @{ reasoningDevRoot = '/srv/开发 root' }
+        $script:Handoff = Join-Path $script:WorkingDir 'handoff.ps1'
+    }
+
+    It 'prints REASONING_DEV_ROOT in the env format' {
+        $output = (& pwsh -NoProfile -File $script:Handoff -Format env -ConfigPath $script:HandoffConfig 2>&1) -join "`n"
+        $LASTEXITCODE | Should -Be 0
+        $output | Should -Match "(?m)^REASONING_DEV_ROOT='/srv/开发 root'$"
+    }
+
+    It 'passes --reasoning-dev-root in the args format' {
+        $output = (& pwsh -NoProfile -File $script:Handoff -Format args -ConfigPath $script:HandoffConfig 2>&1) -join "`n"
+        $LASTEXITCODE | Should -Be 0
+        $output | Should -Match "--reasoning-dev-root '/srv/开发 root'"
+    }
+}

@@ -49,6 +49,8 @@ try {
         # The first project: a default for scripts run outside any project folder.
         REASONING_PROJECT  = $config.reasoningProjectPath
         WORK_PROJECT     = $config.workingProjectPath
+        # Where new reasoning-side projects are created (config reasoningDevRoot).
+        REASONING_DEV_ROOT = $config.reasoningDevRoot
     }
     if ($values.WORK_PWSH -match '\\WindowsApps\\') {
         Write-Warning 'pwsh resolves to the Microsoft Store alias, which sshd cannot run. Install the MSI or portable PowerShell 7 first.'
@@ -73,7 +75,8 @@ try {
             $flags = @(
                 '--alias', $values.WORK_ALIAS, '--user', $values.WORK_USER, '--port', $values.WORK_SSH_PORT,
                 '--pwsh', $values.WORK_PWSH, '--run-task', $values.WORK_RUN_TASK,
-                '--reasoning-project', $values.REASONING_PROJECT, '--working-project', $values.WORK_PROJECT
+                '--reasoning-project', $values.REASONING_PROJECT, '--working-project', $values.WORK_PROJECT,
+                '--reasoning-dev-root', $values.REASONING_DEV_ROOT
             )
             ($flags | ForEach-Object { if ($_ -like '--*') { $_ } else { ConvertTo-BashLiteral $_ } }) -join ' '
         }

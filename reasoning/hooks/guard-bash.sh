@@ -317,14 +317,7 @@ is_heavy() {
     *) return 1 ;;
   esac
 
-  # Package manager: skip global options (some take a value).
-  while ((k < n)); do
-    case ${w[k]} in
-      --prefix | -C | --dir | --filter | -F | --cwd | -w | --workspace) k=$((k + 2)) ;;
-      -*) ((k++)) ;;
-      *) break ;;
-    esac
-  done
+  skip_pm_opts
   if ((k >= n)); then
     [[ $cmd == yarn ]] # bare yarn installs
     return
@@ -338,7 +331,7 @@ is_heavy() {
   fi
   case $sub in
     run | run-script)
-      while ((k < n)) && [[ ${w[k]} == -* ]]; do ((k++)); done
+      skip_pm_opts
       ((k < n)) && heavy_script "${w[k]}"
       ;;
     exec | x | dlx)
@@ -357,6 +350,19 @@ is_heavy() {
       [[ $cmd != npm ]] && heavy_script "$sub"
       ;;
   esac
+}
+
+# Advance the caller's k past package-manager options in w (some take a value; pnpm -w
+# is --workspace-root, a flag, while npm -w names a workspace).
+skip_pm_opts() {
+  while ((k < n)); do
+    case ${w[k]} in
+      --prefix | -C | --dir | --filter | -F | --cwd | --workspace) k=$((k + 2)) ;;
+      -w) if [[ $cmd == npm ]]; then k=$((k + 2)); else ((k++)); fi ;;
+      -*) ((k++)) ;;
+      *) break ;;
+    esac
+  done
 }
 
 # npx-style runner arguments: is the package it runs heavy?

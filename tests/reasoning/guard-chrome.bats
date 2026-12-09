@@ -74,22 +74,42 @@ marker() { printf '%s' "$XDG_RUNTIME_DIR/local-offload/chrome-ready-$1"; }
   [ "$(ready_runs)" -eq 2 ]
 }
 
-@test "chrome-ready failure: allowed, no marker, the next call retries" {
+failed_marker() { printf '%s' "$XDG_RUNTIME_DIR/local-offload/chrome-failed-$1"; }
+
+@test "chrome-ready failure: allowed, no ready marker, a failed marker" {
   export FAKE_READY_EXIT=3
   run --separate-stderr guard list_pages '{}' sess-C
   [ "$status" -eq 0 ]
   [ -z "$output" ]
   [ ! -e "$(marker sess-C)" ]
-  run --separate-stderr guard list_pages '{}' sess-C
-  [ "$status" -eq 0 ]
-  [ -z "$output" ]
-  [ "$(ready_runs)" -eq 2 ]
-  FAKE_READY_EXIT=0 run --separate-stderr guard list_pages '{}' sess-C
-  [ -f "$(marker sess-C)" ]
-  [ "$(ready_runs)" -eq 3 ]
+  [ -f "$(failed_marker sess-C)" ]
+  [ "$(ready_runs)" -eq 1 ]
 }
 
-@test "missing chrome-ready script: allowed, no marker" {
+@test "after a failure, an immediate second call does not run chrome-ready" {
+  export FAKE_READY_EXIT=3
+  run --separate-stderr guard list_pages '{}' sess-F
+  run --separate-stderr guard list_pages '{}' sess-F
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+  [ "$(ready_runs)" -eq 1 ]
+}
+
+@test "a failed marker older than 60 s is retried; success clears it" {
+  export FAKE_READY_EXIT=3
+  run --separate-stderr guard list_pages '{}' sess-G
+  touch -d '61 seconds ago' "$(failed_marker sess-G)"
+  run --separate-stderr guard list_pages '{}' sess-G
+  [ "$(ready_runs)" -eq 2 ]
+  [ -f "$(failed_marker sess-G)" ]
+  touch -d '61 seconds ago' "$(failed_marker sess-G)"
+  FAKE_READY_EXIT=0 run --separate-stderr guard list_pages '{}' sess-G
+  [ "$(ready_runs)" -eq 3 ]
+  [ -f "$(marker sess-G)" ]
+  [ ! -e "$(failed_marker sess-G)" ]
+}
+
+@test "missing chrome-ready script: allowed, no ready marker" {
   export LOCAL_OFFLOAD_CHROME_READY="$BATS_TEST_TMPDIR/absent.sh"
   run --separate-stderr guard list_pages '{}' sess-D
   [ "$status" -eq 0 ]

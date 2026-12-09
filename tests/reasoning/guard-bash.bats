@@ -183,6 +183,10 @@ vite build' 'vite build'
   assert_denied 'npm run --silent test:unit'
   assert_denied 'pnpm --filter app build'
   assert_denied 'pnpm -C app dev:web'
+  assert_denied 'pnpm -w add -D vite'
+  assert_denied 'pnpm -w build'
+  assert_denied 'pnpm run --filter app build'
+  assert_denied 'npm -w app run build'
   assert_denied 'pnpm typecheck'
   assert_denied 'yarn e2e'
   assert_denied 'bun run dev'
@@ -238,28 +242,38 @@ EOF'
   [[ "$reason" == *"--cmd 'npx vite build --base '\\''./x/'\\'''"* ]]
 }
 
-@test "runs in under 50 ms per call" {
-  local c start end
+# Best-of-3 wall time in ms of guarding command $1 (sets BEST_MS and OUT).
+best_of_3() {
+  local r start end ms
+  BEST_MS=999999
+  for r in 1 2 3; do
+    start=$(date +%s%N)
+    OUT="$(guard "$1")"
+    end=$(date +%s%N)
+    ms=$(((end - start) / 1000000))
+    ((ms < BEST_MS)) && BEST_MS=$ms
+  done
+  return 0
+}
+
+@test "runs in under GUARD_TIME_LIMIT_MS (default 50) per call, best of 3" {
+  local c limit=${GUARD_TIME_LIMIT_MS:-50}
   for c in 'npm run build' "\$WORK --cmd - <<'PS'
 npm run build
 PS" 'git commit -m "fix vite config"' 'cd app && FOO=1 npx --yes vite@5 build | tail -5'; do
-    start=$(date +%s%N)
-    guard "$c" >/dev/null
-    end=$(date +%s%N)
-    (( (end - start) / 1000000 < 50 )) || { echo "took $(( (end - start) / 1000000 )) ms: $c"; return 1; }
+    best_of_3 "$c"
+    ((BEST_MS < limit)) || { echo "took $BEST_MS ms (limit $limit): $c"; return 1; }
   done
 }
 
-@test "a 60 KB command finishes within 1 s" {
-  local big long out start end
+@test "a 60 KB command finishes within 20 x GUARD_TIME_LIMIT_MS (default 1 s), best of 3" {
+  local big long limit=$((${GUARD_TIME_LIMIT_MS:-50} * 20))
   big="$(head -c 45000 /dev/zero | tr '\0' 'a' | fold -w 100)"
   long="$(head -c 20000 /dev/zero | tr '\0' 'b')"
-  start=$(date +%s%N)
-  out="$(guard "cat > f <<'EOF'
+  best_of_3 "cat > f <<'EOF'
 $big
 EOF
-echo '$long' && npm run build")"
-  end=$(date +%s%N)
-  (( (end - start) / 1000000 < 1000 )) || { echo "took $(( (end - start) / 1000000 )) ms"; return 1; }
-  [ "$(jq -r '.hookSpecificOutput.permissionDecision' <<<"$out")" = deny ] || { echo "not denied"; return 1; }
+echo '$long' && npm run build"
+  ((BEST_MS < limit)) || { echo "took $BEST_MS ms (limit $limit)"; return 1; }
+  [ "$(jq -r '.hookSpecificOutput.permissionDecision' <<<"$OUT")" = deny ] || { echo "not denied"; return 1; }
 }

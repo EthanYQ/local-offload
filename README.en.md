@@ -9,7 +9,7 @@ This repository has two roles:
 - **Deployment tool**: `working/` (working-side scripts, currently Windows PowerShell) and `reasoning/` (reasoning-side scripts, Linux bash) build the bridge.
 - **Claude Code skill**: the repository root is the skill directory; cloning it to `~/.claude/skills/local-offload` installs it. On the reasoning side, Claude Code follows `SKILL.md` and hands heavy work to the working side; on the working side, Claude Code uses it to deploy and repair the bridge.
 
-No compliance risk: it only reuses mature components, no custom proxy: Windows OpenSSH Server, an SSH reverse tunnel, Mutagen, the Chrome DevTools Protocol, a Windows scheduled task, and [chrome-devtools-mcp](https://github.com/ChromeDevTools/chrome-devtools-mcp).
+It only reuses established components, with no custom proxy: Windows OpenSSH Server, an SSH reverse tunnel, Mutagen, the Chrome DevTools Protocol, a Windows scheduled task, and [chrome-devtools-mcp](https://github.com/ChromeDevTools/chrome-devtools-mcp).
 
 ### Terms
 
@@ -125,11 +125,26 @@ reasoning/work-task.sh projects              # the paired projects; --project <n
 
 All tasks and exit codes: [references/quoting-and-tasks.md](references/quoting-and-tasks.md).
 
-Other tools (a Blender MCP, say): put an `extension.json` for the tool in the working side's extensions folder (`%USERPROFILE%\.local-offload\extensions`, outside the skill checkout, so updates never touch it) listing the ports to forward, then run `reasoning/work-task.sh ext-reload` on the reasoning side; the main tunnel keeps running. Format, validation rules and a complete Blender example (in Chinese): [docs/extending.md](docs/extending.md).
+Other tools (a Blender MCP, say): each tool's `extension.json` should be placed in the working side's extensions folder (default `%USERPROFILE%\.local-offload\extensions`, `extensionsPath` in `config.local.json` to change it), listing the ports to forward; then run `reasoning/work-task.sh ext-reload` on the reasoning side. The main tunnel keeps running. Local extensions are unaffected by skill updates. Format, validation rules and a complete Blender example (in Chinese): [docs/extending.md](docs/extending.md).
 
 Updating: run `git pull --ff-only` in the skill folder on the reasoning side, then `reasoning/work-task.sh self-update` to bring the working-side checkout up to date (it refuses, without overwriting anything, if that checkout has uncommitted changes). Both sides must run the same revision (the reasoning-side scripts call `run-task.ps1` on the working side); both probes compare them. Notable changes and upgrade steps are in [CHANGELOG.md](CHANGELOG.md).
 
 Don't move the working-side checkout (project folders can move: `project-remove`, then `pair.sh --with <new path>` on the reasoning side): the scheduled task, the desktop shortcut and `WORK_RUN_TASK` in the reasoning side's `reasoning.env` all point into it. If you move it, run `run-task.ps1 -Task host-repair` (re-points the scheduled task and the shortcut) and update `WORK_RUN_TASK`.
+
+## Your own files
+
+The skill repository holds only what is true for every install: behaviour, defaults, templates. Whatever belongs to one machine or one person lives in your own files, outside the repository; skill updates do not affect them:
+
+| What | Working side | Reasoning side | Template in the repository |
+| --- | --- | --- | --- |
+| Settings | `working/config.local.json` (git-ignored) | `~/.config/local-offload/reasoning.env` | `working/config.example.json`; `reasoning.env` is written by `setup-ssh-alias.sh` |
+| Extensions | `%USERPROFILE%\.local-offload\extensions\` | none | `examples/extensions/` |
+| Machine notes | `%USERPROFILE%\.local-offload\notes.md` | `~/.config/local-offload/notes.md` | `examples/notes.md` |
+| Developer notes | `%USERPROFILE%\.local-offload\dev-notes.md` | `~/.config/local-offload/dev-notes.md` | none |
+
+- **Machine notes** record what is true of that machine only: where tools are installed, which security software runs and what has been allowlisted, problems met and how they were fixed, decisions you made. Claude reads them before troubleshooting that machine, adds what it learns and tells you; you can edit them too.
+- **Developer notes** matter only if you change the skill itself: your conventions, test recipes, reminders. Claude reads them before editing the skill.
+- Never put passwords, private keys or tokens in these files.
 
 ## Documentation map
 
@@ -140,24 +155,21 @@ Don't move the working-side checkout (project folders can move: `project-remove`
 | `docs/troubleshooting.md` | people | Troubleshooting (Chinese) |
 | `docs/architecture.md` | people | Design notes (Chinese) |
 | `docs/extending.md` | people | Extensions: ports for other tools such as a Blender MCP (Chinese); examples in `examples/extensions/` |
+| `examples/notes.md` | people and Claude | Template for machine notes (see the previous section) |
 | `reasoning/README.md` | people | Reasoning-side scripts at a glance (Chinese) |
 | `CHANGELOG.md` | people | Notable changes and upgrade steps |
-| `SKILL.md` | Claude | Terms; which side am I on; reasoning-side rules, edit → sync → verify loop, recovery playbook |
+| `SKILL.md` | Claude | Terms; which side am I on; where your own files live; reasoning-side rules, edit → sync → verify loop, recovery playbook |
 | `references/deploy-working.md` | Claude (working side) | Full deployment from the working side (phased, probe first) |
 | `references/deploy-reasoning.md` | Claude (reasoning side) | Finishing on the reasoning side, MCP smoke test, what to do when starting there |
 | `references/quoting-and-tasks.md` | Claude (people too) | `run-task.ps1` tasks, parameters, exit codes, Base64 |
 | `references/webgl-verification.md` | Claude | Verifying Three.js / WebGL on the real GPU |
 | `references/projects.md` | Claude (people too) | Several projects and pairing (`pair.sh`) in detail |
 
-`references/` only holds material that `SKILL.md` loads on demand; documentation for people lives in `docs/`.
-
-The diagram is generated: edit `docs/assets/gen_architecture_svg.py` and run `python3 docs/assets/gen_architecture_svg.py docs/assets` to rebuild both language versions.
-
 ## Security
 
 - The tunnel binds only to the reasoning side's `127.0.0.1`; no public ports are opened. The working side does not open port 22 inbound by default.
 - The debug Chrome uses its own `--user-data-dir`; `chrome-restart` and `-StopChrome` only end processes of that profile.
-- Nothing machine-specific is committed: `working/config.local.json`, `working/.state/`, `working/*.log`, and `~/.config/local-offload/reasoning.env` on the reasoning side are all outside version control.
+- Nothing machine-specific is committed: settings, extensions and notes are [your own files](#your-own-files); runtime state and logs (`working/.state/`, `working/*.log`) are git-ignored.
 - The reasoning side runs commands on the working side over SSH as your Windows account; if that account is an administrator, the session is elevated too. Anyone who can log in to the reasoning-side server and read its SSH private key can therefore control the working side as you. Keep that server account secure, and double-click `stop-bridge.cmd` to close the tunnel when you are not using it.
 
 ## Uninstall
@@ -170,12 +182,12 @@ Unregister-ScheduledTask LocalOffload-ChromeCDP -Confirm:$false
 Remove-Item "$env:USERPROFILE\Desktop\local-offload bridge.lnk" -ErrorAction SilentlyContinue
 ```
 
-Then remove the reasoning side's line from `C:\ProgramData\ssh\administrators_authorized_keys` (administrator accounts) or `~\.ssh\authorized_keys`. OpenSSH Server, Mutagen and Chrome are ordinary software; uninstall them if you no longer want them.
+Then remove the reasoning side's line from `C:\ProgramData\ssh\administrators_authorized_keys` (administrator accounts) or `~\.ssh\authorized_keys`. Extensions and machine notes are in `%USERPROFILE%\.local-offload`; delete it if you no longer need them. OpenSSH Server, Mutagen and Chrome are ordinary software; uninstall them if you no longer want them.
 
 On the reasoning side:
 
 ```bash
 claude mcp remove -s user chrome-devtools
 # delete the lines from "# >>> local-offload working-side >>>" to "# <<< local-offload working-side <<<" in ~/.ssh/config
-rm -rf ~/.config/local-offload ~/.claude/skills/local-offload
+rm -rf ~/.config/local-offload ~/.claude/skills/local-offload   # also deletes this side's machine notes: back them up first if you want them
 ```

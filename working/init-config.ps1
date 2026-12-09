@@ -24,8 +24,8 @@
       1  error (bad JSON, unwritable file, ...)
 
 .EXAMPLE
-    pwsh -NoProfile -File .\working\init-config.ps1 -ReasoningHost my-server -WorkingDevRoot D:\src -ReasoningDevRoot /root/dev
-    pwsh -NoProfile -File .\working\init-config.ps1 -ReasoningProjectPath /root/dev/app -WorkingProjectPath D:\src\app
+    pwsh -NoProfile -File .\working\init-config.ps1 -ReasoningHost my-server -WorkingDevRoot D:\src -ReasoningDevRoot /home/ubuntu/projects
+    pwsh -NoProfile -File .\working\init-config.ps1 -ReasoningProjectPath /home/ubuntu/projects/app -WorkingProjectPath D:\src\app
     pwsh -NoProfile -File .\working\init-config.ps1          # just show the current values and what is missing
 #>
 [CmdletBinding()]

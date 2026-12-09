@@ -89,6 +89,10 @@ With the tools available:
 
 ## R4. Report
 
+First write what you learned about this host to `~/.config/local-offload/notes.md`
+(create it from `$SKILL/examples/notes.md`; add to it if it exists), as SKILL.md
+("The user's own files") describes. Facts about this machine never go into `$SKILL`.
+
 A short table: each probe check, `verify-bridge.sh` result, GPU renderer, MCP result, and
 what you changed on this host. Then one line: from now on the user just works here; if
 the bridge drops (reboot, logoff), they double-click **local-offload bridge** on the

@@ -1,7 +1,7 @@
 # Verifying Three.js / WebGL on the real GPU
 
 The debug Chrome runs on the working side, in the user's Windows desktop session, so it should render
-with the discrete GPU through ANGLE/Direct3D. If it was started from the SSH service
+with the hardware GPU through ANGLE/Direct3D. If it was started from the SSH service
 session (Session 0) or the GPU process crashed, Chrome silently falls back to
 SwiftShader (software). Screenshots then look plausible but are slow, can differ in
 precision, and hide GPU-only bugs. Confirm the renderer before judging any 3D output.
@@ -52,13 +52,14 @@ A probe canvas is used so the check does not depend on the app exposing its rend
 
 | Result | Meaning |
 | --- | --- |
-| `renderer` like `ANGLE (<vendor>, <GPU name> … Direct3D11 …)`, `software: false` | Hardware GPU. Good. |
+| `renderer` like `ANGLE (<vendor>, <GPU model> … Direct3D11 …)`, `software: false` | Hardware GPU. Good. |
 | `renderer` contains `SwiftShader` (`Google SwiftShader`, `ANGLE (Google, Vulkan … SwiftShader …)`) | Software fallback. `$WORK chrome-restart`, re-check; if still software, tell the user. |
 | `webgl: false` | WebGL disabled or the GPU process is gone: `$WORK chrome-restart`. |
 | `canvases` empty or `[300,150]` | The app has not mounted its canvas yet, or crashed: read console messages. |
 
-Last verified renderer on this setup (2026-12-07):
-`ANGLE (<vendor>, <GPU name> Direct3D11 vs_5_0 ps_5_0, D3D11)`.
+The working side's machine notes may record the renderer string seen there before; a
+different GPU model in `renderer` is worth a second look (an integrated GPU on a laptop
+with two GPUs, for example).
 
 To check the app's own renderer (react-three-fiber), the page must expose it, e.g.
 `window.__r3f = gl` in development; `canvas.getContext()` on a canvas Three.js already owns
@@ -97,6 +98,6 @@ compare against the previous screenshot when you are checking a visual change.
   requestAnimationFrame(f); })
 ```
 
-Background tabs are throttled to ~1 fps: bring the tab to the front first
-(`select_page { pageId, bringToFront: true }`). For deeper profiling use
+Background tabs are throttled to ~1 fps: make the tab the active one in its window first
+(`select_page { pageId }`, without `bringToFront`: the window does not need focus to render). For deeper profiling use
 `performance_start_trace` / `performance_stop_trace`.

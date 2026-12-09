@@ -35,7 +35,7 @@ command -v claude >/dev/null || die "claude CLI not found on PATH."
 command -v npm >/dev/null || die "npm not found on PATH."
 command -v jq >/dev/null || die "jq not found (apt-get install -y jq)."
 
-# Never let any package pull a browser onto this 2C2G host.
+# Never let any package pull a browser onto this small host.
 export PUPPETEER_SKIP_DOWNLOAD=1 PUPPETEER_SKIP_CHROMIUM_DOWNLOAD=1 PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1
 
 # ------------------------------------------------------------------ install

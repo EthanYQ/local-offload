@@ -13,10 +13,10 @@ The bridge serves any number of projects. A project is a folder on the reasoning
 {
   "reasoningHost": "my-server",
   "workingDevRoot": "D:\\Develop\\Projects",
-  "reasoningDevRoot": "/root/dev",
+  "reasoningDevRoot": "/home/ubuntu/projects",
   "projects": [
-    { "name": "my-app", "workingPath": "D:\\Develop\\Projects\\my-app", "reasoningPath": "/root/dev/my-app" },
-    { "name": "site", "workingPath": "E:\\work\\site", "reasoningPath": "/root/dev/site",
+    { "name": "my-app", "workingPath": "D:\\Develop\\Projects\\my-app", "reasoningPath": "/home/ubuntu/projects/my-app" },
+    { "name": "site", "workingPath": "E:\\work\\site", "reasoningPath": "/home/ubuntu/projects/site",
       "devServerPort": 5174, "tasks": { "typecheck": "npx vue-tsc --noEmit" } }
   ],
   "tasks": { "typecheck": "npm run typecheck", "build": "npm run build" }

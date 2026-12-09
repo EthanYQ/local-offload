@@ -3,8 +3,8 @@
 #
 #   setup-ssh-alias.sh --user <windows_user> \
 #       --run-task 'D:\path\to\local-offload\working\run-task.ps1' \
-#       [--pwsh 'C:\Tools\PowerShell\pwsh.exe'] \
-#       [--reasoning-project /root/dev/my-app] [--working-project 'D:\path\to\my-app'] \
+#       [--pwsh 'C:\Program Files\PowerShell\7\pwsh.exe'] \
+#       [--reasoning-project ~/projects/my-app] [--working-project 'D:\path\to\my-app'] \
 #       [--alias working-side] [--port 2222] [--identity ~/.ssh/id_ed25519] [--yes]
 #   setup-ssh-alias.sh --print-pubkey
 #

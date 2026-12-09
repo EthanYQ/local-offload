@@ -4,6 +4,35 @@ Notable changes, newest first. Each entry says what changed and what an existing
 has to do. Terms: the **working side** is the user's workstation (Windows today), the
 **reasoning side** is where Claude Code runs (a small Linux server today).
 
+## Your own files: machine notes and developer notes
+
+A clear line between the skill and what belongs to one machine or one person (README
+"Your own files", SKILL.md "The user's own files").
+
+- Kept outside the skill repository, untouched by updates: settings
+  (`working/config.local.json`, `reasoning.env`), extensions, and now **machine notes**
+  (`notes.md`) and **developer notes** (`dev-notes.md`), in `%USERPROFILE%\.local-offload\`
+  on the working side and `~/.config/local-offload/` on the reasoning side. Template:
+  `examples/notes.md`.
+- Agents read a machine's notes before troubleshooting it and add what they learn there;
+  deployment writes them at the end. Facts about one machine no longer go into the docs.
+- Docs: machine-specific examples (paths, GPU model, server size) replaced with generic
+  ones; developer-only notes removed from the README.
+- New section 7 in `docs/setup-working-side.md`: what to add to security software's
+  allowlist so it does not interfere with the bridge.
+- Existing installs: nothing to update. To start the notes, ask Claude on each side to
+  create them from the template.
+
+## Fix: no stray PowerShell window after start-bridge
+
+Starting the bridge from the desktop ("local-offload bridge") with an extension installed
+left a console window titled `pwsh.exe` open, and closing it stopped the extension's port
+forwards. The processes the bridge starts in the background (the extension tunnel,
+`dev-start`, `ext-start`) now run without a window in every session.
+
+- Existing installs: `self-update` on the working side. If the extension tunnel was stopped
+  by closing that window, `ext-reload` (or start the bridge again).
+
 ## Extensions: ports for other tools
 
 Tools beyond Vite and Chrome (a Blender MCP, a local service) can now be connected without
@@ -14,9 +43,9 @@ editing the skill.
   `config.local.json` to move it. It lists ports to forward (`reasoningPort` on the
   reasoning side to `workingHost:workingPort`), a health port, and optional `start` / `stop`
   commands for headless tools (started through WMI: no window, survives the SSH call).
-- The folder is outside the skill checkout on purpose (not a git submodule): updates never
-  touch it and `self-update` never sees it as a local change. Users who want history make
-  that folder their own git repository. The `schema` number guards the format: a newer
+- The folder is outside the skill checkout: local extensions are unaffected by skill
+  updates, and `self-update` never sees them as local changes. To keep their history, make
+  that folder a git repository of its own. The `schema` number guards the format: a newer
   schema is reported as unsupported instead of being misread.
 - Extension forwards ride a second SSH tunnel, so `ext-reload` from the reasoning side never
   drops the main tunnel (2222/9222), which carries the reasoning side's own calls.
@@ -26,7 +55,6 @@ editing the skill.
 - New run-task tasks `ext-list`, `ext-reload`, `ext-start`, `ext-stop`; `probe.ps1` adds an
   `extensions` check. Examples in `examples/extensions/` (`blender`, `echo-test`); guide in
   `docs/extending.md`, agent rules in SKILL.md ("Other tools: extensions").
-- `dev-start`'s detached launcher is now shared (`Start-DetachedCommand` in `common.ps1`).
 
 **Upgrade:** pull on the reasoning side and `reasoning/work-task.sh self-update`. Nothing
 else changes until an extension is added.

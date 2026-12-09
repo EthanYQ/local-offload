@@ -2,6 +2,8 @@
 
 先跑只读探针，看哪一项失败以及它给的 `fix:`：工作端 `working/probe.ps1 -Reasoning`，推理端 `reasoning/probe.sh`。需要证明数据真的能同步、Chrome 真的用独显时，再在推理端跑 `reasoning/verify-bridge.sh`：它按「隧道端口 → ssh + run-task → CDP → Mutagen 往返 → 独显」的顺序检查，第一处失败就是要看的地方。
 
+每台机器可以有一份本机笔记（工作端 `%USERPROFILE%\.local-offload\notes.md`，推理端 `~/.config/local-offload/notes.md`，见 README 的“你自己的文件”），记着这台机器以前出过的问题和解决办法。排查前先看它，解决后把结果补进去。
+
 ## 隧道与 SSH
 
 | 现象 | 处理 |
@@ -41,8 +43,15 @@
 | 推理端的改动约 10 秒后仍未出现在工作端 | 推理端 `reasoning/work-task.sh sync-status`（0 正常 / 1 暂停或出错 / 2 有冲突）；暂停时 `sync-resume`。有冲突时在工作端 `mutagen sync list` 查看冲突路径 |
 | 会话一直进不了 watching | 确认 Windows 能免密 `ssh <reasoningHost>`（Mutagen 会在远端自动部署 agent），且该项目的 `reasoningPath` 可写 |
 
+## 安全软件
+
+| 现象 | 处理 |
+| --- | --- |
+| 隧道正常但 `work-task.sh` 返回 255 或没有输出、任务刚启动就退出且日志里没有错误，或推理端操作时安全软件弹出警告 | 安全软件可能在拦截桥接。按 [setup-working-side.md 第 7 步](setup-working-side.md#7-安全软件) 把相关程序加入它的允许列表，被拦截的行为在它的日志里选择允许；结果记进工作端的本机笔记 |
+
 ## 焦点
 
 | 现象 | 处理 |
 | --- | --- |
 | 推理端操作时工作端的窗口偶尔失去焦点（输入落到别处） | 工作端 `working\probe.ps1` 的 `schtask` 为 warn 时，在推理端运行 `reasoning/work-task.sh host-repair`（无需管理员）：计划任务改为 `conhost --headless` 启动，不再闪出控制台窗口 |
+| 双击 “local-offload bridge” 后多出一个标题为 `pwsh.exe` 的 PowerShell / Windows Terminal 窗口，关掉它后扩展的端口转发断开 | 旧版本的扩展隧道在桌面会话里带窗口启动。推理端运行 `reasoning/work-task.sh self-update`，再 `work-task.sh ext-reload`；之后的启动不再出现该窗口 |

@@ -45,8 +45,8 @@ notepad .\working\config.local.json
 该文件已被 git 忽略。也可以用非交互方式生成或修改（只改传入的字段，没有变化就不写文件）：
 
 ```powershell
-pwsh -NoProfile -File .\working\init-config.ps1 -ReasoningHost my-server -WorkingDevRoot D:\src -ReasoningDevRoot /root/dev
-pwsh -NoProfile -File .\working\init-config.ps1 -ReasoningProjectPath /root/dev/app -WorkingProjectPath D:\src\app   # 可选：直接登记一个项目
+pwsh -NoProfile -File .\working\init-config.ps1 -ReasoningHost my-server -WorkingDevRoot D:\src -ReasoningDevRoot /home/ubuntu/projects
+pwsh -NoProfile -File .\working\init-config.ps1 -ReasoningProjectPath /home/ubuntu/projects/app -WorkingProjectPath D:\src\app   # 可选：直接登记一个项目
 pwsh -NoProfile -File .\working\init-config.ps1          # 只显示当前值；缺必填项时退出码 2 并打印 MISSING
 ```
 
@@ -134,6 +134,26 @@ New-Item -ItemType Junction -Path $env:USERPROFILE\.claude\skills\local-offload 
 ```
 
 工作副本换了位置后，运行 `pwsh -NoProfile -File .\working\run-task.ps1 -Task host-repair`（或在推理端 `reasoning/work-task.sh host-repair`），让计划任务和桌面快捷方式指向新路径，并更新推理端 `reasoning.env` 里的 `WORK_RUN_TASK`（`probe.ps1` 的 `schtask` 检查会提示）。
+
+## 7. 安全软件
+
+桥接的行为和远程管理工具相似：sshd 启动无窗口的 PowerShell，经 WMI 和计划任务创建进程，命令以 Base64 传入，并对外建立 SSH 反向隧道。安全软件可能因此拦截或弹出警告，表现为 `work-task.sh` 返回 255 或没有输出，或 `dev-start`、`ext-start`、`chrome-start` 报进程刚启动就退出、日志里却没有错误。
+
+不要关闭安全软件。可能需要把下面几项加入它的允许列表（白名单、信任区等，名称因产品而异），以免它干扰桥接：
+
+| 项目 | 原因 | 在本机查路径 |
+| --- | --- | --- |
+| skill 工作副本（文件夹） | `run-task.ps1` 等脚本，以及 `working\.state\` 里生成的启动脚本 | 仓库根目录 |
+| PowerShell 7（文件夹） | 所有任务都在无窗口的 `pwsh.exe` 里运行 | `$PSHOME` |
+| OpenSSH 服务端（文件夹） | `sshd.exe` 接收推理端的调用 | `(Get-CimInstance Win32_Service -Filter "Name='sshd'").PathName` |
+| OpenSSH 客户端 `ssh.exe` | 反向隧道、Mutagen 的传输 | `(Get-Command ssh).Source` |
+| Mutagen（文件夹） | 同步守护进程 | `(Get-Command mutagen).Source` |
+| Node.js（文件夹） | `npm`、Vite、`tsc` | `(Get-Command node).Source` |
+| 扩展目录（仅当某个扩展有 `start` 命令） | 在后台启动的无界面工具 | `%USERPROFILE%\.local-offload\extensions` |
+
+产品按行为而不是按程序拦截时（例如“无窗口启动 PowerShell”），在它的提示或日志里对上面这些程序选择允许。不要把 `conhost.exe`、`cmd.exe`、`svchost.exe`、`WmiPrvSE.exe` 这类系统程序加入允许列表：那等于信任它们启动的一切。
+
+信任 PowerShell 和 sshd 之后，安全软件不再检查推理端在这台机器上运行的命令（见 README 的“安全”一节）。本机装了什么安全软件、已经加了哪些、怎么查看它的日志，记在本机笔记 `%USERPROFILE%\.local-offload\notes.md` 里（见 README 的“你自己的文件”）。
 
 ## 日志与状态
 

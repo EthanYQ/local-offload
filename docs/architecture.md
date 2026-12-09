@@ -68,9 +68,9 @@ Windows 服务（包括 OpenSSH Server 的 `sshd`）运行在 Session 0。Sessio
 | 调试 Chrome | 计划任务 → `Start-Process chrome.exe` | 独立于 SSH 会话；由 `chrome-cdp.ps1 -Action stop` 清理 |
 | SSH 反向隧道 | `Start-Process ssh -N` | 工作端长期运行；状态记录在 `working/.state/ssh-tunnel.json` |
 | Mutagen | 常驻 daemon + session | `pause` 保留配置，`resume` 恢复；`terminate` 删除会话 |
-| Vite | WMI `Win32_Process.Create` → 隐藏 pwsh launcher | 脱离 SSH 会话；PID 记录在 `working/.state/vite.json`，日志 `working/vite.log` |
+| Vite、扩展隧道、扩展的 `start` 命令 | WMI `Win32_Process.Create` → `conhost.exe --headless` → pwsh launcher | 脱离 SSH 会话，任何会话里都不出现窗口；PID 记录在 `working/.state/*.json`，日志如 `working/vite.log` |
 
-Vite 使用 WMI 而不是普通 `Start-Process`，是因为 Windows OpenSSH 会在会话结束时清理其 job object 内的子进程；WMI 创建进程挂在 `WmiPrvSE` 下，不随 SSH 会话退出。
+这些进程用 WMI 而不是普通 `Start-Process` 启动，是因为 Windows OpenSSH 会在会话结束时清理其 job object 内的子进程；WMI 创建进程挂在 `WmiPrvSE` 下，不随 SSH 会话退出。WMI 进程落在调用者的会话里：从桌面（`start-bridge.cmd`）启动时就是用户的桌面会话，所以要经 `conhost.exe --headless` 启动，才不会弹出控制台窗口。
 
 ## 引号与编码策略
 
@@ -116,6 +116,7 @@ Vite 使用 WMI 而不是普通 `Start-Process`，是因为 Windows OpenSSH 会�
 | 存什么 | 在哪里 | 原因 |
 | --- | --- | --- |
 | 输入（主机、路径、端口） | 工作端 `working/config.local.json`；推理端 `~/.config/local-offload/reasoning.env` | 无法探测出来，必须记住 |
+| 本机笔记（工具位置、安全软件、遇到过的问题、用户的决定） | 工作端 `%USERPROFILE%\.local-offload\notes.md`；推理端 `~/.config/local-offload/notes.md` | 只对这一台机器成立，不进仓库；由用户和 agent 维护 |
 | 进程身份（隧道、Vite 的 PID 与启动时间） | `working/.state/*.json` | 用来安全地停止自己启动的进程，不误杀 |
 | 健康度（隧道通不通、MCP 是否可用、同步是否正常） | **不存** | 隧道随时会断，缓存的结论会误导 agent；probe 只要几秒，每次现查 |
 | 本机是哪一端 | **不存** | 由操作系统决定（Windows = 工作端，Linux = 推理端），SKILL.md 开头即判断 |

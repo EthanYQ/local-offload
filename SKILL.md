@@ -1,6 +1,6 @@
 ---
 name: local-offload
-description: Offload heavy frontend work from this small 2C2G Linux host (the reasoning side) to the user's Windows workstation (the working side) over an SSH reverse tunnel. Use whenever a task would run vite, npm run build/dev, tsc, webpack, a bundler, tests that need a browser, or Chromium; whenever you need to start, stop or read logs of the Vite dev server; and whenever you must look at a page, take a screenshot, check console errors, or verify Three.js / WebGL rendering on a real GPU. Also use it when starting work in a project folder (to pair it with the working side), to connect other working-side tools such as a Blender MCP (extensions), and, on either side, to deploy, set up, check or repair the local-offload bridge.
+description: Offload heavy frontend work from this small Linux host (the reasoning side) to the user's Windows workstation (the working side) over an SSH reverse tunnel. Use whenever a task would run vite, npm run build/dev, tsc, webpack, a bundler, tests that need a browser, or Chromium; whenever you need to start, stop or read logs of the Vite dev server; and whenever you must look at a page, take a screenshot, check console errors, or verify Three.js / WebGL rendering on a real GPU. Also use it when starting work in a project folder (to pair it with the working side), to connect other working-side tools such as a Blender MCP (extensions), and, on either side, to deploy, set up, check or repair the local-offload bridge.
 ---
 
 # local-offload
@@ -32,12 +32,36 @@ Decide from the OS, never from memory or a cached note:
   fix with the playbook, follow [references/deploy-reasoning.md](references/deploy-reasoning.md).
 
 Bridge health is never stored: probe it (`probe.ps1` / `probe.sh`, read-only, seconds).
-The only persistent state is the inputs: `working/config.local.json` on the working side
-and `~/.config/local-offload/reasoning.env` here.
+
+## The user's own files
+
+The skill checkout holds only what is true for every install: behaviour, defaults,
+templates. Whatever belongs to one machine or one person lives in the user's own files,
+outside the repository; skill updates do not affect them.
+
+| What | Working side | Reasoning side |
+| --- | --- | --- |
+| Settings | `working/config.local.json` (git-ignored; template `working/config.example.json`) | `~/.config/local-offload/reasoning.env` |
+| Extensions | `%USERPROFILE%\.local-offload\extensions\` (templates: `examples/extensions/`) | none |
+| Machine notes | `%USERPROFILE%\.local-offload\notes.md` | `~/.config/local-offload/notes.md` |
+| Developer notes | `%USERPROFILE%\.local-offload\dev-notes.md` | `~/.config/local-offload/dev-notes.md` |
+
+- **Machine notes** record what is true of that machine only: where tools are installed,
+  its security software and what has been allowlisted, quirks and their fixes, decisions
+  the user made. Read them before troubleshooting that machine; the working side's from
+  here with `$WORK --cmd 'Get-Content -Raw "$HOME\.local-offload\notes.md" -ErrorAction Ignore' -NoFlush`.
+  When you learn such a fact, add it there (start from `examples/notes.md` if the file is
+  missing; write the working side's with `$WORK --cmd -`) and tell the user in one line.
+- **Developer notes** are for whoever changes the skill itself: conventions, test recipes,
+  reminders. Read them before editing a checkout of this skill; add to them, not to the
+  repository.
+- Never write machine- or person-specific facts (paths, user names, hardware, product
+  quirks seen on one machine) into the skill checkout, and never passwords, keys or tokens
+  into any of these files.
 
 ## On the reasoning side
 
-This host has 2 CPUs and 2 GB RAM. The working side (discrete GPU, plenty of RAM) is
+This host is a small server (little RAM, few CPUs). The working side (discrete GPU, plenty of RAM) is
 reachable through a reverse tunnel that the working side opens:
 
 | On this host | Goes to (working side) | Use |
@@ -205,10 +229,11 @@ works on the project of the current folder: run it there.
 ## Other tools: extensions
 
 Tools beyond Vite and Chrome (a Blender MCP, a local service) run on the working side and
-reach this host through **extensions**: an `extension.json` per tool in the user's
-extensions folder on the working side (`%USERPROFILE%\.local-offload\extensions`, outside
-the skill checkout so updates never touch it). Each lists ports to forward over a second
-tunnel, so reloading it never drops the main one. Contract and the Blender example:
+reach this host through **extensions**: an `extension.json` per tool, placed in the
+extensions folder on the working side (default `%USERPROFILE%\.local-offload\extensions`,
+`extensionsPath` in `config.local.json`). Extensions are the user's own files: skill
+updates do not affect them. Each lists ports to forward over a second tunnel, so
+reloading it never drops the main one. Contract and the Blender example:
 [docs/extending.md](docs/extending.md).
 
 ```bash
@@ -242,6 +267,7 @@ $WORK ext-start -Extension <name>   # forwards up; starts a headless tool; exit 
 | Edited file not visible on the working side after `$WORK sync-flush` | `$WORK sync-status`. Exit 1 (paused/erroring): `$WORK sync-resume`. Exit 2 (conflicts): show the user the conflicting paths and ask which side wins. No session at all: `$WORK sync-create`. |
 | `probe.sh` warns `git` (project repositories differ) | `reasoning/git-align.sh`. Exit 2: show the user its message and ask. |
 | `$WORK` exits 4 and prints `UNPAIRED=<folder>` | This folder is in no paired project: `pair.sh --status` there and follow "Projects" above, or `--project <name>`. |
+| A task dies at once with nothing in its log, `$WORK` returns 255 while `probe.sh` finds the tunnel up, or the user reports a security-software alert | Security software on the working side may be blocking the bridge. Check the working side's machine notes, then give the user the allowlist in [docs/setup-working-side.md](docs/setup-working-side.md#7-安全软件) (section 7) and record the outcome in those notes. Never disable the product or change its settings yourself. |
 | `exit 255` from `$WORK` | SSH failed (tunnel or key). Run `verify-bridge.sh`. |
 
 When something looks wrong, look before guessing: `reasoning/probe.sh` (read-only, ~5 s)

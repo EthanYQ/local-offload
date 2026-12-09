@@ -1,6 +1,6 @@
 # 扩展：给新工具开端口（以 Blender MCP 为例）
 
-Vite、Chrome、WebGL 只是开始。很多工具（Blender MCP、某个数据库、一个本地推理服务）的形态是：**工具本身跑在工作端**（要 GPU、要桌面），**它的 MCP 服务器或客户端跑在推理端**，两者之间走一个 TCP 端口。扩展做的就是把这个端口安全地接过隧道，并且让你的定制在 skill 更新后依然有效。
+除了 Vite 和 Chrome，很多工具（Blender MCP、某个数据库、一个本地推理服务）的形态是：**工具本身跑在工作端**（要 GPU、要桌面），**它的 MCP 服务器或客户端跑在推理端**，两者之间走一个 TCP 端口。扩展做的就是把这个端口安全地接过隧道，并且让你的定制在 skill 更新后依然有效。
 
 ## 原理
 
@@ -14,15 +14,9 @@ Vite、Chrome、WebGL 只是开始。很多工具（Blender MCP、某个数据�
 - 扩展的端口不加进主隧道（2222 / 9222），而是由**第二条隧道**承载。增删扩展、重载扩展隧道（`ext-reload`）都不会断开主隧道，所以推理端可以自己完成，不用你去双击。
 - 双击 **local-offload bridge**（`start-bridge`）时两条隧道一起建立；`stop-bridge` 一起停止。
 
-## 为什么不用 git submodule
+## 扩展是你自己的文件
 
-你的扩展和 skill 本身是两个更新节奏完全不同的东西。放进 skill 仓库（哪怕是 submodule）：
-
-- 子模块指针是 skill 仓库里的一次提交，你每改一次扩展，工作端副本就变“脏”，`self-update`（只做 fast-forward，有改动就拒绝）会停下来；
-- skill 的上游更新会和你的子模块指针冲突；
-- 推理端和工作端的副本还要各自同步子模块。
-
-所以扩展放在 skill 仓库**之外**。skill 只读它，从不写它。想给扩展做版本管理，就把扩展目录本身做成你自己的 git 仓库（`git init %USERPROFILE%\.local-offload\extensions`），推到你自己的远程。同理，项目和任务的定制在 `working/config.local.json`（被 git 忽略），也不受更新影响。
+扩展目录在 skill 工作副本之外：本地扩展不受 skill 更新影响，`self-update` 也不会把它们当成未提交的改动。需要版本管理时，把扩展目录本身做成你自己的 git 仓库（`git init %USERPROFILE%\.local-offload\extensions`）。不要把扩展放进 skill 仓库（包括 git submodule）：那会让工作副本变“脏”，`self-update` 会拒绝更新。项目和任务的定制同理，放在被 git 忽略的 `working/config.local.json` 里。
 
 兼容性靠 `extension.json` 里的 `schema` 版本号：本版本读 `schema: 1`。以后格式有不兼容的变化，会升到 2，旧版的 skill 会明确报“不支持”，而不是悄悄读错；`CHANGELOG.md` 会写明怎么迁移。
 
@@ -81,7 +75,7 @@ MCP 服务器注册在推理端，和工具在工作端的端口无关，只要�
 claude mcp add --scope user <name> -- <command> [args]     # 例如 uvx mcp-for-blender
 ```
 
-推理端是 2C2G：只在推理端运行轻量的 MCP 客户端/桥接进程，重活（渲染、构建、浏览器）都留在工作端。若 MCP 需要 Playwright，设置 `PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1`，不要在推理端下载 Chromium。
+推理端是小内存服务器：只在推理端运行轻量的 MCP 客户端/桥接进程，重活（渲染、构建、浏览器）都留在工作端。若 MCP 需要 Playwright，设置 `PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1`，不要在推理端下载 Chromium。
 
 ## 例子：Blender MCP
 

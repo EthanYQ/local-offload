@@ -9,7 +9,7 @@
 - **部署工具**：`working/`（工作端脚本，目前是 Windows PowerShell）和 `reasoning/`（推理端脚本，Linux bash），负责搭桥。
 - **Claude Code Skill**：仓库根目录就是 skill 目录，克隆到 `~/.claude/skills/local-offload` 即完成安装。推理端的 Claude Code 按 `SKILL.md` 把重任务交给工作端；工作端的 Claude Code 用它部署和修复桥接。
 
-无合规风险，只复用成熟组件，不自建代理：Windows OpenSSH Server、SSH 反向隧道、Mutagen、Chrome DevTools Protocol、Windows 计划任务、[chrome-devtools-mcp](https://github.com/ChromeDevTools/chrome-devtools-mcp)。
+只复用成熟组件，不自建代理：Windows OpenSSH Server、SSH 反向隧道、Mutagen、Chrome DevTools Protocol、Windows 计划任务、[chrome-devtools-mcp](https://github.com/ChromeDevTools/chrome-devtools-mcp)。
 
 ### 术语
 
@@ -125,11 +125,26 @@ reasoning/work-task.sh projects              # 已配对的项目；--project <n
 
 全部任务与退出码：[references/quoting-and-tasks.md](references/quoting-and-tasks.md)。
 
-其他工具（比如 Blender MCP）：在工作端的扩展目录（`%USERPROFILE%\.local-offload\extensions`，在 skill 副本之外，更新不会碰到）里为它放一个 `extension.json`，写明要转发的端口，推理端 `reasoning/work-task.sh ext-reload` 即可，不用重启主隧道。格式、校验规则和 Blender 的完整例子见 [docs/extending.md](docs/extending.md)。
+其他工具（比如 Blender MCP）：每个工具的 `extension.json` 应放在工作端的扩展目录里（默认 `%USERPROFILE%\.local-offload\extensions`，可用 `config.local.json` 的 `extensionsPath` 修改），写明要转发的端口，然后在推理端运行 `reasoning/work-task.sh ext-reload`，主隧道不受影响。本地扩展不受 skill 更新影响。格式、校验规则和 Blender 的完整例子见 [docs/extending.md](docs/extending.md)。
 
 更新：在推理端的 skill 目录里 `git pull --ff-only`，再运行 `reasoning/work-task.sh self-update` 让工作端的副本跟上（工作端有未提交的改动时它会拒绝，不会覆盖）。两边必须是同一版本（推理端脚本调用的是工作端的 `run-task.ps1`），两个 probe 都会比对版本。版本之间的重要变化和升级步骤记在 [CHANGELOG.md](CHANGELOG.md)。
 
 不要移动工作端的副本（项目目录可以移动：`project-remove` 后在推理端重新 `pair.sh --with <新路径>`）：计划任务、桌面快捷方式和推理端 `reasoning.env` 里的 `WORK_RUN_TASK` 都指向它。移动后运行 `run-task.ps1 -Task host-repair`（重新指向计划任务和快捷方式），并更新 `WORK_RUN_TASK`。
+
+## 你自己的文件
+
+skill 仓库只放对每个安装都成立的内容：行为、默认值、模板。只属于某一台机器或某一个人的内容放在你自己的文件里，不进仓库，skill 更新也不影响它们：
+
+| 内容 | 工作端 | 推理端 | 仓库里的模板 |
+| --- | --- | --- | --- |
+| 配置 | `working/config.local.json`（被 git 忽略） | `~/.config/local-offload/reasoning.env` | `working/config.example.json`；`reasoning.env` 由 `setup-ssh-alias.sh` 生成 |
+| 扩展 | `%USERPROFILE%\.local-offload\extensions\` | 无 | `examples/extensions/` |
+| 本机笔记 | `%USERPROFILE%\.local-offload\notes.md` | `~/.config/local-offload/notes.md` | `examples/notes.md` |
+| 开发者笔记 | `%USERPROFILE%\.local-offload\dev-notes.md` | `~/.config/local-offload/dev-notes.md` | 无 |
+
+- **本机笔记**记录只对这台机器成立的事：工具装在哪里、装了什么安全软件、允许列表里加了什么、遇到过的问题和解决办法、你做过的决定。Claude 排查这台机器前先读它，学到新情况时补进去并告诉你；你也可以直接编辑。
+- **开发者笔记**只在修改 skill 本身时需要：你的约定、测试方法、备忘。Claude 修改 skill 之前先读它。
+- 这些文件里不要放密码、私钥或令牌。
 
 ## 文档地图
 
@@ -140,24 +155,21 @@ reasoning/work-task.sh projects              # 已配对的项目；--project <n
 | `docs/troubleshooting.md` | 人 | 故障排查 |
 | `docs/architecture.md` | 人 | 设计说明 |
 | `docs/extending.md` | 人 | 扩展：给其他工具（如 Blender MCP）开端口；`examples/extensions/` 是示例 |
+| `examples/notes.md` | 人与 Claude | 本机笔记的模板（见上一节） |
 | `reasoning/README.md` | 人 | 推理端脚本一览 |
 | `CHANGELOG.md` | 人 | 重要变化与升级步骤 |
-| `SKILL.md` | Claude | 术语；判断本机角色；推理端规则、编辑→同步→验证循环、恢复手册 |
+| `SKILL.md` | Claude | 术语；判断本机角色；你自己的文件在哪里；推理端规则、编辑→同步→验证循环、恢复手册 |
 | `references/deploy-working.md` | Claude（工作端） | 从工作端部署全流程（分阶段、先探测后执行） |
 | `references/deploy-reasoning.md` | Claude（推理端） | 推理端收尾、MCP 冒烟测试、推理端先行时如何交接 |
 | `references/quoting-and-tasks.md` | Claude（人也可查） | `run-task.ps1` 任务、参数、退出码、Base64 |
 | `references/webgl-verification.md` | Claude | Three.js / WebGL 真 GPU 验证步骤 |
 | `references/projects.md` | Claude（人也可查） | 多项目与配对（`pair.sh`）的细节 |
 
-`references/` 只放 `SKILL.md` 按需加载的资料；给人看的文档放 `docs/`。
-
-架构图是生成的：修改 `docs/assets/gen_architecture_svg.py` 后运行 `python3 docs/assets/gen_architecture_svg.py docs/assets`，中英文两张图一起更新。
-
 ## 安全
 
 - 隧道只绑定推理端的 `127.0.0.1`，不暴露公网端口；工作端默认不开放 22 入站。
 - 调试 Chrome 使用独立 `--user-data-dir`，`chrome-restart` / `-StopChrome` 只结束该 profile 的进程。
-- 机器相关信息不进仓库：`working/config.local.json`、`working/.state/`、`working/*.log`、推理端的 `~/.config/local-offload/reasoning.env`。
+- 机器相关信息不进仓库：配置、扩展和笔记见[你自己的文件](#你自己的文件)；运行状态和日志（`working/.state/`、`working/*.log`）被 git 忽略。
 - 推理端通过 SSH 以你的 Windows 账号执行命令；账号是管理员时，会话也是提权的。所以能登录推理端服务器、读到它 SSH 私钥的人，就能以你的身份控制工作端。保护好推理端服务器的账号，不用时双击 `stop-bridge.cmd` 断开隧道。
 
 ## 卸载
@@ -170,12 +182,12 @@ Unregister-ScheduledTask LocalOffload-ChromeCDP -Confirm:$false
 Remove-Item "$env:USERPROFILE\Desktop\local-offload bridge.lnk" -ErrorAction SilentlyContinue
 ```
 
-再从 `C:\ProgramData\ssh\administrators_authorized_keys`（管理员账号）或 `~\.ssh\authorized_keys` 删掉推理端的那行公钥。OpenSSH Server、Mutagen、Chrome 是普通软件，按需自行卸载。
+再从 `C:\ProgramData\ssh\administrators_authorized_keys`（管理员账号）或 `~\.ssh\authorized_keys` 删掉推理端的那行公钥。扩展和本机笔记在 `%USERPROFILE%\.local-offload`，不再需要时删除。OpenSSH Server、Mutagen、Chrome 是普通软件，按需自行卸载。
 
 推理端：
 
 ```bash
 claude mcp remove -s user chrome-devtools
 # 删除 ~/.ssh/config 里 "# >>> local-offload working-side >>>" 到 "# <<< local-offload working-side <<<" 之间的内容
-rm -rf ~/.config/local-offload ~/.claude/skills/local-offload
+rm -rf ~/.config/local-offload ~/.claude/skills/local-offload   # 也会删除推理端的本机笔记，需要的话先备份
 ```

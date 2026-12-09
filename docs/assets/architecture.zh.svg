@@ -8,7 +8,7 @@
 <rect x="576" y="20" width="400" height="560" rx="16" fill="#f0fdfa" stroke="#99f6e4"/>
 <text x="44" y="52" font-family="-apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', Helvetica, Arial, sans-serif" font-size="18" font-weight="700" fill="#2563eb" text-anchor="start">工作端 · Windows 工作站</text>
 <text x="44" y="74" font-family="-apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#475569" text-anchor="start">独显 · 大内存 · 真实桌面会话</text>
-<text x="596" y="52" font-family="-apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', Helvetica, Arial, sans-serif" font-size="18" font-weight="700" fill="#0f766e" text-anchor="start">推理端 · Linux（2C2G）</text>
+<text x="596" y="52" font-family="-apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', Helvetica, Arial, sans-serif" font-size="18" font-weight="700" fill="#0f766e" text-anchor="start">推理端 · Linux</text>
 <text x="596" y="74" font-family="-apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#475569" text-anchor="start">Claude Code 在这里思考、编辑代码</text>
 <rect x="436" y="176" width="128" height="322" rx="14" fill="#f5f3ff" stroke="#a78bfa" stroke-dasharray="6 4"/>
 <text x="500.0" y="197" font-family="-apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="700" fill="#7c3aed" text-anchor="middle">SSH 反向隧道</text>
@@ -43,7 +43,7 @@
 <rect x="596" y="104" width="360" height="68" rx="10" fill="#ffffff" stroke="#e2e8f0" filter="url(#shadow)"/>
 <rect x="596" y="116" width="4" height="44" rx="2" fill="#0f766e"/>
 <text x="614" y="132" font-family="-apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#0f172a" text-anchor="start">项目目录</text>
-<text x="940" y="132" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="13" font-weight="600" fill="#0f766e" text-anchor="end">/root/dev/my-app</text>
+<text x="940" y="132" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="13" font-weight="600" fill="#0f766e" text-anchor="end">~/projects/my-app</text>
 <text x="614" y="154" font-family="-apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#475569" text-anchor="start">Claude Code 在这里改代码</text>
 <rect x="596" y="200" width="360" height="68" rx="10" fill="#ffffff" stroke="#e2e8f0" filter="url(#shadow)"/>
 <rect x="596" y="212" width="4" height="44" rx="2" fill="#0f766e"/>
@@ -53,7 +53,7 @@
 <rect x="596" y="296" width="360" height="68" rx="10" fill="#fff7ed" stroke="#fdba74" filter="url(#shadow)"/>
 <rect x="596" y="308" width="4" height="44" rx="2" fill="#c2410c"/>
 <text x="614" y="324" font-family="-apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#0f172a" text-anchor="start">本机不跑 vite / tsc / build</text>
-<text x="614" y="346" font-family="-apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#475569" text-anchor="start">2 GB 内存会 OOM，一律 offload</text>
+<text x="614" y="346" font-family="-apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#475569" text-anchor="start">内存小，会 OOM：一律 offload</text>
 <rect x="596" y="392" width="360" height="68" rx="10" fill="#ffffff" stroke="#e2e8f0" filter="url(#shadow)"/>
 <rect x="596" y="404" width="4" height="44" rx="2" fill="#0f766e"/>
 <text x="614" y="420" font-family="-apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#0f172a" text-anchor="start">chrome-devtools MCP</text>

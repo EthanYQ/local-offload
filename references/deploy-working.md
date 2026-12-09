@@ -65,7 +65,7 @@ skips the checks that go over SSH. Check ids used below are in `code`.
      `Host` entries as options) or `user@host` plus port.
    - **Dev folders**, one per side: where projects live on the **working side** (Windows;
      offer the parent of the current directory if it holds projects) and on the
-     **reasoning side** (absolute Linux path, e.g. `/root/dev` or `~/projects` expanded).
+     **reasoning side** (absolute Linux path, e.g. `~/projects` expanded).
      Projects are paired later, one at a time, by `reasoning/pair.sh` on the reasoning side:
      it looks for a project's same-named folder under the working-side dev folder and
      clones it there when there is none (see `references/projects.md`).
@@ -153,6 +153,11 @@ Then the skill itself on this machine (`skill` check): Claude Code here must loa
 checkout the scheduled task runs. If `$SKILL` is not that checkout, follow the probe's fix
 (a junction, no admin needed).
 
+Security software: if the machine runs endpoint security beyond Windows Defender, give the
+user the allowlist in `$SKILL/docs/setup-working-side.md` (section 7) now, before the
+bridge starts, rather than after a task fails, and record the product in the machine notes
+(phase 7).
+
 ## 5. Bridge
 
 ```bash
@@ -197,6 +202,10 @@ ssh -o BatchMode=yes <reasoningHost> "~/.claude/skills/local-offload/reasoning/v
    the reasoning-side dev folder (cloning it there first if needed), run `claude` (log in
    if it asks; first time only), and paste the message. That agent pairs the project. That agent
    checks the browser MCP from inside its session, which only it can do.
-4. Report: what was installed or changed on each machine, anything skipped, and the
+4. Write the machine notes, `%USERPROFILE%\.local-offload\notes.md` (create it from
+   `$SKILL/examples/notes.md`; add to it if it exists): where the tools ended up, the
+   security software and what is allowlisted, any problem you worked around and how, and
+   decisions the user made. Facts about this machine go there, never into `$SKILL`.
+5. Report: what was installed or changed on each machine, anything skipped, and the
    one thing to remember: after a reboot or logon, double-click **local-offload bridge**
    on the desktop. Everything else is maintained from the reasoning side.

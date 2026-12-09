@@ -148,10 +148,8 @@ if ($config -and $config.reasoningHost -and $ssh) {
     Add-Result 'reasoning-ssh' 'skip' 'needs config.reasoningHost'
 }
 
-$tunnelUp = $false
 $state = Read-StateJson -Name 'ssh-tunnel.json'
 if ($state -and $state.pid -and (Get-Process -Id ([int]$state.pid) -ErrorAction SilentlyContinue)) {
-    $tunnelUp = $true
     Add-Result 'tunnel' 'ok' "PID $($state.pid) -> $($state.reasoningHost)"
 } else {
     Add-Result 'tunnel' 'fail' 'reverse tunnel not running' "double-click $(Join-Path $here 'start-bridge.cmd')  (an agent runs: pwsh -NoProfile -File `"$(Join-Path $here 'start-bridge.ps1')`")"

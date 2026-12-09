@@ -4,6 +4,12 @@ Notable changes, newest first. Each entry lists what changed and the steps an ex
 install needs. The **working side** is the user's workstation (Windows); the **reasoning
 side** is the host where Claude Code runs (Linux).
 
+## Continuous integration — 2026-12-10
+
+### Added
+
+- GitHub Actions workflow running shellcheck on `reasoning/*.sh` and PSScriptAnalyzer on `working/`.
+
 ## Desktop shortcut to stop the bridge — 2026-12-09
 
 ### Added

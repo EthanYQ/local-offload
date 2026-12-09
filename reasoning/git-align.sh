@@ -72,7 +72,7 @@ state_args=(git-state -NoFlush -ReasoningHead "$r_head")
 [[ -n "$r_branch" ]] && state_args+=(-Branch "$r_branch")
 out="$("$WORK" "${state_args[@]}" | tr -d '\r')" || die "git-state failed on the working side:"$'\n'"$out"
 w_val() { sed -n "s/^$1=//p" <<<"$out" | tail -1; }
-w_head="$(w_val HEAD)" w_branch="$(w_val BRANCH)" w_staged="$(w_val STAGED)" w_moved="$(w_val MOVED)"
+w_head="$(w_val HEAD)" w_branch="$(w_val BRANCH)" w_moved="$(w_val MOVED)"
 [[ -n "$w_head" ]] || die "the working-side repository has no commits (or git-state output was unexpected):"$'\n'"$out"
 
 label() { printf '%s @ %s' "${1:-(detached)}" "${2:0:12}"; }

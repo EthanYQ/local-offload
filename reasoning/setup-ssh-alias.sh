@@ -26,6 +26,7 @@ WORK_USER="${WORK_USER:-}"
 
 usage() { sed -n '2,16s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"; exit "${1:-2}"; }
 
+# shellcheck disable=SC2034  # REASONING_PROJECT and WORK_PROJECT are read indirectly (${!name}) when the config is written
 while (($#)); do
   case "$1" in
     --user) WORK_USER="$2"; shift 2 ;;
@@ -90,7 +91,7 @@ Host $WORK_ALIAS
     # The tunnel endpoint is always 127.0.0.1:<port>; keep its host key apart.
     HostKeyAlias $WORK_ALIAS
     # Reuse one connection (reasoning/work-task.sh starts the master, detached from
-    # stdio). "no" keeps an ordinary call from becoming a master that holds pipes open.
+    # stdio). \"no\" keeps an ordinary call from becoming a master that holds pipes open.
     ControlMaster no
     ControlPath ~/.ssh/local-offload-%C
 $END_MARK"

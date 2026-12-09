@@ -1,0 +1,14 @@
+# Follow `source` lines; resolve them relative to each script's own directory.
+external-sources=true
+source-path=SCRIPTDIR
+
+# `A && B || C` is used on purpose for "do B if A, otherwise C" where B cannot fail
+# meaningfully or C is `|| true` / `|| die`.
+disable=SC2015
+
+# `ls -d <glob> | sort -V` picks the newest nvm node version; find has no version sort.
+disable=SC2012
+
+# The command line sent over ssh is built on the client on purpose (work_run_task_cmdline
+# quotes it for the working side's shell).
+disable=SC2029

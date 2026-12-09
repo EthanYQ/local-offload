@@ -30,3 +30,13 @@ jobs:
         run: sudo apt-get install -y bats
       - name: bats
         run: bats tests/reasoning
+
+  test-pwsh:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Pester
+        shell: pwsh
+        run: |
+          Install-Module Pester -MinimumVersion 5.5 -Force -SkipPublisherCheck
+          Invoke-Pester tests/working -CI

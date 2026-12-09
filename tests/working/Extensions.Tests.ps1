@@ -2,7 +2,7 @@ BeforeAll {
     . (Join-Path $PSScriptRoot 'TestHelpers.ps1')
     $script:WorkingDir = Join-Path $PSScriptRoot '..\..\working'
     $script:SavedProfile = $env:USERPROFILE
-    $env:USERPROFILE = Join-Path ([System.IO.Path]::GetTempPath()) ("lo-profile-" + [guid]::NewGuid().ToString('N'))
+    $env:USERPROFILE = Join-Path $TestDrive 'profile'
     . (Join-Path $script:WorkingDir 'common.ps1')
 
     # Writes extensions\<dir>\extension.json (a hashtable, or a raw string) and returns the

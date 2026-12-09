@@ -1,7 +1,7 @@
 BeforeAll {
     . (Join-Path $PSScriptRoot 'TestHelpers.ps1')
     $script:WorkingDir = (Resolve-Path (Join-Path $PSScriptRoot '..\..\working')).Path
-    $script:Root = Join-Path ([System.IO.Path]::GetTempPath()) ("lo-run-" + [guid]::NewGuid().ToString('N'))
+    $script:Root = Join-Path $TestDrive 'run'
     $script:ProjectDir = Join-Path $script:Root 'proj'
     $script:Profile = Join-Path $script:Root 'profile'
     New-Item -ItemType Directory -Path $script:ProjectDir, $script:Profile -Force | Out-Null
@@ -18,7 +18,6 @@ BeforeAll {
 
 AfterAll {
     $env:USERPROFILE = $script:SavedProfile
-    Remove-Item -LiteralPath $script:Root -Recurse -Force -ErrorAction SilentlyContinue
 }
 
 Describe 'run-task.ps1' {

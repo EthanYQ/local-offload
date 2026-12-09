@@ -3,11 +3,12 @@ BeforeAll {
     $script:WorkingDir = Join-Path $PSScriptRoot '..\..\working'
     # common.ps1 reads $env:USERPROFILE for the default extensionsPath: keep it in a temp dir.
     $script:SavedProfile = $env:USERPROFILE
-    $env:USERPROFILE = Join-Path ([System.IO.Path]::GetTempPath()) ("lo-profile-" + [guid]::NewGuid().ToString('N'))
+    $env:USERPROFILE = Join-Path $TestDrive 'profile'
     . (Join-Path $script:WorkingDir 'common.ps1')
     # Expand-TaskCommand lives in run-task.ps1, which cannot be dot-sourced (it runs main).
     $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $script:WorkingDir 'run-task.ps1'), [ref]$null, [ref]$null)
     $expand = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Expand-TaskCommand' }, $true)
+    if (-not $expand) { throw 'Expand-TaskCommand not found in working/run-task.ps1 (renamed or moved?)' }
     . ([scriptblock]::Create($expand.Extent.Text))
 }
 
@@ -42,7 +43,7 @@ Describe 'Read-LocalOffloadConfig' {
     }
 
     It 'throws on a missing file and returns $null with -AllowMissing' {
-        $missing = Join-Path ([System.IO.Path]::GetTempPath()) 'lo-no-such-config.json'
+        $missing = Join-Path $TestDrive 'no-such-config.json'
         { Read-LocalOffloadConfig -Path $missing } | Should -Throw
         Read-LocalOffloadConfig -Path $missing -AllowMissing | Should -BeNullOrEmpty
     }

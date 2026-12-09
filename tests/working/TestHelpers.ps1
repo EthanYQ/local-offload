@@ -5,7 +5,9 @@
 # -Extra: more top-level keys (they override the defaults below).
 function New-TestConfig {
     param([hashtable[]]$Projects = @(), [hashtable]$Extra = @{})
-    $dir = Join-Path ([System.IO.Path]::GetTempPath()) ("lo-config-" + [guid]::NewGuid().ToString('N'))
+    # Under $TestDrive, which Pester removes after the test file.
+    if (-not $TestDrive) { throw 'New-TestConfig needs Pester''s $TestDrive' }
+    $dir = Join-Path $TestDrive ("lo-config-" + [guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $dir -Force | Out-Null
     $config = [ordered]@{
         reasoningHost  = 'reasoning.example'

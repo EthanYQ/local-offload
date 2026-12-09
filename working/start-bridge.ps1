@@ -137,11 +137,12 @@ function Test-RemoteTunnel {
     return $false
 }
 
-# Start bridge-watchdog.ps1 in the background when tunnelIdleHours is above 0 (or the test
-# override LOCAL_OFFLOAD_IDLE_MINUTES is set); stop a running one when the setting is 0.
+# Start bridge-watchdog.ps1 in the background when tunnelIdleHours is above 0 (or for a dry
+# run with the test override LOCAL_OFFLOAD_IDLE_MINUTES); stop a running one when it is 0.
 function Start-BridgeWatchdog {
     param([Parameter(Mandatory)]$Config)
-    $enabled = $Config.tunnelIdleHours -gt 0 -or [bool]$env:LOCAL_OFFLOAD_IDLE_MINUTES
+    $dryRun = $env:LOCAL_OFFLOAD_WATCHDOG_DRYRUN -eq '1'
+    $enabled = $Config.tunnelIdleHours -gt 0 -or ($dryRun -and [bool]$env:LOCAL_OFFLOAD_IDLE_MINUTES)
     $running = Get-BridgeWatchdog
     if (-not $enabled) {
         if ($running -and (Stop-BridgeWatchdog)) { Write-Host 'tunnelIdleHours 为 0：已停止空闲看门狗。' }
@@ -168,7 +169,7 @@ function Start-BridgeWatchdog {
             pid       = $processId
             startedAt = (Get-Date).ToString('o')
         }) | Out-Null
-    $limit = if ($env:LOCAL_OFFLOAD_IDLE_MINUTES) { "$($env:LOCAL_OFFLOAD_IDLE_MINUTES) 分钟" } else { "$($Config.tunnelIdleHours) 小时" }
+    $limit = if ($env:LOCAL_OFFLOAD_IDLE_MINUTES -and ($Config.tunnelIdleHours -gt 0 -or $dryRun)) { "$($env:LOCAL_OFFLOAD_IDLE_MINUTES) 分钟" } else { "$($Config.tunnelIdleHours) 小时" }
     Write-Host "空闲看门狗已启动（PID $processId）：连续 ${limit}没有推理端 SSH 会话和 CDP 连接时停止桥接。"
 }
 

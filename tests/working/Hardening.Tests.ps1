@@ -8,7 +8,7 @@ BeforeAll {
     # only the functions under test.
     foreach ($entry in @(
             @{ File = 'setup-host.ps1'; Names = @('Split-AuthorizedKeyLine', 'Format-AuthorizedKeyLine', 'Update-AuthorizedKeyLines', 'Update-AuthorizedKeysFile') },
-            @{ File = 'bridge-watchdog.ps1'; Names = @('Test-BridgeIdle') })) {
+            @{ File = 'bridge-watchdog.ps1'; Names = @('Test-BridgeIdle', 'Measure-BridgeActivity') })) {
         $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $script:WorkingDir $entry.File), [ref]$null, [ref]$null)
         foreach ($name in $entry.Names) {
             $function = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name }, $true)
@@ -38,6 +38,14 @@ Describe 'Format-AuthorizedKeyLine' {
     It 'keeps quoted option values that contain spaces and commas' {
         $line = Format-AuthorizedKeyLine -PublicKey "command=`"echo a, b`" $script:Key"
         $line | Should -BeExactly "restrict,command=`"echo a, b`" $script:Key"
+    }
+
+    It 'drops options that would re-enable what restrict turns off' {
+        $line = Format-AuthorizedKeyLine -PublicKey "port-forwarding,from=`"10.0.0.1`",PTY,agent-forwarding,X11-forwarding,user-rc $script:Key"
+        $line | Should -BeExactly "restrict,from=`"10.0.0.1`" $script:Key"
+        $result = Update-AuthorizedKeyLines -Lines @("restrict,port-forwarding $script:Key") -PublicKey $script:Key
+        $result.Action | Should -Be 'upgraded'
+        $result.Lines | Should -Be @("restrict $script:Key")
     }
 
     It 'rejects text that is not a public key' {
@@ -129,6 +137,45 @@ Describe 'Test-BridgeIdle' {
     }
 }
 
+Describe 'Measure-BridgeActivity' {
+    BeforeAll {
+        function New-Connection($LocalAddress, $LocalPort, $RemoteAddress, $RemotePort, $OwningProcess) {
+            [pscustomobject]@{ LocalAddress = $LocalAddress; LocalPort = $LocalPort; RemoteAddress = $RemoteAddress; RemotePort = $RemotePort; OwningProcess = $OwningProcess }
+        }
+        # The tunnel (PID 100) to a reasoning side whose sshd listens on 22, Chrome is PID 200.
+        $script:Control = New-Connection '192.168.0.10' 50000 '203.0.113.5' 22 100
+    }
+
+    It 'does not count the tunnel''s own connection to the reasoning side''s sshd on port 22' {
+        $activity = Measure-BridgeActivity -Connections @($script:Control) -TunnelPid 100 -CdpPort 9222
+        $activity.Ssh | Should -Be 0
+        $activity.Cdp | Should -Be 0
+    }
+
+    It 'counts each loopback session the tunnel opens to the local sshd' {
+        $connections = @(
+            $script:Control,
+            (New-Connection '127.0.0.1' 50001 '127.0.0.1' 22 100),
+            (New-Connection '::1' 50002 '::1' 22 100),
+            (New-Connection '127.0.0.1' 50003 '127.0.0.1' 22 999),   # another program's ssh
+            (New-Connection '127.0.0.1' 22 '127.0.0.1' 50001 300))   # sshd's end of a session
+        (Measure-BridgeActivity -Connections $connections -TunnelPid 100 -CdpPort 9222).Ssh | Should -Be 2
+    }
+
+    It 'counts loopback CDP clients only' {
+        $connections = @(
+            (New-Connection '127.0.0.1' 9222 '127.0.0.1' 50010 200),
+            (New-Connection '192.168.0.10' 9222 '198.51.100.7' 40000 400),
+            (New-Connection '127.0.0.1' 50010 '127.0.0.1' 9222 100))   # the client's end
+        (Measure-BridgeActivity -Connections $connections -TunnelPid 100 -CdpPort 9222).Cdp | Should -Be 1
+    }
+
+    It 'handles no connections' {
+        $activity = Measure-BridgeActivity -Connections @() -TunnelPid 100 -CdpPort 9222
+        $activity.Ssh + $activity.Cdp | Should -Be 0
+    }
+}
+
 Describe 'bridge-watchdog.ps1' {
     BeforeAll {
         $script:StateDir = Join-Path $script:WorkingDir '.state'
@@ -136,9 +183,12 @@ Describe 'bridge-watchdog.ps1' {
         # A real tunnel's state would make the watchdog keep running: test only in a copy.
         $script:HasTunnel = Test-Path -LiteralPath (Join-Path $script:StateDir 'ssh-tunnel.json')
         function Invoke-Watchdog {
-            param([string]$ConfigPath)
+            param([string]$ConfigPath, [switch]$NoDryRun, [string]$IdleMinutes)
             $before = if (Test-Path -LiteralPath $script:WatchdogLog) { @(Get-Content -LiteralPath $script:WatchdogLog).Count } else { 0 }
-            & pwsh -NoProfile -File (Join-Path $script:WorkingDir 'bridge-watchdog.ps1') -ConfigPath $ConfigPath -DryRun *> $null
+            $arguments = @('-NoProfile', '-File', (Join-Path $script:WorkingDir 'bridge-watchdog.ps1'), '-ConfigPath', $ConfigPath)
+            if (-not $NoDryRun) { $arguments += '-DryRun' }
+            $env:LOCAL_OFFLOAD_IDLE_MINUTES = $IdleMinutes
+            try { & pwsh @arguments *> $null } finally { Remove-Item Env:LOCAL_OFFLOAD_IDLE_MINUTES -ErrorAction SilentlyContinue }
             $code = $LASTEXITCODE
             return [pscustomobject]@{ ExitCode = $code; Log = (@(Get-Content -LiteralPath $script:WatchdogLog) | Select-Object -Skip $before) -join "`n" }
         }
@@ -148,6 +198,19 @@ Describe 'bridge-watchdog.ps1' {
         $result = Invoke-Watchdog -ConfigPath (New-TestConfig)
         $result.ExitCode | Should -Be 0
         $result.Log | Should -Match 'idle close is off'
+    }
+
+    It 'ignores LOCAL_OFFLOAD_IDLE_MINUTES when tunnelIdleHours is 0 and it is not a dry run' -Skip:$script:HasTunnel {
+        $result = Invoke-Watchdog -ConfigPath (New-TestConfig) -NoDryRun -IdleMinutes '1'
+        $result.ExitCode | Should -Be 0
+        $result.Log | Should -Match 'idle close is off'
+        $result.Log | Should -Not -Match 'overrides'
+    }
+
+    It 'warns when LOCAL_OFFLOAD_IDLE_MINUTES is in effect' -Skip:$script:HasTunnel {
+        $result = Invoke-Watchdog -ConfigPath (New-TestConfig -Extra @{ tunnelIdleHours = 2 }) -IdleMinutes '1'
+        $result.Log | Should -Match '\[WARN\] LOCAL_OFFLOAD_IDLE_MINUTES=1 overrides tunnelIdleHours \(2\)'
+        $result.Log | Should -Match 'after 1 min'
     }
 
     It 'exits when the tunnel is not running' -Skip:$script:HasTunnel {

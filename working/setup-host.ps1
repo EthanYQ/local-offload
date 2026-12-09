@@ -439,11 +439,14 @@ function Format-AuthorizedKeyLine {
     param([Parameter(Mandatory)][string]$PublicKey)
     $parts = Split-AuthorizedKeyLine -Line $PublicKey
     if (-not $parts) { throw "不是 SSH 公钥：$PublicKey" }
-    $options = @(if ($parts.Options) { $parts.Options })
-    if (-not ($parts.Options -split ',' | Where-Object { $_.Trim() -ieq 'restrict' })) {
-        $options = @('restrict') + $options
+    # Split on commas outside quotes; drop restrict (put back first) and the options that
+    # would re-enable what restrict turns off.
+    $permissive = @('restrict', 'port-forwarding', 'pty', 'agent-forwarding', 'x11-forwarding', 'user-rc')
+    $kept = [System.Collections.Generic.List[string]]::new()
+    foreach ($option in [regex]::Matches($parts.Options, '(?:[^,"]|"(?:\\.|[^"\\])*")+')) {
+        if ($option.Value.Trim() -and $permissive -notcontains $option.Value.Trim().ToLowerInvariant()) { $kept.Add($option.Value) }
     }
-    return "$($options -join ',') $($parts.Key)"
+    return "$((@('restrict') + $kept) -join ',') $($parts.Key)"
 }
 
 # authorized_keys content with $PublicKey authorized and restricted: a line for the same key

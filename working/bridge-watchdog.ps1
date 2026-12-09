@@ -6,16 +6,17 @@
 .DESCRIPTION
     start-bridge.ps1 starts this script in the background when tunnelIdleHours in
     config.local.json is above 0; stop-bridge.ps1 stops it. Every 5 minutes it counts:
-      - SSH sessions from the reasoning side: TCP connections from the tunnel's ssh.exe
-        (working/.state/ssh-tunnel.json) to the local sshd on port 22, one per session;
-      - CDP clients: established connections to 127.0.0.1:<cdpPort>.
+      - SSH sessions from the reasoning side: loopback TCP connections from the tunnel's
+        ssh.exe (working/.state/ssh-tunnel.json) to the local sshd on port 22, one per session;
+      - CDP clients: established loopback connections to 127.0.0.1:<cdpPort>.
     When both have been 0 for tunnelIdleHours, it runs stop-bridge.ps1 (tunnels down,
     sync paused, Chrome left alone), writes the reason to working/.state/watchdog.log and
     exits. It also exits when the tunnel is no longer running.
 
     -DryRun (or LOCAL_OFFLOAD_WATCHDOG_DRYRUN=1) logs "would stop the bridge: <reason>"
     instead of stopping it. LOCAL_OFFLOAD_IDLE_MINUTES, when set, replaces tunnelIdleHours
-    with that many minutes and checks every 30 seconds (for tests).
+    with that many minutes and checks every 30 seconds (for tests); it applies only when
+    tunnelIdleHours is above 0 or in a dry run.
 
 .EXAMPLE
     pwsh -NoProfile -File .\working\bridge-watchdog.ps1 -DryRun
@@ -45,12 +46,32 @@ function Test-BridgeIdle {
     return (($Now - $LastActivity) -ge $limit)
 }
 
-# Open SSH sessions from the reasoning side and CDP client connections.
+# Counts SSH sessions from the reasoning side and CDP clients in a list of established TCP
+# connections (Get-NetTCPConnection objects: LocalAddress, LocalPort, RemoteAddress,
+# RemotePort, OwningProcess). Only loopback connections count: a forwarded session is the
+# tunnel's ssh.exe connecting to the local sshd on 127.0.0.1:22, while the tunnel's own
+# connection to the reasoning side goes to a non-loopback address, on port 22 when that is
+# the reasoning side's sshd port.
+function Measure-BridgeActivity {
+    param(
+        [Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Connections,
+        [Parameter(Mandatory)][int]$TunnelPid,
+        [Parameter(Mandatory)][int]$CdpPort
+    )
+    $loopback = '^(127\.|::1$|::ffff:127\.)'
+    $ssh = @($Connections | Where-Object {
+            $_.OwningProcess -eq $TunnelPid -and $_.RemotePort -eq 22 -and [string]$_.RemoteAddress -match $loopback
+        })
+    $cdp = @($Connections | Where-Object {
+            $_.LocalPort -eq $CdpPort -and [string]$_.LocalAddress -match $loopback -and [string]$_.RemoteAddress -match $loopback
+        })
+    return [pscustomobject]@{ Ssh = $ssh.Count; Cdp = $cdp.Count }
+}
+
 function Get-BridgeActivity {
     param([Parameter(Mandatory)][int]$TunnelPid, [Parameter(Mandatory)][int]$CdpPort)
-    $ssh = @(Get-NetTCPConnection -OwningProcess $TunnelPid -RemotePort 22 -State Established -ErrorAction SilentlyContinue)
-    $cdp = @(Get-NetTCPConnection -LocalPort $CdpPort -State Established -ErrorAction SilentlyContinue)
-    return [pscustomobject]@{ Ssh = $ssh.Count; Cdp = $cdp.Count }
+    $connections = @(Get-NetTCPConnection -State Established -ErrorAction SilentlyContinue)
+    return (Measure-BridgeActivity -Connections $connections -TunnelPid $TunnelPid -CdpPort $CdpPort)
 }
 
 function Get-TunnelPid {
@@ -70,9 +91,14 @@ function Write-WatchdogLog {
 try {
     $config = Read-LocalOffloadConfig -Path $ConfigPath
     if ($env:LOCAL_OFFLOAD_WATCHDOG_DRYRUN -eq '1') { $DryRun = $true }
-    $idleMinutes = 0
-    if ($env:LOCAL_OFFLOAD_IDLE_MINUTES) { $idleMinutes = [int]$env:LOCAL_OFFLOAD_IDLE_MINUTES }
     $idleHours = $config.tunnelIdleHours
+    $idleMinutes = 0
+    # The test override applies only when the idle close is on, or in a dry run: a stray
+    # variable must not turn it on.
+    if ($env:LOCAL_OFFLOAD_IDLE_MINUTES -and ($idleHours -gt 0 -or $DryRun)) {
+        $idleMinutes = [int]$env:LOCAL_OFFLOAD_IDLE_MINUTES
+        Write-WatchdogLog "LOCAL_OFFLOAD_IDLE_MINUTES=$idleMinutes overrides tunnelIdleHours ($idleHours) for this run." 'WARN'
+    }
     if ($idleHours -le 0 -and $idleMinutes -le 0) {
         Write-WatchdogLog 'tunnelIdleHours is 0: idle close is off; watchdog exits.'
         exit 0

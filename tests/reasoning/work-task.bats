@@ -97,3 +97,21 @@ b64url_of() { printf '%s' "$1" | base64 -w0 | tr '+/' '-_' | tr -d '='; }
   [ "$status" -eq 0 ]
   [[ "$(last_ssh_cmdline)" == *"-Task __list__"* ]]
 }
+
+@test "an unknown-parameter error from the working side adds an older-protocol hint" {
+  fake_ssh_stderr "A parameter cannot be found that matches parameter name 'X'."
+  fake_ssh_exit 1
+  run "$WORK_TASK" typecheck
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"A parameter cannot be found"* ]]
+  [[ "$output" == *"older protocol: run reasoning/probe.sh"* ]]
+  [ "$(ssh_call_count)" -eq 1 ]
+}
+
+@test "other errors from the working side get no older-protocol hint" {
+  fake_ssh_stderr "something else failed"
+  fake_ssh_exit 1
+  run "$WORK_TASK" typecheck
+  [ "$status" -eq 1 ]
+  [[ "$output" != *"older protocol"* ]]
+}

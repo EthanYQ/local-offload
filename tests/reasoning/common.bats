@@ -57,3 +57,8 @@ setup() {
   load_env
   [ "$WORK_ALIAS" = old ]
 }
+
+@test "local_protocol prints the number from the PROTOCOL file" {
+  [ "$(local_protocol)" = "$(tr -d '[:space:]' <"$REPO_ROOT/PROTOCOL")" ]
+  [[ "$(local_protocol)" =~ ^[0-9]+$ ]]
+}

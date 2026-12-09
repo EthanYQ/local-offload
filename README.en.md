@@ -160,7 +160,7 @@ git -C ~/.claude/skills/local-offload pull --ff-only   # reasoning side
 reasoning/work-task.sh self-update                     # working-side checkout (refused if it has uncommitted changes)
 ```
 
-Both sides must run the same revision (the reasoning-side scripts call `run-task.ps1` on the working side); both probes compare them. Notable changes and upgrade steps: [CHANGELOG.md](CHANGELOG.md).
+Both sides must speak the same protocol: the integer in the `PROTOCOL` file, bumped when the interface between the reasoning-side scripts and `run-task.ps1` changes. Both probes compare it, and the commits may differ. A mismatch is reported with the command that fixes it (usually `self-update`). Notable changes and upgrade steps: [CHANGELOG.md](CHANGELOG.md).
 
 ### Moving the working-side checkout
 

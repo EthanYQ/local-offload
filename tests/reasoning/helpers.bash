@@ -19,14 +19,17 @@ ENV
   unset LOCAL_OFFLOAD_PROJECT LOCAL_OFFLOAD_PROJECT_DIR
   export FAKE_SSH_LOG="$BATS_TEST_TMPDIR/ssh.log"
   export FAKE_SSH_EXIT_FILE="$BATS_TEST_TMPDIR/ssh.exit"
+  export FAKE_SSH_STDERR_FILE="$BATS_TEST_TMPDIR/ssh.stderr"
   : >"$FAKE_SSH_LOG"
-  rm -f "$FAKE_SSH_EXIT_FILE"
+  rm -f "$FAKE_SSH_EXIT_FILE" "$FAKE_SSH_STDERR_FILE"
   cat >"$BATS_TEST_TMPDIR/bin/ssh" <<'SSH'
 #!/usr/bin/env bash
 # Fake ssh: ignores -O check and -o options, records the last argument (the remote
-# command line), exits with the code from FAKE_SSH_EXIT_FILE (default 0).
+# command line), prints FAKE_SSH_STDERR_FILE to stderr if it exists, exits with the
+# code from FAKE_SSH_EXIT_FILE (default 0).
 [[ "${1:-}" == -O ]] && exit 0
 printf '%s\n' "${!#}" >>"$FAKE_SSH_LOG"
+[[ -f "$FAKE_SSH_STDERR_FILE" ]] && cat "$FAKE_SSH_STDERR_FILE" >&2
 exit "$(cat "$FAKE_SSH_EXIT_FILE" 2>/dev/null || echo 0)"
 SSH
   chmod +x "$BATS_TEST_TMPDIR/bin/ssh"
@@ -35,6 +38,9 @@ SSH
 
 # Exit code the fake ssh returns.
 fake_ssh_exit() { printf '%s' "$1" >"$FAKE_SSH_EXIT_FILE"; }
+
+# Text the fake ssh prints to stderr.
+fake_ssh_stderr() { printf '%s\n' "$1" >"$FAKE_SSH_STDERR_FILE"; }
 
 # The remote command line the fake ssh received last (its last argument).
 last_ssh_cmdline() { tail -n 1 "$FAKE_SSH_LOG"; }

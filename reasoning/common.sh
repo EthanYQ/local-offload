@@ -71,6 +71,15 @@ require_env() {
 # cmd.exe on the working side passes these characters through untouched.
 b64url() { printf '%s' "$1" | base64 -w0 | tr '+/' '-_' | tr -d '='; }
 
+# The protocol number of this checkout (the file PROTOCOL at the repository root), 0 when
+# missing. The working side reports its own with `run-task.ps1 -Task __version__`.
+local_protocol() {
+  local file value
+  file="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../PROTOCOL"
+  value="$(tr -d '[:space:]' <"$file" 2>/dev/null)"
+  [[ "$value" =~ ^[0-9]+$ ]] && printf '%s' "$value" || printf '0'
+}
+
 # The reasoning-side project directory the caller works in: $LOCAL_OFFLOAD_PROJECT_DIR,
 # else the git top level of $PWD, else $PWD. The working side maps it to a paired project.
 caller_project_dir() {

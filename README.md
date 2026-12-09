@@ -160,7 +160,7 @@ git -C ~/.claude/skills/local-offload pull --ff-only   # 推理端
 reasoning/work-task.sh self-update                     # 工作端副本（有未提交改动时拒绝执行）
 ```
 
-两端必须运行同一版本（推理端脚本调用工作端的 `run-task.ps1`），两端的探针都会比对版本。重要变化和升级步骤见 [CHANGELOG.md](CHANGELOG.md)。
+两端必须使用相同的协议版本，即 `PROTOCOL` 文件中的整数；推理端脚本与 `run-task.ps1` 之间的接口变化时递增。两端的探针都会比对协议版本，提交可以不同。不一致时探针会给出修复命令（通常是 `self-update`）。重要变化和升级步骤见 [CHANGELOG.md](CHANGELOG.md)。
 
 ### 移动工作副本
 

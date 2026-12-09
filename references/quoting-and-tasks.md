@@ -45,7 +45,7 @@ directory itself; `$LOCAL_OFFLOAD_PROJECT_DIR` overrides it).
 When the folder is in no paired project, project tasks print `UNPAIRED=<folder>` and a
 hint, and exit **4**; run `reasoning/pair.sh` there. `-CommandBase64` still runs, in the
 user's home folder, after the same `UNPAIRED=` line. The other tasks (`chrome-*`,
-`self-update`, `host-repair`, `projects`, `project-*`, `ext-*`) need no project.
+`self-update`, `__version__`, `host-repair`, `projects`, `project-*`, `ext-*`) need no project.
 
 ## Built-in tasks
 
@@ -68,6 +68,7 @@ user's home folder, after the same `UNPAIRED=` line. The other tasks (`chrome-*`
 | `git-adopt` | `-Sha <sha> [-Branch <name>]`: moves the project repository's branch (fast-forward only), HEAD and index to that commit; files are not touched. | 0 / 2 not a fast-forward / 3 staged changes (nothing moved) / 1 error |
 | `git-eol` | Sets `core.autocrlf=input` in the project repository and refreshes files that differ from the index only in line endings (nothing new is staged). | 0 / 1 |
 | `self-update` | `git pull --ff-only` of the working-side checkout that holds `run-task.ps1`. | 0 updated or already current / 2 uncommitted changes there (lists them, touches nothing) / 1 git failed |
+| `__version__` | Prints `PROTOCOL=<n>` (the `PROTOCOL` file) and `REV=<short sha or unknown>`. Needs no project and no config. `probe.sh` calls it. | 0 |
 | `projects` | Prints `WORKING_DEV_ROOT=`, `REASONING_DEV_ROOT=` and one `PROJECT=<name>⇥<reasoning path>⇥<working path>⇥<port>` line per project. | 0 |
 | `project-lookup` | `-ReasoningPathB64 [-WorkingPathB64]`: `PAIRED=` (project containing that folder), the candidate working-side folder (`-WorkingPathB64`, else `workingDevRoot\<folder name>`) and what it holds: `EXISTS`, `EMPTY`, `IS_GIT`, `ORIGIN`, `HEAD`, `BRANCH`, `DIRTY`, `USED_BY`, `NAME_TAKEN`. | 0 |
 | `project-clone` | `-WorkingPathB64 -ReasoningPathB64 [-CloneUrlB64]`: clones with `core.autocrlf=input` into a missing or empty folder: from the URL (origin) first, else from the reasoning-side repository over SSH (remote `reasoning`; origin is then added with the URL). | 0 / 1 |

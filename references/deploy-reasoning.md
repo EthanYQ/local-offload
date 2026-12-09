@@ -24,7 +24,7 @@ $SKILL/reasoning/probe.sh          # read-only, ~5 s; --json for machine-readabl
 
 Run the probe and pick the path:
 
-- **All `[ OK ]`** (a `versions` warning aside): go to R3.
+- **All `[ OK ]`** (a `protocol` warning aside): go to R3.
 - **`env` fails and the user pasted a handoff message:** write the `KEY='value'` lines
   from it to `~/.config/local-offload/reasoning.env` exactly as given (`umask 077`), then R1.
 - **`env` fails, or `listen-ssh` / `listen-cdp` fail, and there is no handoff:** the
@@ -37,8 +37,9 @@ Run the probe and pick the path:
      dev folder: `<path>`.* Fill in what you know (`id -un`, the parent of the project
      folder you are in) and ask the user for the address and port they use to SSH here.
   Then stop.
-- **`versions` warns:** both sides must run the same revision. `git -C $SKILL pull --ff-only`
-  if this side is behind; if the working side is behind, `$WORK self-update`.
+- **`protocol` warns or fails:** both sides must run the same protocol number (the `PROTOCOL`
+  file); commits may differ. `$WORK self-update` if the working side is lower or does not
+  know the check; `git -C $SKILL pull --ff-only` if this side is lower.
 
 ## R1. Configure
 

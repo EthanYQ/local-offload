@@ -211,6 +211,7 @@ for c in git jq curl ss node npm claude chrome-devtools-mcp; do echo "cmd.`$c=`$
 echo "node=`$(node --version 2>/dev/null)"
 echo "claude=`$(claude --version 2>/dev/null | head -1)"
 if [ -d "`$s/.git" ]; then echo "skill=`$(git -C "`$s" rev-parse --short HEAD 2>/dev/null)"; elif [ -e "`$s" ]; then echo "skill=not-a-git-checkout"; else echo "skill="; fi
+echo "protocol=`$(tr -d '[:space:]' < "`$s/PROTOCOL" 2>/dev/null)"
 [ -f "`$HOME/.config/local-offload/reasoning.env" ] && echo "env=present" || echo "env="
 l=`$(ss -Hltn 2>/dev/null | awk '{print `$4}')
 echo "listen.ssh=`$(printf '%s\n' "`$l" | grep -cx '127.0.0.1:$sshPort')"
@@ -245,11 +246,21 @@ echo __LOCAL_OFFLOAD_END__
 
         $skillRev = & $get 'skill'
         $localRev = (& git -C $repo rev-parse --short HEAD 2>$null)
-        if (-not $localRev) { $localRev = 'unknown (not a git checkout)' }
+        if (-not $localRev) { $localRev = 'unknown' }
         if (-not $skillRev) { Add-Result 'reasoning-skill' 'fail' 'not installed at ~/.claude/skills/local-offload' "ssh <reasoningHost> `"git clone $((& git -C $repo remote get-url origin 2>$null)) ~/.claude/skills/local-offload`"" }
-        elseif ($skillRev -eq 'not-a-git-checkout') { Add-Result 'reasoning-skill' 'warn' 'installed, but not a git checkout (cannot compare versions)' }
-        elseif ($skillRev -ne $localRev) { Add-Result 'reasoning-skill' 'warn' "reasoning side at $skillRev, working side at $localRev" 'git pull --ff-only on the side that is behind' }
-        else { Add-Result 'reasoning-skill' 'ok' "at $skillRev (same as Windows)" }
+        else {
+            Add-Result 'reasoning-skill' 'ok' "installed at $skillRev"
+            # The sides must speak the same protocol (the PROTOCOL file); commits may differ.
+            $localProtocolFile = Join-Path $repo 'PROTOCOL'
+            $localProtocol = if (Test-Path -LiteralPath $localProtocolFile) { (Get-Content -LiteralPath $localProtocolFile -Raw).Trim() } else { '0' }
+            $reasoningProtocol = & $get 'protocol'
+            if ($reasoningProtocol -notmatch '^\d+$') { $reasoningProtocol = '0' }
+            if (-not ($localProtocol -match '^\d+$')) { $localProtocol = '0' }
+            $detail = "reasoning side $reasoningProtocol ($skillRev), working side $localProtocol ($localRev)"
+            if ([int]$reasoningProtocol -eq [int]$localProtocol) { Add-Result 'protocol' 'ok' "$localProtocol; reasoning side at $skillRev, working side at $localRev" }
+            elseif ([int]$reasoningProtocol -lt [int]$localProtocol) { Add-Result 'protocol' 'fail' $detail 'git -C ~/.claude/skills/local-offload pull --ff-only (on the reasoning side)' }
+            else { Add-Result 'protocol' 'fail' $detail 'git pull --ff-only in the working-side checkout (run-task.ps1 -Task self-update)' }
+        }
 
         if (& $get 'env') { Add-Result 'reasoning-env' 'ok' '~/.config/local-offload/reasoning.env present' }
         else { Add-Result 'reasoning-env' 'fail' 'reasoning.env missing' "pwsh -NoProfile -File `"$(Join-Path $here 'handoff.ps1')`" -Format env | ssh <reasoningHost> ...  (see references/deploy-working.md)" }

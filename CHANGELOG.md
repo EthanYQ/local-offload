@@ -4,6 +4,21 @@ Notable changes, newest first. Each entry lists what changed and the steps an ex
 install needs. The **working side** is the user's workstation (Windows); the **reasoning
 side** is the host where Claude Code runs (Linux).
 
+## Protocol version instead of commit equality — 2026-12-10
+
+### Added
+
+- `PROTOCOL` file: the integer both sides must agree on. `run-task.ps1 -Task __version__` prints it with the checkout's revision.
+- When the working side rejects a parameter it does not know, `work-task.sh` suggests running `reasoning/probe.sh`.
+
+### Changed
+
+- Both probes compare the protocol number instead of requiring identical commits. A mismatch fails the `protocol` check with the fix; a working side that predates the check is a warning.
+
+### Upgrade
+
+`reasoning/work-task.sh self-update`, then `reasoning/probe.sh`.
+
 ## Continuous integration — 2026-12-10
 
 ### Added

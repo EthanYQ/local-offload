@@ -1035,12 +1035,25 @@ function Invoke-ExtStop {
     return $code
 }
 
+# PROTOCOL= is the integer in the PROTOCOL file at the repository root (bumped when what the
+# reasoning side relies on in this script changes); REV= is the checkout's short commit.
+function Show-ProtocolVersion {
+    $repo = Split-Path -Parent $PSScriptRoot
+    $file = Join-Path $repo 'PROTOCOL'
+    $protocol = if (Test-Path -LiteralPath $file) { (Get-Content -LiteralPath $file -Raw).Trim() } else { '0' }
+    $rev = (& git -C $repo rev-parse --short HEAD 2>$null)
+    if (-not $rev) { $rev = 'unknown' }
+    Write-Host "PROTOCOL=$protocol"
+    Write-Host "REV=$rev"
+    return 0
+}
+
 function Invoke-NamedTask {
     param([string]$Name, $Config)
     $definition = Get-TaskDefinition -Config $Config -Name $Name
     if (-not $definition -or [string]::IsNullOrWhiteSpace($definition.command)) {
         Write-Host "未知任务：$Name"
-        Write-Host '内置任务：chrome-start, chrome-restart, chrome-status, chrome-gpu, dev-start, dev-stop, dev-logs, sync-status, sync-resume, sync-flush, sync-create, sync-pause, host-repair, self-update, git-state, git-adopt, git-eol, projects, project-lookup, project-clone, project-snapshot, project-apply, project-add, project-remove, ext-list, ext-reload, ext-start, ext-stop'
+        Write-Host '内置任务：chrome-start, chrome-restart, chrome-status, chrome-gpu, dev-start, dev-stop, dev-logs, sync-status, sync-resume, sync-flush, sync-create, sync-pause, host-repair, self-update, __version__, git-state, git-adopt, git-eol, projects, project-lookup, project-clone, project-snapshot, project-apply, project-add, project-remove, ext-list, ext-reload, ext-start, ext-stop'
         $names = @($Config.tasks.PSObject.Properties.Name)
         if ($names.Count -gt 0) { Write-Host "配置任务：$($names -join ', ')" }
         Write-Host '临时命令：-CommandBase64 <base64>'
@@ -1062,6 +1075,8 @@ function Invoke-NamedTask {
 
 # ---------------------------------------------------------------- main
 try {
+    # The reasoning side's probe asks this first: it needs no project and no config.
+    if ($PSCmdlet.ParameterSetName -eq 'Task' -and $Task -eq '__version__') { exit (Show-ProtocolVersion) }
     if ($ConfigPath) { $ConfigPath = (Resolve-Path -LiteralPath $ConfigPath).Path }
     $config = Get-RequiredConfig
 

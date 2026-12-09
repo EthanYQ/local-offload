@@ -21,6 +21,15 @@ AfterAll {
 }
 
 Describe 'run-task.ps1' {
+    It 'prints PROTOCOL and REV for __version__ without any config' {
+        $expected = (Get-Content -LiteralPath (Join-Path $script:WorkingDir '..\PROTOCOL') -Raw).Trim()
+        $result = Invoke-RunTask -Task __version__ -ConfigPath (Join-Path $script:Root 'no-such-config.json')
+        $result.ExitCode | Should -Be 0
+        $result.Kv['PROTOCOL'] | Should -Be $expected
+        $result.Kv.ContainsKey('REV') | Should -BeTrue
+        $result.Kv['REV'] | Should -Not -BeNullOrEmpty
+    }
+
     It 'exits 1 for an unknown task and lists the built-in tasks' {
         $result = Invoke-RunTask -Task no-such-task -ConfigPath $script:Config -ReasoningPathB64 $script:Paired
         $result.ExitCode | Should -Be 1

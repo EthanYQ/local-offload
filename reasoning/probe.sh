@@ -94,14 +94,13 @@ for pair in "ssh:$WORK_SSH_PORT" "cdp:$CDP_PORT"; do
 done
 
 if ((tunnel)) && [[ -n "${WORK_RUN_TASK:-}" ]] && grep -qxF "# >>> local-offload $WORK_ALIAS >>>" "${SSH_CONFIG:-$HOME/.ssh/config}" 2>/dev/null; then
-  # One call proves key auth, the pwsh path and run-task.ps1, and reads the working-side checkout's revision.
+  # One call proves key auth, the pwsh path and run-task.ps1.
   ssh_opts=()
   [[ "${SSH_CONFIG:-$HOME/.ssh/config}" == "$HOME/.ssh/config" ]] || ssh_opts=(-F "$SSH_CONFIG")
   # It runs in the working-side project directory, so plain `git` reads the project repo.
   # It also reports whether that checkout is the installed skill (%USERPROFILE%\.claude\skills\local-offload).
   checkout="${WORK_RUN_TASK%\\*\\run-task.ps1}"
   ps="$(cat <<'PS'
-git -C '@CHECKOUT@' rev-parse --short HEAD 2>$null
 "PROJ_HEAD=$(git rev-parse -q --verify HEAD 2>$null)"
 "PROJ_EOL=$(git config --get core.autocrlf 2>$null)"
 $skill = Join-Path $HOME '.claude\skills\local-offload'
@@ -121,11 +120,24 @@ PS
   out="$(timeout 30 ssh "${ssh_opts[@]}" -n "$WORK_ALIAS" "$(work_run_task_cmdline -CommandBase64 "$b64" -NoFlush "${path_args[@]}")" 2>&1 | tr -d '\r')"
   if grep -q '^run-task-ok$' <<<"$out"; then
     add working-ssh ok "ssh $WORK_ALIAS -> run-task.ps1"
-    work_rev="$(grep -E '^[0-9a-f]{7,}$' <<<"$out" | head -1)"
-    my_rev="$(git -C "$REPO" rev-parse --short HEAD 2>/dev/null)"
-    if [[ -z "$work_rev" ]]; then add versions warn "working-side checkout revision unknown (not a git checkout?)"
-    elif [[ "$work_rev" == "$my_rev" ]]; then add versions ok "both sides at $my_rev"
-    else add versions warn "reasoning side at $my_rev, working side at $work_rev" "git pull --ff-only on the side that is behind"; fi
+    # The two sides must speak the same protocol (the PROTOCOL file); commits may differ.
+    my_rev="$(git -C "$REPO" rev-parse --short HEAD 2>/dev/null || echo '?')"
+    my_protocol="$(local_protocol)"
+    vout="$(timeout 30 ssh "${ssh_opts[@]}" -n "$WORK_ALIAS" "$(work_run_task_cmdline -Task __version__)" 2>&1)"
+    vcode=$?
+    vout="$(tr -d '\r' <<<"$vout")"
+    work_protocol="$(sed -n 's/^PROTOCOL=\([0-9][0-9]*\)$/\1/p' <<<"$vout" | head -1)"
+    work_rev="$(sed -n 's/^REV=//p' <<<"$vout" | head -1)"
+    if [[ -n "$work_protocol" ]]; then
+      detail="reasoning side $my_protocol ($my_rev), working side $work_protocol (${work_rev:-?})"
+      if ((work_protocol == my_protocol)); then add protocol ok "$my_protocol; reasoning side at $my_rev, working side at ${work_rev:-?}"
+      elif ((work_protocol < my_protocol)); then add protocol fail "$detail" "\$WORK self-update"
+      else add protocol fail "$detail" "git -C ~/.claude/skills/local-offload pull --ff-only"; fi
+    elif ((vcode == 1)) && grep -qE '未知任务|[Uu]nknown' <<<"$vout"; then
+      add protocol warn "the working side does not know __version__: protocol 0, this side is $my_protocol" "\$WORK self-update"
+    else
+      add protocol warn "could not read the working side's protocol: $(tail -1 <<<"$vout")" "reasoning/work-task.sh --list"
+    fi
     skill_home="$(sed -n 's/^SKILL_HOME=//p' <<<"$out" | head -1)"
     case "$(sed -n 's/^SKILL_SAME=//p' <<<"$out" | head -1)" in
       True) add working-skill ok "the bridge runs from the installed skill $skill_home" ;;

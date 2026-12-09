@@ -93,10 +93,17 @@ fi
 
 ssh_mux_ensure
 mapfile -t mux_opts < <(work_ssh_opts)
+# stderr passes through tee, so it can be checked afterwards without delaying it or
+# mixing it into stdout.
+errlog="$(mktemp)"
+trap 'rm -f "$errlog"' EXIT
 set +e
-ssh "${mux_opts[@]}" "$WORK_ALIAS" "$(work_run_task_cmdline "${args[@]}")"
-code=$?
+{ ssh "${mux_opts[@]}" "$WORK_ALIAS" "$(work_run_task_cmdline "${args[@]}")" 2>&1 1>&3 | tee "$errlog" >&2; code=${PIPESTATUS[0]}; } 3>&1
 set -e
+# An older run-task.ps1 rejects parameters it does not know. Say so; no extra round trip.
+if [[ $code -eq 4 || $code -eq 1 ]] && grep -qE 'ParameterBindingException|A parameter cannot be found' "$errlog"; then
+  echo "[local-offload] the working side may run an older protocol: run reasoning/probe.sh" >&2
+fi
 # --list works by asking for an unknown task, which exits 1 by design.
 if [[ "$mode" == --list && $code -eq 1 ]]; then exit 0; fi
 exit "$code"

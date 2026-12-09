@@ -10,7 +10,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: shellcheck
-        run: shellcheck -x reasoning/*.sh
+        run: shellcheck -x reasoning/*.sh reasoning/hooks/*.sh
 
   lint-pwsh:
     runs-on: windows-latest

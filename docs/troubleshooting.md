@@ -43,6 +43,13 @@
 | 推理端的改动约 10 秒后仍未出现在工作端 | 推理端运行 `reasoning/work-task.sh sync-status`（0 正常 / 1 暂停或出错 / 2 有冲突）。暂停时运行 `sync-resume`；有冲突时在工作端运行 `mutagen sync list` 查看冲突路径 |
 | 会话无法进入 watching | 确认工作端可以免密 `ssh <reasoningHost>`（Mutagen 会在推理端自动部署 agent），且项目的 `reasoningPath` 可写 |
 
+## Git
+
+| 现象 | 处理 |
+| --- | --- |
+| `probe.sh` 报告 `working-git` | 早期版本配对的项目在工作端目录中仍有 `.git`。确认其中没有只存在于工作端的提交后，运行 `reasoning/work-task.sh --project <name> project-detach-git`，`.git` 移到 `%USERPROFILE%\.local-offload\git-backups\`，不删除任何内容 |
+| 工作端构建报告找不到 git 仓库（husky、`git describe`） | 工作端目录没有 `.git`。husky 用环境变量 `HUSKY=0` 跳过；版本号在推理端读取，通过环境变量传给构建。见 [architecture.md](architecture.md#构建时读取-git-的工具) |
+
 ## 安全软件
 
 | 现象 | 处理 |

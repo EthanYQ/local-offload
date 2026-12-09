@@ -79,6 +79,18 @@ refresh_paired_cache() {
   fi
 }
 
+# Whether $NAME is already a project's name. project-lookup's NAME_TAKEN covers the folder
+# name; a --name that differs is checked against the project list.
+name_taken() {
+  if [[ "$NAME" == "$(basename "$DIR")" ]]; then
+    [[ "${KV[NAME_TAKEN]:-}" == 1 ]]
+    return
+  fi
+  local out
+  out="$("$WORK" projects 2>/dev/null | tr -d '\r')" || die "could not list the paired projects on the working side."
+  awk -F'\t' -v name="$NAME" '$1 == "PROJECT=" name { found = 1 } END { exit !found }' <<<"$out"
+}
+
 lookup() {
   local args=(project-lookup -ReasoningPathB64 "$R64")
   [[ -n "${1:-}" ]] && args+=(-WorkingPathB64 "$(b64url "$1")")
@@ -110,7 +122,8 @@ pair_with() {
     exit 2
   elif ((code != 0)); then
     [[ -n "${KV[MOVED_TO]:-}" ]] && warn "the folder's old contents are in ${KV[MOVED_TO]:-}"
-    die "could not prepare $target: ${KV[ERROR]:-project-prepare exit $code}"
+    [[ -n "${KV[ERROR]:-}" ]] || die "could not prepare $target: project-prepare exit $code. An older working side lacks this task: run $WORK self-update, then reasoning/probe.sh."
+    die "could not prepare $target: ${KV[ERROR]:-}"
   fi
   target="${KV[PREPARED]:-$target}"
   if [[ -n "${KV[MOVED_TO]:-}" ]]; then
@@ -136,12 +149,12 @@ pair_with() {
     exit 13
   elif ((code != 0)); then
     printf '%s\n' "$out" | tail -20
-    die "the Mutagen session did not reach 'watching'."
+    die "the Mutagen session did not reach 'watching'. Retry: work-task.sh --project $NAME sync-create -SyncMode two-way-safe"
   fi
 
   # 4. The mode every project runs in.
   set +e; out="$("$WORK" --project "$NAME" sync-create 2>&1 | tr -d '\r')"; code=$?; set -e
-  ((code == 0)) || { printf '%s\n' "$out" | tail -20; die "could not switch the session to two-way-resolved."; }
+  ((code == 0)) || { printf '%s\n' "$out" | tail -20; die "could not switch the session to two-way-resolved. Retry: work-task.sh --project $NAME sync-create"; }
   ok "Mutagen session watching (two-way-resolved: the working side wins later conflicts)"
 
   # 5. Dependencies.
@@ -175,7 +188,7 @@ if [[ "$MODE" == status ]]; then
   fi
   describe_candidate
   [[ -n "${KV[USED_BY]:-}" ]] && warn "that folder is already paired with project ${KV[USED_BY]:-}"
-  [[ "${KV[NAME_TAKEN]:-}" == 1 ]] && warn "the name $NAME is taken by another project: pass --name"
+  name_taken && warn "the name $NAME is taken by another project: pass --name"
   if [[ "${KV[EXISTS]:-}" == 1 && "${KV[EMPTY]:-}" != 1 ]]; then
     warn "not paired; a working-side folder of the same name holds files."
     info "pairing moves it aside to a backup folder ($TARGET.local-offload-bak-<yyyyMMdd-HHmmss>)"
@@ -189,5 +202,5 @@ fi
 
 [[ -n "$TARGET" ]] || die "no working-side dev folder configured: pass --with '<working-side path>'."
 [[ -z "${KV[USED_BY]:-}" ]] || { err "$TARGET is already paired with project ${KV[USED_BY]:-}."; exit 2; }
-[[ "${KV[NAME_TAKEN]:-}" != 1 ]] || { err "the name $NAME is taken by another project: pass --name <name>."; exit 2; }
+! name_taken || { err "the name $NAME is taken by another project: pass --name <name>."; exit 2; }
 pair_with "$TARGET"

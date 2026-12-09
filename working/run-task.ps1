@@ -20,14 +20,8 @@
       host-repair     把计划任务（conhost --headless，不抢焦点）和桌面快捷方式（启动、停止）重新指向本仓库；
                       改名前的配置键一并改写。chrome-task-repair 是它的旧名
       self-update     git pull --ff-only 本仓库；有未提交的改动时不动，退出 2
-      git-state       项目仓库的 HEAD / 分支 / 暂存区 / HEAD 最后移动时间（key=value）；
-                      与 -ReasoningHead/-Branch 不同时，先和推理端仓库互换这两个提交
-      git-adopt       -Sha <sha> [-Branch <name>]：把项目仓库的分支、HEAD 和暂存区移到该提交，
-                      不碰工作区文件（文件已由 Mutagen 同步）。有暂存的改动退出 3，非快进退出 2
-      git-eol         项目仓库设 core.autocrlf=input：检出不转换换行，提交时 CRLF 转 LF，
-                      两端检出的字节相同
 
-    项目（多项目与配对，见 references/projects.md；参数里的路径和 URL 用 base64url 传递）：
+    项目（多项目与配对，见 references/projects.md；参数里的路径用 base64url 传递）：
       projects        列出已配对的项目和两端的开发目录
       project-lookup  -ReasoningPathB64 [-WorkingPathB64]：该推理端目录是否已配对、配对的工作端目录
                       里有没有 .git（PAIRED_HAS_GIT）；工作端候选目录（默认 workingDevRoot\<同名>）
@@ -38,12 +32,6 @@
                       移动失败（文件被占用）时 ERROR=，退出 1，什么也没有移动
       project-detach-git -Project <name>：把项目工作端目录里的 .git（目录，或 worktree 的 .git 文件）
                       移到 %USERPROFILE%\.local-offload\git-backups\<name>-<时间>\.git（MOVED_TO=）
-      project-clone   -WorkingPathB64 -ReasoningPathB64 [-CloneUrlB64]：克隆到工作端候选目录
-                      （先试 origin，失败再从推理端仓库克隆），core.autocrlf=input
-      project-snapshot -WorkingPathB64 [-ReasoningPathB64 -Push]：把工作区（含未跟踪、未忽略的
-                      文件）记成一个提交，不动工作区和暂存区；-Push 推到推理端仓库
-      project-apply   -WorkingPathB64 -ReasoningPathB64 -Sha <推理端快照提交> [-Branch]：工作端
-                      改成推理端的状态。先 stash 未提交的改动，被覆盖的分支留备份分支
       project-add     -Project <name> -WorkingPathB64 -ReasoningPathB64：登记到 config.local.json
       project-remove  -Project <name>：结束该项目的 Mutagen 会话并从配置删除（两端目录保留）
 
@@ -54,7 +42,7 @@
                       并等它的端口；没有 start 命令且未运行时退出 2（请用户启动）
       ext-stop        -Extension <name>：运行 stop 命令，或停止 ext-start 启动的进程树
 
-    项目任务（配置任务、临时命令、dev-*、sync-*、git-*）在哪个项目里运行：-Project <name>，
+    项目任务（配置任务、临时命令、dev-*、sync-*）在哪个项目里运行：-Project <name>，
     否则是 -ReasoningPathB64（推理端调用方所在目录）所在的项目，都没给时是第一个项目。
     给了目录却没有配对的项目时打印 UNPAIRED=<目录> 并退出 4；临时命令则改在用户主目录运行。
 
@@ -92,22 +80,15 @@ param(
     # Run -CommandBase64 / config tasks in a separate pwsh process instead of in-process.
     [switch]$Isolated,
 
-    # git-state / git-adopt, and the HEAD check before project tasks (see reasoning/git-align.sh).
-    [ValidatePattern('^([0-9a-f]{40})?$')][string]$ReasoningHead = '',
-    [ValidatePattern('^[0-9a-f]{40}$')][string]$Sha,
-    [ValidatePattern('^[A-Za-z0-9._/-]*$')][string]$Branch = '',
-
     # The project a project task runs in, by name or by the reasoning-side directory the caller
-    # is in (reasoning/work-task.sh passes it). Paths and URLs travel as base64url: cmd.exe
+    # is in (reasoning/work-task.sh passes it). Paths travel as base64url: cmd.exe
     # passes them through untouched.
     [ValidatePattern('^[A-Za-z0-9._-]*$')][string]$Project = '',
     [ValidatePattern('^[A-Za-z0-9_-]*$')][string]$ReasoningPathB64 = '',
     [ValidatePattern('^[A-Za-z0-9_-]*$')][string]$WorkingPathB64 = '',
-    [ValidatePattern('^[A-Za-z0-9_-]*$')][string]$CloneUrlB64 = '',
     [ValidateSet('two-way-resolved', 'two-way-safe')][string]$SyncMode = 'two-way-resolved',
     # ext-start / ext-stop
-    [ValidatePattern('^[A-Za-z0-9._-]*$')][string]$Extension = '',
-    [switch]$Push
+    [ValidatePattern('^[A-Za-z0-9._-]*$')][string]$Extension = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -466,140 +447,6 @@ function Invoke-SyncFlush {
     return 0
 }
 
-# ---------------------------------------------------------------- project git
-# Both sides keep their own .git (Mutagen does not sync it). reasoning/git-align.sh keeps
-# them on the same commit; these are its working-side halves. Every transfer is started
-# here, over this side's existing SSH access to the reasoning side.
-
-function Invoke-ProjectGit {
-    # Invoke-ProjectGit <repo> <git args...>. No param block on purpose: git flags such as -q
-    # must reach git, not be bound as PowerShell parameters.
-    $repo = [string]$args[0]
-    $gitArgs = @($args | Select-Object -Skip 1 | ForEach-Object { [string]$_ })
-    $output = & git -C $repo @gitArgs 2>&1
-    $code = $LASTEXITCODE
-    return [pscustomobject]@{ Code = $code; Text = (($output | ForEach-Object { "$_" }) -join "`n").Trim() }
-}
-
-function Get-ProjectGitState {
-    param([Parameter(Mandatory)][string]$Repo)
-    $head = Invoke-ProjectGit $Repo rev-parse -q --verify HEAD
-    $branch = Invoke-ProjectGit $Repo symbolic-ref -q --short HEAD
-    $staged = Invoke-ProjectGit $Repo diff --cached --quiet
-    # When HEAD last moved: the reflog entry's time (HEAD@{<unix>}), not the commit's date.
-    $moved = Invoke-ProjectGit $Repo log -g -1 --date=unix --format=%gd HEAD
-    $eol = Invoke-ProjectGit $Repo config --get core.autocrlf
-    return [ordered]@{
-        HEAD     = if ($head.Code -eq 0) { $head.Text } else { '' }
-        BRANCH   = if ($branch.Code -eq 0) { $branch.Text } else { '' }
-        STAGED   = if ($staged.Code -eq 0) { '0' } else { '1' }
-        MOVED    = if ($moved.Code -eq 0 -and $moved.Text -match '\{(\d+)\}') { $Matches[1] } else { '0' }
-        AUTOCRLF = $eol.Text
-    }
-}
-
-function Test-ProjectRepo {
-    param($Config)
-    $inside = Invoke-ProjectGit $Config.workingProjectPath rev-parse --is-inside-work-tree
-    if ($inside.Code -ne 0 -or $inside.Text -ne 'true') {
-        Write-Host "不是 git 仓库：$($Config.workingProjectPath)"
-        return $false
-    }
-    return $true
-}
-
-function Invoke-GitState {
-    param($Config)
-    if (-not (Test-ProjectRepo $Config)) { return 1 }
-    $repo = $Config.workingProjectPath
-    $state = Get-ProjectGitState $repo
-    if ($ReasoningHead -and ($ReasoningHead -ne $state.HEAD -or $Branch -ne $state.BRANCH)) {
-        # Make each side's HEAD commit available on the other, under refs/local-offload/*.
-        $remote = "$($Config.reasoningHost):$($Config.reasoningProjectPath)"
-        if ($state.HEAD) {
-            $push = Invoke-ProjectGit $repo push -q --no-verify $remote '+HEAD:refs/local-offload/working/HEAD'
-            if ($push.Code -ne 0) { Write-Host "push 到推理端失败：$($push.Text)"; return 1 }
-        }
-        $fetch = Invoke-ProjectGit $repo fetch -q --no-tags $remote "+$($ReasoningHead):refs/local-offload/reasoning/HEAD"
-        if ($fetch.Code -ne 0) {
-            # Servers that refuse fetching a bare SHA: take their HEAD instead.
-            $fetch = Invoke-ProjectGit $repo fetch -q --no-tags $remote '+HEAD:refs/local-offload/reasoning/HEAD'
-        }
-        if ($fetch.Code -ne 0) { Write-Host "从推理端 fetch 失败：$($fetch.Text)"; return 1 }
-        $state.EXCHANGED = '1'
-    }
-    foreach ($key in $state.Keys) { Write-Host "$key=$($state[$key])" }
-    return 0
-}
-
-function Invoke-GitAdopt {
-    param($Config)
-    if (-not $Sha) { Write-Host 'git-adopt 需要 -Sha <40 位提交号>'; return 1 }
-    if (-not (Test-ProjectRepo $Config)) { return 1 }
-    $repo = $Config.workingProjectPath
-    if ((Invoke-ProjectGit $repo cat-file -e "$Sha^{commit}").Code -ne 0) {
-        Write-Host "工作端仓库里没有提交 $Sha（先运行 git-state 交换提交）"; return 1
-    }
-    if ((Invoke-ProjectGit $repo diff --cached --quiet).Code -ne 0) {
-        Write-Host '工作端仓库有已暂存（staged）的改动；对齐会清空暂存区，所以没有动。请先提交或取消暂存。'
-        return 3
-    }
-    $message = 'local-offload: align with the reasoning side'
-    if ($Branch) {
-        $current = Invoke-ProjectGit $repo rev-parse -q --verify "refs/heads/$Branch"
-        if ($current.Code -eq 0 -and $current.Text -ne $Sha -and
-            (Invoke-ProjectGit $repo merge-base --is-ancestor $current.Text $Sha).Code -ne 0) {
-            Write-Host "工作端分支 $Branch 在 $($current.Text)，不是 $Sha 的祖先：不是快进，没有动。"
-            return 2
-        }
-        $steps = @(
-            @('update-ref', '-m', $message, "refs/heads/$Branch", $Sha),
-            @('symbolic-ref', '-m', $message, 'HEAD', "refs/heads/$Branch"))
-    } else {
-        $steps = @(, @('update-ref', '-m', $message, '--no-deref', 'HEAD', $Sha))
-    }
-    foreach ($step in $steps + @(, @('reset', '-q'))) {
-        $result = Invoke-ProjectGit $repo @step
-        if ($result.Code -ne 0) { Write-Host "git $($step -join ' ') 失败：$($result.Text)"; return 1 }
-    }
-    $label = if ($Branch) { $Branch } else { '(detached)' }
-    Write-Host "工作端仓库已对齐：$label @ $($Sha.Substring(0, 12))（工作区文件未改动）"
-    return 0
-}
-
-function Invoke-GitEol {
-    param($Config)
-    if (-not (Test-ProjectRepo $Config)) { return 1 }
-    $repo = $Config.workingProjectPath
-    $set = Invoke-ProjectGit $repo config core.autocrlf input
-    if ($set.Code -ne 0) { Write-Host "设置失败：$($set.Text)"; return 1 }
-    [void](Invoke-ProjectGit $repo update-index -q --refresh)
-    # Listed as modified only because of line endings: re-adding records the current size
-    # and time; the blob is unchanged, so nothing new is staged.
-    $refreshed = 0
-    foreach ($file in @((Invoke-ProjectGit $repo diff-files --name-only).Text -split "`n" | Where-Object { $_ })) {
-        if (-not (Test-Path -LiteralPath (Join-Path $repo $file) -PathType Leaf)) { continue }
-        $converted = Invoke-ProjectGit $repo hash-object -- $file
-        $indexed = Invoke-ProjectGit $repo rev-parse -q --verify ":$file"
-        if ($converted.Code -eq 0 -and $indexed.Code -eq 0 -and $converted.Text -eq $indexed.Text) {
-            if ((Invoke-ProjectGit $repo add -- $file).Code -eq 0) { $refreshed++ }
-        }
-    }
-    if ($refreshed) { Write-Host "refreshed $refreshed file(s) that differed only in line endings" }
-    Write-Host "core.autocrlf=input：$repo"
-    return 0
-}
-
-# Before a project task: warn when the reasoning side's HEAD (passed by work-task.sh) differs.
-function Write-GitHeadWarning {
-    param($Config)
-    if (-not $ReasoningHead) { return }
-    $head = Invoke-ProjectGit $Config.workingProjectPath rev-parse -q --verify HEAD
-    if ($head.Code -eq 0 -and $head.Text -ne $ReasoningHead) {
-        Write-Host "[local-offload] 两端 git HEAD 不同：工作端 $($head.Text.Substring(0, 12))，推理端 $($ReasoningHead.Substring(0, 12))。运行 reasoning/git-align.sh 对齐。"
-    }
-}
-
 function Update-SelfCheckout {
     $repo = Split-Path -Parent $PSScriptRoot
     $dirty = @(& git -C $repo status --porcelain 2>&1)
@@ -702,20 +549,15 @@ function Get-FullWorkingPath {
     return [System.IO.Path]::GetFullPath([Environment]::ExpandEnvironmentVariables($Path)).TrimEnd('\')
 }
 
-function Set-NonInteractiveGit {
-    # Never wait for a password prompt or a credential dialog in the SSH session.
-    $env:GIT_TERMINAL_PROMPT = '0'
-    $env:GCM_INTERACTIVE = 'never'
-}
-
-# commit-tree and stash need a committer; a repository without user.email gets a neutral one.
-function Set-FallbackGitIdentity {
-    param([string]$Repo)
-    if ((Invoke-ProjectGit $Repo config --get user.email).Code -eq 0) { return }
-    foreach ($kind in 'AUTHOR', 'COMMITTER') {
-        Set-Item "env:GIT_$($kind)_NAME" 'local-offload'
-        Set-Item "env:GIT_$($kind)_EMAIL" 'local-offload@localhost'
-    }
+# project-lookup describes a candidate folder that is a git repository.
+function Invoke-ProjectGit {
+    # Invoke-ProjectGit <repo> <git args...>. No param block on purpose: git flags such as -q
+    # must reach git, not be bound as PowerShell parameters.
+    $repo = [string]$args[0]
+    $gitArgs = @($args | Select-Object -Skip 1 | ForEach-Object { [string]$_ })
+    $output = & git -C $repo @gitArgs 2>&1
+    $code = $LASTEXITCODE
+    return [pscustomobject]@{ Code = $code; Text = (($output | ForEach-Object { "$_" }) -join "`n").Trim() }
 }
 
 function Test-GitTopLevel {
@@ -781,146 +623,6 @@ function Invoke-ProjectLookup {
         }
     }
     foreach ($key in $values.Keys) { Write-Host "$key=$($values[$key])" }
-    return 0
-}
-
-function Invoke-ProjectClone {
-    $config = Get-RequiredConfig
-    $target = Get-FullWorkingPath (Get-ArgumentPath $WorkingPathB64 '-WorkingPathB64')
-    $reasoningPath = (Get-ArgumentPath $ReasoningPathB64 '-ReasoningPathB64').TrimEnd('/')
-    $url = ConvertFrom-Base64Url $CloneUrlB64
-    if ((Test-Path -LiteralPath $target) -and (Get-ChildItem -LiteralPath $target -Force | Select-Object -First 1)) {
-        Write-Host "目录已存在且不为空，没有克隆：$target"
-        return 1
-    }
-    $parent = Split-Path -Parent $target
-    if (-not (Test-Path -LiteralPath $parent)) { New-Item -ItemType Directory -Path $parent -Force | Out-Null }
-    Set-NonInteractiveGit
-    $from = ''
-    if ($url) {
-        Write-Host "从 origin 克隆：$url -> $target"
-        $clone = Invoke-ProjectGit $parent clone -q -c core.autocrlf=input $url $target
-        if ($clone.Code -eq 0) { $from = 'origin' }
-        else { Write-Host "从 origin 克隆失败（改从推理端仓库克隆）：$($clone.Text)" }
-    }
-    if (-not $from) {
-        $source = "$($config.reasoningHost):$reasoningPath"
-        Write-Host "从推理端仓库克隆：$source -> $target"
-        $clone = Invoke-ProjectGit $parent clone -q -c core.autocrlf=input --origin reasoning $source $target
-        if ($clone.Code -ne 0) { Write-Host "克隆失败：$($clone.Text)"; return 1 }
-        $from = 'reasoning'
-        if ($url) {
-            # origin is the project's real remote, as on the reasoning side.
-            [void](Invoke-ProjectGit $target remote add origin $url)
-            $fetch = Invoke-ProjectGit $target fetch -q origin
-            if ($fetch.Code -ne 0) { Write-Host "警告：fetch origin 失败（之后在工作端手动 fetch）：$($fetch.Text)" }
-        }
-    }
-    Write-Host "CLONED_FROM=$from"
-    Write-Host "HEAD=$((Invoke-ProjectGit $target rev-parse -q --verify HEAD).Text)"
-    return 0
-}
-
-# The working tree (tracked files plus untracked, not ignored ones, byte for byte) as a commit
-# whose parent is HEAD. A temporary index is used, so the real index and the files stay as
-# they are.
-function New-WorktreeSnapshot {
-    param([string]$Repo)
-    $head = Invoke-ProjectGit $Repo rev-parse -q --verify HEAD
-    if ($head.Code -ne 0) { throw "仓库还没有提交：$Repo" }
-    $index = Join-Path (Get-StateDirectory) "snapshot-$PID.index"
-    $env:GIT_INDEX_FILE = $index
-    try {
-        $steps = @(@('read-tree', 'HEAD'), @('-c', 'core.autocrlf=false', '-c', 'core.safecrlf=false', 'add', '-A'))
-        foreach ($step in $steps) {
-            $result = Invoke-ProjectGit $Repo @step
-            if ($result.Code -ne 0) { throw "git $($step -join ' ') 失败：$($result.Text)" }
-        }
-        $tree = Invoke-ProjectGit $Repo write-tree
-        if ($tree.Code -ne 0) { throw "git write-tree 失败：$($tree.Text)" }
-    } finally {
-        Remove-Item Env:GIT_INDEX_FILE -ErrorAction SilentlyContinue
-        Remove-Item -LiteralPath $index -Force -ErrorAction SilentlyContinue
-    }
-    Set-FallbackGitIdentity $Repo
-    $commit = Invoke-ProjectGit $Repo commit-tree $tree.Text -p $head.Text -m 'local-offload: working-tree snapshot'
-    if ($commit.Code -ne 0) { throw "git commit-tree 失败：$($commit.Text)" }
-    return [pscustomobject]@{ Tree = $tree.Text; Commit = $commit.Text; Head = $head.Text }
-}
-
-function Invoke-ProjectSnapshot {
-    $config = Get-RequiredConfig
-    $repo = Get-FullWorkingPath (Get-ArgumentPath $WorkingPathB64 '-WorkingPathB64')
-    if (-not (Test-GitTopLevel $repo)) { Write-Host "不是 git 仓库：$repo"; return 1 }
-    $snapshot = New-WorktreeSnapshot $repo
-    [void](Invoke-ProjectGit $repo update-ref refs/local-offload/working/snapshot $snapshot.Commit)
-    if ($Push) {
-        $reasoningPath = (Get-ArgumentPath $ReasoningPathB64 '-ReasoningPathB64').TrimEnd('/')
-        $push = Invoke-ProjectGit $repo push -q --no-verify "$($config.reasoningHost):$reasoningPath" "+$($snapshot.Commit):refs/local-offload/working/snapshot"
-        if ($push.Code -ne 0) { Write-Host "推送快照到推理端失败：$($push.Text)"; return 1 }
-    }
-    $branch = Invoke-ProjectGit $repo symbolic-ref -q --short HEAD
-    Write-Host "TREE=$($snapshot.Tree)"
-    Write-Host "SNAPSHOT=$($snapshot.Commit)"
-    Write-Host "HEAD=$($snapshot.Head)"
-    Write-Host "BRANCH=$(if ($branch.Code -eq 0) { $branch.Text })"
-    return 0
-}
-
-# Make the working-side repository match the reasoning side's snapshot: HEAD and branch move
-# to the snapshot's parent, the files become the snapshot. Nothing is lost: uncommitted work
-# is stashed first, and a branch tip that is not an ancestor of the new HEAD keeps a backup
-# branch.
-function Invoke-ProjectApply {
-    $config = Get-RequiredConfig
-    $repo = Get-FullWorkingPath (Get-ArgumentPath $WorkingPathB64 '-WorkingPathB64')
-    $reasoningPath = (Get-ArgumentPath $ReasoningPathB64 '-ReasoningPathB64').TrimEnd('/')
-    if (-not $Sha) { Write-Host 'project-apply 需要 -Sha <推理端快照提交>'; return 1 }
-    if (-not (Test-GitTopLevel $repo)) { Write-Host "不是 git 仓库：$repo"; return 1 }
-    Set-NonInteractiveGit
-    $fetch = Invoke-ProjectGit $repo fetch -q --no-tags "$($config.reasoningHost):$reasoningPath" '+refs/local-offload/reasoning/snapshot:refs/local-offload/reasoning/snapshot'
-    if ($fetch.Code -ne 0) { Write-Host "从推理端 fetch 快照失败：$($fetch.Text)"; return 1 }
-    if ((Invoke-ProjectGit $repo rev-parse refs/local-offload/reasoning/snapshot).Text -ne $Sha) {
-        Write-Host "推理端的快照已经变了（不是 $Sha），重新运行 pair.sh。"
-        return 1
-    }
-    $target = Invoke-ProjectGit $repo rev-parse -q --verify "$Sha^1"
-    if ($target.Code -ne 0) { Write-Host "快照 $Sha 没有父提交。"; return 1 }
-    $target = $target.Text
-    Set-FallbackGitIdentity $repo
-    $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
-    $message = 'local-offload: pair with the reasoning side'
-
-    $stashed = '0'
-    if ((Invoke-ProjectGit $repo status --porcelain).Text) {
-        $stash = Invoke-ProjectGit $repo stash push -q -u -m 'local-offload: before pairing'
-        if ($stash.Code -ne 0) { Write-Host "git stash 失败，没有改动：$($stash.Text)"; return 1 }
-        $stashed = '1'
-    }
-    $backup = ''
-    $oldHead = (Invoke-ProjectGit $repo rev-parse -q --verify HEAD).Text
-    $oldBranch = Invoke-ProjectGit $repo symbolic-ref -q --short HEAD
-    $keep = if ($Branch) { (Invoke-ProjectGit $repo rev-parse -q --verify "refs/heads/$Branch").Text }
-    elseif ($oldBranch.Code -ne 0) { $oldHead }  # detached: the old HEAD is on no branch
-    if ($keep -and $keep -ne $target -and (Invoke-ProjectGit $repo merge-base --is-ancestor $keep $target).Code -ne 0) {
-        $backup = "local-offload-backup/$(if ($Branch) { $Branch } else { 'detached' })-$stamp"
-        $made = Invoke-ProjectGit $repo branch $backup $keep
-        if ($made.Code -ne 0) { Write-Host "建备份分支失败，没有改动 HEAD：$($made.Text)"; return 1 }
-    }
-    $steps = @(if ($Branch) {
-            @(@('update-ref', '-m', $message, "refs/heads/$Branch", $target), @('symbolic-ref', '-m', $message, 'HEAD', "refs/heads/$Branch"))
-        } else {
-            @(, @('update-ref', '-m', $message, '--no-deref', 'HEAD', $target))
-        })
-    $steps += @(@('-c', 'core.autocrlf=false', 'read-tree', '-u', '--reset', $Sha), @('reset', '-q'))
-    foreach ($step in $steps) {
-        $result = Invoke-ProjectGit $repo @step
-        if ($result.Code -ne 0) { Write-Host "git $($step -join ' ') 失败：$($result.Text)"; return 1 }
-    }
-    Write-Host "STASHED=$stashed"
-    Write-Host "BACKUP=$backup"
-    Write-Host "HEAD=$target"
-    Write-Host "BRANCH=$Branch"
     return 0
 }
 
@@ -1233,7 +935,7 @@ function Invoke-NamedTask {
     $definition = Get-TaskDefinition -Config $Config -Name $Name
     if (-not $definition -or [string]::IsNullOrWhiteSpace($definition.command)) {
         Write-Host "未知任务：$Name"
-        Write-Host '内置任务：chrome-start, chrome-restart, chrome-status, chrome-gpu, dev-start, dev-stop, dev-logs, sync-status, sync-resume, sync-flush, sync-create, sync-pause, host-repair, self-update, __version__, git-state, git-adopt, git-eol, projects, project-lookup, project-clone, project-snapshot, project-apply, project-add, project-remove, project-prepare, project-detach-git, ext-list, ext-reload, ext-start, ext-stop'
+        Write-Host '内置任务：chrome-start, chrome-restart, chrome-status, chrome-gpu, dev-start, dev-stop, dev-logs, sync-status, sync-resume, sync-flush, sync-create, sync-pause, host-repair, self-update, __version__, projects, project-lookup, project-add, project-remove, project-prepare, project-detach-git, ext-list, ext-reload, ext-start, ext-stop'
         $names = @($Config.tasks.PSObject.Properties | ForEach-Object Name)
         if ($names.Count -gt 0) { Write-Host "配置任务：$($names -join ', ')" }
         Write-Host '临时命令：-CommandBase64 <base64>'
@@ -1271,7 +973,6 @@ try {
         if ($Project -and -not (Select-TaskProject -Config $config)) { exit 4 }
         if (Select-TaskProject -Config $config -Quiet) {
             if (-not $NoFlush) { [void](Invoke-SyncFlush -Config $config) }
-            Write-GitHeadWarning -Config $config
             $directory = $config.workingProjectPath
         } else {
             # Not in a paired project: run where nothing project-specific can go wrong.
@@ -1292,9 +993,6 @@ try {
         { $_ -in 'host-repair', 'chrome-task-repair' } { exit (Invoke-HostRepair) }
         'projects' { exit (Show-Projects) }
         'project-lookup' { exit (Invoke-ProjectLookup) }
-        'project-clone' { exit (Invoke-ProjectClone) }
-        'project-snapshot' { exit (Invoke-ProjectSnapshot) }
-        'project-apply' { exit (Invoke-ProjectApply) }
         'project-add' { exit (Invoke-ProjectAdd) }
         'project-remove' { exit (Invoke-ProjectRemove) }
         'project-prepare' { exit (Invoke-ProjectPrepare) }
@@ -1320,13 +1018,7 @@ try {
         'sync-pause' { exit (Invoke-SyncTask -Action pause) }
         'sync-create' { exit (Invoke-SyncTask -Action create) }
         'sync-flush' { exit (Invoke-SyncFlush -Config $config -Verbose) }
-        'git-state' { exit (Invoke-GitState -Config $config) }
-        'git-adopt' { exit (Invoke-GitAdopt -Config $config) }
-        'git-eol' { exit (Invoke-GitEol -Config $config) }
-        default {
-            Write-GitHeadWarning -Config $config
-            exit (Invoke-NamedTask -Name $Task -Config $config)
-        }
+        default { exit (Invoke-NamedTask -Name $Task -Config $config) }
     }
 } catch {
     Write-Host "错误：$($_.Exception.Message)"

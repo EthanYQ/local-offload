@@ -224,3 +224,68 @@ prepare_moved() {
   [ "$status" -eq 0 ]
   [ "$(cat "$CACHE")" = /old/path ]
 }
+
+# ---------------------------------------------------------------- the name actually used
+
+@test "--name taken by another project gives exit 2 before prepare" {
+  answer project-lookup $'PAIRED=\r\nCANDIDATE=D:\\dev\\my-app\r\nEXISTS=0\r\nNAME_TAKEN=0\r'
+  cd "$PROJECT"
+  run "$PAIR" --clone --name other
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"the name other is taken"* ]]
+  [ "$(grep -c project-prepare "$WORK_LOG")" -eq 0 ]
+}
+
+@test "a taken folder name with a free --name pairs" {
+  answer project-lookup $'PAIRED=\r\nCANDIDATE=D:\\dev\\my-app\r\nEXISTS=0\r\nNAME_TAKEN=1\r'
+  answer project-prepare $'PREPARED=D:\\dev\\my-app\r\nMOVED_TO=\r'
+  cd "$PROJECT"
+  run "$PAIR" --clone --name fresh
+  [ "$status" -eq 0 ]
+  grep -q "^project-add -Project fresh " "$WORK_LOG"
+}
+
+# ---------------------------------------------------------------- failures after a move
+
+@test "a prepare ERROR with MOVED_TO names where the old contents are" {
+  lookup_not_empty
+  answer project-prepare $'MOVED_TO=D:\\dev\\my-app.local-offload-bak-20261210-120000\r\nERROR=cannot create D:\\dev\\my-app: denied\r' 1
+  cd "$PROJECT"
+  run "$PAIR" --with 'D:\dev\my-app'
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"[WARN]"*"old contents are in D:\\dev\\my-app.local-offload-bak-20261210-120000"* ]]
+  [[ "$output" == *"cannot create"* ]]
+  [ "$(grep -c project-add "$WORK_LOG")" -eq 0 ]
+}
+
+@test "project-add failing after a move gives exit 1 and still names the backup" {
+  lookup_not_empty
+  prepare_moved
+  answer project-add 'conflict' 1
+  cd "$PROJECT"
+  run "$PAIR" --with 'D:\dev\my-app'
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"D:\\dev\\my-app.local-offload-bak-20261210-120000"* ]]
+  [[ "$output" == *"could not register"* ]]
+  [ "$(grep -c sync-create "$WORK_LOG")" -eq 0 ]
+}
+
+@test "a prepare failure without ERROR (an older working side) suggests self-update and probe.sh" {
+  lookup_not_empty
+  answer project-prepare $'未知任务：project-prepare' 1
+  cd "$PROJECT"
+  run "$PAIR" --with 'D:\dev\my-app'
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"self-update"* ]]
+  [[ "$output" == *"reasoning/probe.sh"* ]]
+}
+
+@test "a first-sync failure other than conflicts says how to retry it" {
+  lookup_not_empty
+  prepare_moved
+  answer sync-create-safe 'mutagen error' 1
+  cd "$PROJECT"
+  run "$PAIR" --with 'D:\dev\my-app'
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"work-task.sh --project my-app sync-create -SyncMode two-way-safe"* ]]
+}

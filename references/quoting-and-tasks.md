@@ -23,19 +23,18 @@ ssh working-side "<WORK_PWSH>" -NoProfile -NonInteractive -File "<WORK_RUN_TASK>
 | `-Project <name>` | Run a project task in that paired project (`work-task.sh --project <name>`) |
 | `-ReasoningPathB64 <b64url>` | The reasoning-side folder the caller is in; picks the project. `work-task.sh` passes it |
 | `-NoFlush`, `-Isolated` | Skip the Mutagen flush before config tasks and `-CommandBase64`; run the command in its own pwsh |
-| `-ReasoningHead <sha>`, `-Sha <sha>`, `-Branch <name>` | Legacy `git-state`, `git-adopt`, `project-apply`, and a HEAD check before project tasks; `work-task.sh` no longer sends `-ReasoningHead` |
-| `-WorkingPathB64`, `-CloneUrlB64`, `-Push` | `project-*` tasks (pairing, driven by `reasoning/pair.sh`) |
+| `-WorkingPathB64` | `project-*` tasks (pairing, driven by `reasoning/pair.sh`) |
 | `-SyncMode two-way-resolved\|two-way-safe` | `sync-create`. Default `two-way-resolved` |
 | `-Extension <name>` | `ext-start`, `ext-stop` |
 
-Paths and URLs travel as base64url without padding (`b64url` in `reasoning/common.sh`),
+Paths travel as base64url without padding (`b64url` in `reasoning/common.sh`),
 because `cmd.exe` passes `[-A-Za-z0-9_]` through untouched. `work-task.sh <task> [args…]`
 only forwards extra arguments made of `[-A-Za-z0-9_.:/]`, so `-Lines 200` and
 `-WaitSec 60` work; anything else must go through `--cmd`.
 
 ## Which project a task runs in
 
-Project tasks are config tasks, `-CommandBase64`, `dev-*`, `sync-*` and `git-*`. They run
+Project tasks are config tasks, `-CommandBase64`, `dev-*` and `sync-*`. They run
 in `-Project <name>` if given, else in the paired project whose `reasoningPath` contains
 `-ReasoningPathB64` (longest match), else (an older caller that passes neither) in the
 first project of `projects`. `work-task.sh` passes `-Project` for `--project <name>` or
@@ -46,6 +45,7 @@ When the folder is in no paired project, project tasks print `UNPAIRED=<folder>`
 hint, and exit **4**; run `reasoning/pair.sh` there. `-CommandBase64` still runs, in the
 user's home folder, after the same `UNPAIRED=` line. The other tasks (`chrome-*`,
 `self-update`, `__version__`, `host-repair`, `projects`, `project-*`, `ext-*`) need no project.
+`LOCAL_OFFLOAD_PROJECT` and `--project <name>` also apply to `project-*` tasks: `work-task.sh` passes the name as `-Project` unless the arguments already contain `-Project`.
 
 ## Built-in tasks
 
@@ -64,16 +64,10 @@ user's home folder, after the same `UNPAIRED=` line. The other tasks (`chrome-*`
 | `sync-pause` | `mutagen sync pause` for that session. | 0 / 1 |
 | `sync-flush` | `mutagen sync flush` for that session (20 s timeout): edits made on the reasoning side reach the working side now instead of at Mutagen's next 10 s rescan. | 0 synced / 1 paused, missing session, or timeout |
 | `host-repair` | Re-registers `LocalOffload-ChromeCDP` for this checkout, started through `conhost --headless` so no console flashes or takes focus; re-creates the desktop shortcuts (start and stop); rewrites config keys from before the working/reasoning rename. Old name: `chrome-task-repair`. Needs no admin rights over SSH. | 0 / 1 registration failed |
-| `git-state` | Project repository: prints `HEAD=`, `BRANCH=`, `STAGED=` (0/1), `MOVED=` (unix time of the last HEAD reflog entry), `AUTOCRLF=`. With `-ReasoningHead <sha> [-Branch <name>]` that differ, first pushes its HEAD to the reasoning-side repository and fetches the given commit, as `refs/local-offload/{working,reasoning}/HEAD`. Legacy: the reasoning side no longer calls it; removed in the next release. | 0 / 1 not a repository or transfer failed |
-| `git-adopt` | `-Sha <sha> [-Branch <name>]`: moves the project repository's branch (fast-forward only), HEAD and index to that commit; files are not touched. Legacy: the reasoning side no longer calls it; removed in the next release. | 0 / 2 not a fast-forward / 3 staged changes (nothing moved) / 1 error |
-| `git-eol` | Sets `core.autocrlf=input` in the project repository and refreshes files that differ from the index only in line endings (nothing new is staged). Legacy: the reasoning side no longer calls it; removed in the next release. | 0 / 1 |
 | `self-update` | `git pull --ff-only` of the working-side checkout that holds `run-task.ps1`. | 0 updated or already current / 2 uncommitted changes there (lists them, touches nothing) / 1 git failed |
 | `__version__` | Prints `PROTOCOL=<n>` (the `PROTOCOL` file) and `REV=<short sha or unknown>`. Needs no project and no config. `probe.sh` calls it. | 0 |
 | `projects` | Prints `WORKING_DEV_ROOT=`, `REASONING_DEV_ROOT=` and one `PROJECT=<name>⇥<reasoning path>⇥<working path>⇥<port>` line per project. | 0 |
 | `project-lookup` | `-ReasoningPathB64 [-WorkingPathB64]`: `PAIRED=` (project containing that folder), the candidate working-side folder (`-WorkingPathB64`, else `workingDevRoot\<folder name>`) and what it holds: `EXISTS`, `EMPTY`, `IS_GIT`, `ORIGIN`, `HEAD`, `BRANCH`, `DIRTY`, `USED_BY`, `NAME_TAKEN`; `PAIRED_HAS_GIT=1\|0` says whether the paired project's working-side folder contains `.git`. | 0 |
-| `project-clone` | `-WorkingPathB64 -ReasoningPathB64 [-CloneUrlB64]`: clones with `core.autocrlf=input` into a missing or empty folder: from the URL (origin) first, else from the reasoning-side repository over SSH (remote `reasoning`; origin is then added with the URL). Legacy: the reasoning side no longer calls it; removed in the next release. | 0 / 1 |
-| `project-snapshot` | `-WorkingPathB64 [-ReasoningPathB64 -Push]`: records the folder's files (tracked and untracked, not ignored; exact bytes) as a commit whose parent is HEAD, using a temporary index. Prints `TREE=`, `SNAPSHOT=`, `HEAD=`, `BRANCH=`; `-Push` sends it to the reasoning side as `refs/local-offload/working/snapshot`. Legacy: the reasoning side no longer calls it; removed in the next release. | 0 / 1 |
-| `project-apply` | `-WorkingPathB64 -ReasoningPathB64 -Sha <snapshot> [-Branch]`: fetches the reasoning side's snapshot, stashes uncommitted work (`local-offload: before pairing`), keeps a branch tip that is not an ancestor as `local-offload-backup/<branch>-<time>`, moves branch and HEAD to the snapshot's parent and writes its files. Prints `STASHED=`, `BACKUP=`. Legacy: the reasoning side no longer calls it; removed in the next release. | 0 / 1 |
 | `project-prepare` | `-WorkingPathB64 -ReasoningPathB64`: makes the folder an empty one. A missing folder is created; a non-empty one is moved whole to `<path>.local-offload-bak-<yyyyMMdd-HHmmss>` (a Vite from `dev-start` in it is stopped first). Prints `PREPARED=<path>`, `MOVED_TO=<backup or empty>`; refusals print `REFUSED=<reason>`, failures `ERROR=<message>`. | 0 / 2 refused (a file, overlaps a paired project's folder, or the reasoning-side folder is already paired) / 1 error (nothing half-moved) |
 | `project-detach-git` | `-Project <name>` (`work-task.sh --project <name> project-detach-git`): moves `<workingPath>\.git` to `%USERPROFILE%\.local-offload\git-backups\<name>-<yyyyMMdd-HHmmss>\.git`. Prints `MOVED_TO=<path>` (empty when there was no `.git`). | 0 / 4 unknown project / 1 error |
 | `project-add` | `-Project <name> -WorkingPathB64 -ReasoningPathB64`: adds the pair to `projects` in `config.local.json`. | 0 added or already there / 1 conflicts with another project |

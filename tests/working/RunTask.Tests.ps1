@@ -37,6 +37,17 @@ Describe 'run-task.ps1' {
         $result.Output | Should -Match 'sync-flush'
     }
 
+    It 'treats the removed git tasks as unknown tasks' {
+        foreach ($task in 'git-state', 'git-adopt', 'git-eol', 'project-snapshot', 'project-apply', 'project-clone') {
+            $result = Invoke-RunTask -Task $task -ConfigPath $script:Config -ReasoningPathB64 $script:Paired
+            $result.ExitCode | Should -Be 1 -Because $task
+            $result.Output | Should -Match "未知任务：$task" -Because $task
+            $builtIn = ($result.Output -split "`n" | Where-Object { $_ -like '内置任务：*' })
+            $builtIn | Should -Not -BeNullOrEmpty
+            $builtIn | Should -Not -Match 'git-|project-snapshot|project-apply|project-clone'
+        }
+    }
+
     It 'exits 4 and prints UNPAIRED= for a project task in an unpaired directory' {
         $result = Invoke-RunTask -Task build -ConfigPath $script:Config -ReasoningPathB64 $script:Unpaired
         $result.ExitCode | Should -Be 4

@@ -39,7 +39,12 @@ Mutagen 不同步 `.git`。项目的 git 仓库只在推理端，工作端目录
 
 早期版本配对的项目在工作端目录中仍有 `.git`：`probe.sh` 以 `working-git` 警告报告，`project-detach-git` 把它移到 `%USERPROFILE%\.local-offload\git-backups\`（同步目录之外）。
 
-构建时读取 git 的工具（husky、`git describe`）在工作端找不到仓库：husky 用 `HUSKY=0` 跳过，版本号通过环境变量传入。
+### 构建时读取 git 的工具
+
+工作端没有 git 仓库，构建时读取 git 的工具找不到仓库：
+
+- husky：在工作端设置环境变量 `HUSKY=0` 跳过安装钩子（例如配置任务写成 `$env:HUSKY='0'; npm install`）。
+- `git describe` 等版本号：在推理端读取，通过环境变量传给构建（例如 `work-task.sh --cmd '$env:APP_VERSION="1.2.3"; npm run build'`），构建脚本优先读取该变量。
 
 ## Session 0 与显卡隔离
 

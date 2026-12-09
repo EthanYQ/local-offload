@@ -11,7 +11,7 @@
 #
 # The exit code is run-task.ps1's exit code (255 = SSH itself failed; 4 = the current
 # directory is in no paired project: run reasoning/pair.sh there, or pass --project).
-# Project tasks (config tasks, --cmd, dev-*, sync-*, git-*) run in the paired project that
+# Project tasks (config tasks, --cmd, dev-*, sync-*) run in the paired project that
 # contains the current directory (its git top level), or in $LOCAL_OFFLOAD_PROJECT /
 # --project. Ad-hoc commands run in that project's working-side folder (in the user's home
 # folder when the current directory is in no paired project). Before them and before config

@@ -4,6 +4,28 @@ Notable changes, newest first. Each entry lists what changed and the steps an ex
 install needs. The **working side** is the user's workstation (Windows); the **reasoning
 side** is the host where Claude Code runs (Linux).
 
+## Two-repository tasks removed — 2026-12-10
+
+### Removed
+
+- Working-side tasks `git-state`, `git-adopt`, `git-eol`, `project-clone`, `project-snapshot` and `project-apply`, and the run-task parameters `-ReasoningHead`, `-Sha`, `-Branch`, `-CloneUrlB64` and `-Push`. No released reasoning side calls them. They now exit 1 as unknown tasks.
+
+### Changed
+
+- Protocol version 3. `probe.sh` and `probe.ps1` fail the `protocol` check until both sides are updated.
+- `docs/architecture.md` and `docs/troubleshooting.md` describe tools that read git during a build (husky, `git describe`).
+
+### Fixed
+
+- `pair.sh --name <name>` checks that name, not the folder name, against the paired projects before anything moves. A taken name exits 2; a taken folder name with a free `--name` pairs.
+- `pair.sh` names the retry command when the first sync fails for a reason other than conflicts.
+- `pair.sh` suggests `self-update` and `probe.sh` when the working side does not know `project-prepare`.
+
+### Upgrade
+
+1. `git -C ~/.claude/skills/local-offload pull --ff-only` on the reasoning side, then `$WORK self-update`. `reasoning/probe.sh` shows `[ OK ] protocol`.
+2. Users who skipped the previous version: follow its Upgrade steps 2–4 for each paired project. Check the working-side `.git` for commits found nowhere else (`$WORK --project <name> --cmd 'git status -sb; git log --branches --not --remotes --oneline; git stash list' -NoFlush`), then run `$WORK --project <name> project-detach-git`. The `.git` moves to `%USERPROFILE%\.local-offload\git-backups\`; nothing is deleted.
+
 ## One git repository, on the reasoning side — 2026-12-10
 
 ### Changed
@@ -21,7 +43,7 @@ side** is the host where Claude Code runs (Linux).
 ### Upgrade
 
 1. `git -C ~/.claude/skills/local-offload pull --ff-only` on the reasoning side, then `$WORK self-update`.
-2. For each paired project (`$WORK projects`), decide whether its working-side `.git` holds anything that is not on the reasoning side, such as commits not pushed anywhere: `$WORK --project <name> --cmd 'git status -sb; git log --branches --not --remotes --oneline' -NoFlush`. If so, push them first.
+2. For each paired project (`$WORK projects`), decide whether its working-side `.git` holds anything that is not on the reasoning side, such as commits not pushed anywhere: `$WORK --project <name> --cmd 'git status -sb; git log --branches --not --remotes --oneline; git stash list' -NoFlush`. If so, push them first.
 3. `$WORK --project <name> project-detach-git` for each project. It moves that `.git` to `%USERPROFILE%\.local-offload\git-backups\<name>-<yyyyMMdd-HHmmss>\` and prints the path; nothing is deleted.
 4. `reasoning/probe.sh`: no `working-git` warning remains.
 

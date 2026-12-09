@@ -181,13 +181,29 @@ fi
 if command -v chrome-devtools-mcp >/dev/null 2>&1; then
   add mcp-bin ok "$(command -v chrome-devtools-mcp) $(chrome-devtools-mcp --version 2>/dev/null)"
 else
-  add mcp-bin fail "chrome-devtools-mcp not installed" "reasoning/setup-mcp.sh"
+  add mcp-bin fail "chrome-devtools-mcp not installed" "reasoning/setup-claude.sh"
 fi
 mcp_args="$(jq -r '.mcpServers["chrome-devtools"].args // [] | join(" ")' "$HOME/.claude.json" 2>/dev/null)"
 if [[ "$mcp_args" == *"127.0.0.1:$CDP_PORT"* ]]; then
   add mcp ok "chrome-devtools (user scope) -> 127.0.0.1:$CDP_PORT"
 else
-  add mcp fail "chrome-devtools MCP not registered at user scope" "reasoning/setup-mcp.sh, then restart Claude Code"
+  add mcp fail "chrome-devtools MCP not registered at user scope" "reasoning/setup-claude.sh, then restart Claude Code"
+fi
+
+# ------------------------------------------------------------------ hooks
+# The entries setup-claude.sh writes: marked " #local-offload", pointing at the installed skill.
+missing_hooks=()
+for entry in PreToolUse:guard-bash.sh PreToolUse:guard-chrome.sh SessionStart:session-start.sh; do
+  if ! jq -e --arg e "${entry%%:*}" --arg s "/.claude/skills/local-offload/reasoning/hooks/${entry#*:}" \
+      'any(.hooks[$e][]?.hooks[]?.command // ""; contains($s) and endswith(" #local-offload"))' \
+      "$HOME/.claude/settings.json" >/dev/null 2>&1; then
+    missing_hooks+=("${entry#*:}")
+  fi
+done
+if ((${#missing_hooks[@]} == 0)); then
+  add hooks ok "guard-bash, guard-chrome, session-start in ~/.claude/settings.json"
+else
+  add hooks warn "not installed: ${missing_hooks[*]%.sh}" "reasoning/setup-claude.sh, then restart Claude Code"
 fi
 
 # ------------------------------------------------------------------ output

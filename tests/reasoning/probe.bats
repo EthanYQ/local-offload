@@ -63,3 +63,38 @@ protocol_line() { grep -A1 'protocol' <<<"$output"; }
   [[ "$(protocol_line)" == *"self-update"* ]]
   [[ "$output" != *"[FAIL] protocol"* ]]
 }
+
+hooks_line() { grep -A1 '] hooks' <<<"$output"; }
+
+# write_hooks_settings <script>...: ~/.claude/settings.json with marked entries for those hooks.
+write_hooks_settings() {
+  mkdir -p "$HOME/.claude"
+  local s args=()
+  for s in "$@"; do args+=("\"\$HOME/.claude/skills/local-offload/reasoning/hooks/$s\" #local-offload"); done
+  jq -n '$ARGS.positional as $c | {hooks: {
+      PreToolUse: [$c[] | select(test("guard-")) | {matcher: (if test("guard-bash") then "Bash" else "^mcp__chrome-devtools__.*$" end), hooks: [{type: "command", command: .}]}],
+      SessionStart: [$c[] | select(test("session-start")) | {hooks: [{type: "command", command: .}]}]
+    }}' --args "${args[@]}" >"$HOME/.claude/settings.json"
+}
+
+@test "hooks not installed: [WARN] hooks with setup-claude.sh as the fix" {
+  export FAKE_VERSION_OUT=$'PROTOCOL='"$LOCAL_PROTOCOL"
+  run "$PROBE"
+  [[ "$output" == *"[WARN] hooks"* ]]
+  [[ "$(hooks_line)" == *"fix: reasoning/setup-claude.sh"* ]]
+}
+
+@test "one hook missing: [WARN] hooks names it" {
+  export FAKE_VERSION_OUT=$'PROTOCOL='"$LOCAL_PROTOCOL"
+  write_hooks_settings guard-bash.sh session-start.sh
+  run "$PROBE"
+  [[ "$(hooks_line)" == *"[WARN] hooks"*"guard-chrome"* ]]
+  [[ "$(hooks_line)" != *"guard-bash"* ]]
+}
+
+@test "all three hooks installed: [ OK ] hooks" {
+  export FAKE_VERSION_OUT=$'PROTOCOL='"$LOCAL_PROTOCOL"
+  write_hooks_settings guard-bash.sh guard-chrome.sh session-start.sh
+  run "$PROBE"
+  [[ "$output" == *"[ OK ] hooks"* ]]
+}

@@ -13,8 +13,9 @@ SS
   chmod +x "$BATS_TEST_TMPDIR/bin/ss"
   export SSH_CONFIG="$BATS_TEST_TMPDIR/ssh_config"
   printf '# >>> local-offload fake >>>\nHost fake\n# <<< local-offload fake <<<\n' >"$SSH_CONFIG"
-  # Fake ssh: only `-Task __version__` is answered specially (FAKE_VERSION_OUT / _EXIT);
-  # every other call gets the harmless output the other checks need.
+  # Fake ssh: `-Task __version__` (FAKE_VERSION_OUT / _EXIT) and `-Task project-lookup`
+  # (FAKE_LOOKUP_OUT) are answered specially; every other call gets the harmless output
+  # the other checks need.
   cat >"$BATS_TEST_TMPDIR/bin/ssh" <<'SSH'
 #!/usr/bin/env bash
 [[ "${1:-}" == -O ]] && exit 0
@@ -22,6 +23,10 @@ cmd="${!#}"
 if [[ "$cmd" == *"-Task __version__"* ]]; then
   printf '%s\n' "$FAKE_VERSION_OUT"
   exit "${FAKE_VERSION_EXIT:-0}"
+fi
+if [[ "$cmd" == *"-Task project-lookup"* ]]; then
+  printf '%s\n' "$FAKE_LOOKUP_OUT"
+  exit 0
 fi
 echo run-task-ok
 SSH
@@ -97,4 +102,38 @@ write_hooks_settings() {
   write_hooks_settings guard-bash.sh guard-chrome.sh session-start.sh
   run "$PROBE"
   [[ "$output" == *"[ OK ] hooks"* ]]
+}
+
+working_git_line() { grep -A1 'working-git' <<<"$output"; }
+
+@test "a paired project whose working-side folder has .git: [WARN] working-git with project-detach-git" {
+  export FAKE_VERSION_OUT=$'PROTOCOL='"$LOCAL_PROTOCOL"
+  export LOCAL_OFFLOAD_PROJECT_DIR="$BATS_TEST_TMPDIR/my-app"
+  mkdir -p "$LOCAL_OFFLOAD_PROJECT_DIR"
+  export FAKE_LOOKUP_OUT=$'PAIRED=my-app\r\nPAIRED_HAS_GIT=1\r'
+  run "$PROBE"
+  [[ "$output" == *"[ OK ] paired"*"project my-app"* ]]
+  [[ "$(working_git_line)" == *"[WARN] working-git"*"still has its own .git"* ]]
+  [[ "$(working_git_line)" == *'fix: $WORK --project my-app project-detach-git'* ]]
+  [[ "$output" != *"git-eol"* ]]
+  [[ "$output" != *"git-align"* ]]
+}
+
+@test "a paired project without a working-side .git: no working-git line" {
+  export FAKE_VERSION_OUT=$'PROTOCOL='"$LOCAL_PROTOCOL"
+  export LOCAL_OFFLOAD_PROJECT_DIR="$BATS_TEST_TMPDIR/my-app"
+  mkdir -p "$LOCAL_OFFLOAD_PROJECT_DIR"
+  export FAKE_LOOKUP_OUT=$'PAIRED=my-app\r\nPAIRED_HAS_GIT=0\r'
+  run "$PROBE"
+  [[ "$output" == *"[ OK ] paired"* ]]
+  [[ "$output" != *"working-git"* ]]
+}
+
+@test "an unpaired project: [WARN] paired with pair.sh --status" {
+  export FAKE_VERSION_OUT=$'PROTOCOL='"$LOCAL_PROTOCOL"
+  export LOCAL_OFFLOAD_PROJECT_DIR="$BATS_TEST_TMPDIR/my-app"
+  mkdir -p "$LOCAL_OFFLOAD_PROJECT_DIR"
+  export FAKE_LOOKUP_OUT=$'PAIRED=\r\nPAIRED_HAS_GIT=0\r'
+  run "$PROBE"
+  [[ "$(grep -A1 '] paired' <<<"$output")" == *"[WARN] paired"*"pair.sh --status"* ]]
 }

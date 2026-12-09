@@ -31,26 +31,15 @@
 - `run-task.ps1` 按调用方所在目录选择项目（`work-task.sh` 传入 git 顶层目录），采用最长前缀匹配，因此在项目的任意子目录中调用都有效。
 - 未配对的目录不会回退到默认项目：项目任务退出码为 4，临时命令在用户主目录中运行，避免在错误的项目中构建或安装依赖。
 
-Mutagen 的 `two-way-resolved` 模式在首次同步时以工作端为准解决所有冲突，因此 `pair.sh` 在创建会话前先使两端文件一致：
+配对（`pair.sh`）只做三件事：工作端的 `project-prepare` 准备一个空目录（原有内容整体移到同级的 `<目录>.local-offload-bak-<yyyyMMdd-HHmmss>`，不删除任何内容），`project-add` 登记项目，再创建 Mutagen 会话。工作端目录起始为空，首次同步由推理端填充。首次同步使用 `two-way-safe`：两端都存在且内容不同的文件报告为冲突，而不是被覆盖；无冲突后切换为 `two-way-resolved`。
 
-1. 用临时索引将一端的工作区（已跟踪文件和未被忽略的未跟踪文件，原始字节）记录为以 HEAD 为父的快照提交，不改动真实的索引和文件。
-2. 两端快照的 tree 相同时直接配对；不同时由用户选择保留哪一端。被覆盖的一端先执行 `stash -u`，为可能丢失的分支提交创建备份分支，再将分支和 HEAD 移到快照的父提交，用 `read-tree -u --reset` 写入快照文件，并将索引重置为 HEAD。完成后两端的提交、分支、未提交改动和未跟踪文件完全相同。
-3. 被 git 忽略的文件（如 `.env`）不在快照中。首次同步使用 `two-way-safe`：两端都存在且内容不同的文件报告为冲突，而不是被覆盖；无冲突后切换为 `two-way-resolved`。
+## git：只在推理端
 
-快照提交通过工作端到推理端的 SSH（`git push/fetch`）传输，与 `git-align.sh` 交换提交的方式相同。新克隆优先从 origin 获取，失败时从推理端仓库克隆。
+Mutagen 不同步 `.git`。项目的 git 仓库只在推理端，工作端目录是构建镜像，没有 `.git`。这样不存在两个仓库指向同一份文件的问题，也不需要对齐提交或统一换行设置。用户通过 VS Code Remote-SSH 查看和编辑推理端的文件。
 
-## git：一份工作区，两个仓库
+早期版本配对的项目在工作端目录中仍有 `.git`：`probe.sh` 以 `working-git` 警告报告，`project-detach-git` 把它移到 `%USERPROFILE%\.local-offload\git-backups\`（同步目录之外）。
 
-Mutagen 只同步文件，不同步 `.git`（两端同时写入会损坏仓库）。因此两端各有一个仓库，指向同一份文件：用户可在工作端用 IDE 或 SourceTree 提交，Claude 在推理端直接使用 git。一端移动 HEAD 后，另一端的仓库落后，并将这些改动显示为未提交。
-
-`reasoning/git-align.sh` 使两个仓库指向同一提交：
-
-1. 两端分别报告 HEAD、分支、是否有暂存改动，以及 HEAD 最后一次移动的时间（取 reflog 条目时间，而非提交时间）。
-2. HEAD 不同时，由工作端发起传输：将本端 HEAD 推送到推理端仓库的 `refs/local-offload/working/HEAD`，并将推理端 HEAD 取回到 `refs/local-offload/reasoning/HEAD`。推理端无需 SSH 回工作端执行 git。
-3. HEAD 是对方祖先的一端为落后端。落后端用 `update-ref`、`symbolic-ref` 和 `git reset`（mixed）移动分支、HEAD 和暂存区；文件已由 Mutagen 同步，工作区不变。
-4. 以下情况停止并以退出码 2 交由用户决定：历史分叉；落后端的 HEAD 移动时间更晚（可能是有意的 reset，对齐会撤销它）；待移动的一端有暂存改动。
-
-换行：Windows 上常见的 `core.autocrlf=true` 以 CRLF 检出文件，同步到推理端后，推理端的 git 会把每个文件视为已修改。两端仓库均设置 `core.autocrlf=input`：检出时不转换（两端字节一致），提交时 CRLF 转为 LF。项目自身的 `.gitattributes`（如 `*.cmd eol=crlf`）在两端同样生效，结果一致。
+构建时读取 git 的工具（husky、`git describe`）在工作端找不到仓库：husky 用 `HUSKY=0` 跳过，版本号通过环境变量传入。
 
 ## Session 0 与显卡隔离
 

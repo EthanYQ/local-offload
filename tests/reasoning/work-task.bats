@@ -13,13 +13,15 @@ setup() {
 
 b64url_of() { printf '%s' "$1" | base64 -w0 | tr '+/' '-_' | tr -d '='; }
 
-@test "a task sends -Task and the project path as base64url" {
+@test "a task sends -Task and the project path as base64url, and no -ReasoningHead" {
+  git -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
   run "$WORK_TASK" typecheck
   [ "$status" -eq 0 ]
   local cmd
   cmd="$(last_ssh_cmdline)"
   [[ "$cmd" == *" -Task typecheck"* ]]
   [[ "$cmd" == *" -ReasoningPathB64 $(b64url_of "$(pwd -P)")"* ]]
+  [[ "$cmd" != *"-ReasoningHead"* ]]
 }
 
 @test "--cmd sends the text as -CommandBase64" {
@@ -83,6 +85,19 @@ b64url_of() { printf '%s' "$1" | base64 -w0 | tr '+/' '-_' | tr -d '='; }
   cmd="$(last_ssh_cmdline)"
   [[ "$cmd" == *" -Project demo"* ]]
   [[ "$cmd" != *-ReasoningPathB64* ]]
+}
+
+@test "--project with a project-* task sends -Project once and no path" {
+  run "$WORK_TASK" --project demo project-detach-git
+  [ "$status" -eq 0 ]
+  local cmd
+  cmd="$(last_ssh_cmdline)"
+  [[ "$cmd" == *" -Task project-detach-git -Project demo"* ]]
+  [[ "$cmd" != *-ReasoningPathB64* ]]
+  run "$WORK_TASK" --project demo project-remove -Project other
+  [ "$(grep -o -- '-Project' <<<"$(last_ssh_cmdline)" | wc -l)" -eq 1 ]
+  run "$WORK_TASK" --project demo self-update
+  [[ "$(last_ssh_cmdline)" != *-Project* ]]
 }
 
 @test "the exit code of the working side is passed through" {

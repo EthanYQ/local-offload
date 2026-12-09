@@ -72,7 +72,7 @@ it says the folder is not paired, pair it first (R2b), then re-run.
 
 In the project folder the user works in: `$SKILL/reasoning/pair.sh --status`, then follow
 "Projects: pair before you work" in SKILL.md (ask the user when a same-named folder already
-exists on the working side; clone when there is none). Details:
+exists on the working side; pair with `--clone` when there is none). Details:
 [projects.md](projects.md).
 
 ## R3. Browser MCP smoke test

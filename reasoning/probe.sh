@@ -97,12 +97,9 @@ if ((tunnel)) && [[ -n "${WORK_RUN_TASK:-}" ]] && grep -qxF "# >>> local-offload
   # One call proves key auth, the pwsh path and run-task.ps1.
   ssh_opts=()
   [[ "${SSH_CONFIG:-$HOME/.ssh/config}" == "$HOME/.ssh/config" ]] || ssh_opts=(-F "$SSH_CONFIG")
-  # It runs in the working-side project directory, so plain `git` reads the project repo.
   # It also reports whether that checkout is the installed skill (%USERPROFILE%\.claude\skills\local-offload).
   checkout="${WORK_RUN_TASK%\\*\\run-task.ps1}"
   ps="$(cat <<'PS'
-"PROJ_HEAD=$(git rev-parse -q --verify HEAD 2>$null)"
-"PROJ_EOL=$(git config --get core.autocrlf 2>$null)"
 $skill = Join-Path $HOME '.claude\skills\local-offload'
 $item = Get-Item -LiteralPath $skill -ErrorAction Ignore
 "SKILL_HOME=$skill"
@@ -115,9 +112,7 @@ else {
 PS
 )"
   b64="$(printf '%s' "${ps//@CHECKOUT@/$checkout}" | base64 -w0)"
-  path_args=()
-  [[ -n "$PROJECT_DIR" ]] && path_args=(-ReasoningPathB64 "$(b64url "$PROJECT_DIR")")
-  out="$(timeout 30 ssh "${ssh_opts[@]}" -n "$WORK_ALIAS" "$(work_run_task_cmdline -CommandBase64 "$b64" -NoFlush "${path_args[@]}")" 2>&1 | tr -d '\r')"
+  out="$(timeout 30 ssh "${ssh_opts[@]}" -n "$WORK_ALIAS" "$(work_run_task_cmdline -CommandBase64 "$b64" -NoFlush)" 2>&1 | tr -d '\r')"
   if grep -q '^run-task-ok$' <<<"$out"; then
     add working-ssh ok "ssh $WORK_ALIAS -> run-task.ps1"
     # The two sides must speak the same protocol (the PROTOCOL file); commits may differ.
@@ -144,20 +139,21 @@ PS
       False) add working-skill warn "the bridge runs from $checkout, not from the installed skill $skill_home" "on the working side: README 'Moving the working-side checkout'" ;;
       missing) add working-skill warn "skill not installed at $skill_home on the working side; the bridge runs from $checkout" "on the working side: git clone <repo-url> into it, then README 'Moving the working-side checkout'" ;;
     esac
-    # The project's two git repositories (Mutagen syncs files, not .git).
-    proj_head="$(sed -n 's/^PROJ_HEAD=//p' <<<"$out" | head -1)"
-    proj_eol="$(sed -n 's/^PROJ_EOL=//p' <<<"$out" | head -1)"
-    if grep -q '^UNPAIRED=' <<<"$out"; then
-      add paired warn "$PROJECT_DIR is not paired with a working-side folder" "reasoning/pair.sh --status (in that folder), see references/projects.md"
-    elif [[ -n "$PROJECT_DIR" ]] && git -C "$PROJECT_DIR" rev-parse -q --verify HEAD >/dev/null 2>&1; then
-      add paired ok "$PROJECT_DIR"
-      r_head="$(git -C "$PROJECT_DIR" rev-parse HEAD)"
-      r_eol="$(git -C "$PROJECT_DIR" config --get core.autocrlf || true)"
-      if [[ -z "$proj_head" ]]; then add git warn "the working-side project is not a git repository (or has no commits)" "clone it there, see references/projects.md"
-      elif [[ "$proj_head" == "$r_head" ]]; then add git ok "both project repositories at ${r_head:0:12}"
-      else add git warn "project repositories differ: reasoning ${r_head:0:12}, working ${proj_head:0:12}" "reasoning/git-align.sh"; fi
-      if [[ -n "$proj_head" && ( "$proj_eol" != input || "$r_eol" != input ) ]]; then
-        add git-eol warn "core.autocrlf: reasoning '${r_eol:-unset}', working '${proj_eol:-unset}'; checkouts can differ in line endings" "reasoning/git-align.sh --eol"
+    # The project's pairing, and a .git left in its working-side folder (git lives only here).
+    if [[ -n "$PROJECT_DIR" ]]; then
+      lout="$(timeout 30 ssh "${ssh_opts[@]}" -n "$WORK_ALIAS" "$(work_run_task_cmdline -Task project-lookup -ReasoningPathB64 "$(b64url "$PROJECT_DIR")")" 2>&1)"
+      lcode=$?
+      lout="$(tr -d '\r' <<<"$lout")"
+      paired_name="$(sed -n 's/^PAIRED=//p' <<<"$lout" | head -1)"
+      if ((lcode != 0)); then
+        add paired warn "could not look up the project on the working side: $(tail -1 <<<"$lout")" "reasoning/pair.sh --status (in that folder)"
+      elif [[ -z "$paired_name" ]]; then
+        add paired warn "$PROJECT_DIR is not paired with a working-side folder" "reasoning/pair.sh --status (in that folder), see references/projects.md"
+      else
+        add paired ok "$PROJECT_DIR (project $paired_name)"
+        if grep -qx 'PAIRED_HAS_GIT=1' <<<"$lout"; then
+          add working-git warn "the working-side folder still has its own .git" "\$WORK --project $paired_name project-detach-git"
+        fi
       fi
     fi
   elif grep -qiE 'permission denied|publickey' <<<"$out"; then

@@ -70,17 +70,17 @@ skips the checks that go over SSH. Check ids used below are in `code`.
      offer the parent of the current directory if it holds projects) and on the
      **reasoning side** (absolute Linux path, e.g. `~/projects` expanded).
      Projects are paired later, one at a time, by `reasoning/pair.sh` on the reasoning side:
-     it looks for a project's same-named folder under the working-side dev folder and
-     clones it there when there is none (see `references/projects.md`).
+     it pairs a project with its same-named folder under the working-side dev folder and
+     fills that folder from the reasoning side (see `references/projects.md`).
    - Optionally a **first project** to pair now: its reasoning-side path and working-side
      path. Skip it when the user will start from the reasoning side.
    - **Permissions** for what the probe says is missing: installing OpenSSH Server /
      Mutagen / Chrome here (winget, one UAC prompt), installing packages or Claude Code on
      the reasoning side, `npm install -g chrome-devtools-mcp` on the reasoning side.
-   - If a first project is given and both its folders exist with different contents,
-     which side's files to keep. Then pair it from the reasoning side with
-     `pair.sh --with '<working path>' --keep reasoning|working` after phase 6 instead of
-     passing it here: `pair.sh` stashes the other side's work instead of overwriting it.
+   - If a first project is given and its working-side folder already holds files, pair it
+     from the reasoning side with `pair.sh --with '<working path>'` after phase 6 instead
+     of passing it here: `pair.sh` moves the old files to a backup folder and fills the
+     folder from the reasoning side.
 
 ## 1. Config
 

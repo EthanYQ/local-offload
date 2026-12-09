@@ -79,16 +79,11 @@ if [[ ! "$mode" =~ $global_re ]]; then
   if [[ -n "$project" ]]; then
     args+=(-Project "$project")
   else
-    dir="$(caller_project_dir)"
-    args+=(-ReasoningPathB64 "$(b64url "$dir")")
-    # Let the working side warn when the two git repositories are on different commits
-    # (reasoning/git-align.sh fixes that). Costs one local rev-parse.
-    builtin_re='^(--list|dev-.*|sync-.*|git-.*)$'
-    if [[ ! "$mode" =~ $builtin_re && " ${args[*]} " != *" -ReasoningHead "* ]]; then
-      head="$(git -C "$dir" rev-parse -q --verify HEAD 2>/dev/null || true)"
-      [[ "$head" =~ ^[0-9a-f]{40}$ ]] && args+=(-ReasoningHead "$head")
-    fi
+    args+=(-ReasoningPathB64 "$(b64url "$(caller_project_dir)")")
   fi
+elif [[ "$mode" == project-* && -n "$project" && " ${args[*]} " != *" -Project "* ]]; then
+  # `--project <name> project-detach-git` and the like: the name goes in as -Project.
+  args+=(-Project "$project")
 fi
 
 ssh_mux_ensure

@@ -4,6 +4,27 @@ Notable changes, newest first. Each entry lists what changed and the steps an ex
 install needs. The **working side** is the user's workstation (Windows); the **reasoning
 side** is the host where Claude Code runs (Linux).
 
+## One git repository, on the reasoning side — 2026-12-10
+
+### Changed
+
+- The project's git repository lives only on the reasoning side. The working-side project folder is a build mirror without `.git`. Commit, switch branches and push on the reasoning side only.
+- Pairing (`pair.sh --clone`, `pair.sh --with <path>`) no longer clones or compares repositories. A working-side folder that already holds files is moved as a whole to the sibling `<folder>.local-offload-bak-<yyyyMMdd-HHmmss>` (the path is printed), and the empty folder is filled from the reasoning side by the first sync. The reasoning-side folder need not be a git repository or have commits.
+- `pair.sh --status` exits 10 only for a non-empty folder of the same name, and says that pairing moves it to a backup folder. An empty folder gives exit 11.
+- `probe.sh`: the `git` and `git-eol` checks are gone. The new `working-git` check warns when the current project's working-side folder still has a `.git`, with the fix `work-task.sh --project <name> project-detach-git`.
+- `work-task.sh --project <name> project-…` passes the project name to the task (`project-detach-git` needs it).
+- Build tools that read git on the working side (husky, `git describe`) find no repository: skip husky with `HUSKY=0`, and pass versions in through an environment variable.
+- Removed `reasoning/git-align.sh` and the `core.autocrlf` alignment.
+- Removed `pair.sh --keep reasoning|working` (it now exits 2 with a pointer to the new behaviour) and exit code 12.
+- Removed the "两端 git HEAD 不同" warning before project tasks: the reasoning side no longer sends its HEAD.
+
+### Upgrade
+
+1. `git -C ~/.claude/skills/local-offload pull --ff-only` on the reasoning side, then `$WORK self-update`.
+2. For each paired project (`$WORK projects`), decide whether its working-side `.git` holds anything that is not on the reasoning side, such as commits not pushed anywhere: `$WORK --project <name> --cmd 'git status -sb; git log --branches --not --remotes --oneline' -NoFlush`. If so, push them first.
+3. `$WORK --project <name> project-detach-git` for each project. It moves that `.git` to `%USERPROFILE%\.local-offload\git-backups\<name>-<yyyyMMdd-HHmmss>\` and prints the path; nothing is deleted.
+4. `reasoning/probe.sh`: no `working-git` warning remains.
+
 ## Working-side tasks for single-repository pairing — 2026-12-10
 
 ### Added

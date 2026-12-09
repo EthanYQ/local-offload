@@ -110,11 +110,10 @@ reasoning/probe.sh                                       # 推理端
 
 | 情况 | 处理方式 |
 | --- | --- |
-| 工作端开发目录下已有同名目录 | 询问用户：配对该目录、改用其他目录，或暂不配对 |
-| 没有同名目录 | 克隆到工作端开发目录：优先从 origin 克隆，并带上推理端未提交的改动 |
-| 两端文件不一致 | 列出差异，由用户决定保留哪一端 |
+| 工作端开发目录下已有同名且非空的目录 | 询问用户：配对该目录、改用其他目录，或暂不配对 |
+| 没有同名目录，或该目录为空 | 在工作端开发目录下创建空目录并配对，首次同步从推理端填充文件 |
 
-配对不会删除数据。被覆盖一端的未提交改动存入 stash，可能丢失的提交保留在 `local-offload-backup/*` 分支中。
+配对不会删除数据。工作端目录原有的文件整体移到同级的 `<目录>.local-offload-bak-<yyyyMMdd-HHmmss>`，配对输出会给出该路径。推理端目录不必是 git 仓库。
 
 `$WORK` 任务在当前目录所属的项目中执行。同一时间只运行一个项目的 Vite 开发服务器。详见 [references/projects.md](references/projects.md)。
 
@@ -124,10 +123,10 @@ Mutagen 双向同步每个项目目录，排除 `node_modules`、`.git`、`dist`
 
 ### Git
 
-两端各有一个仓库，共用同一份同步的文件，任一端都可以提交、切换分支和推送（例如用户在工作端使用 SourceTree，Claude 在推理端提交）。
+项目的 git 仓库只在推理端。工作端目录是构建镜像，没有 `.git`（Mutagen 不同步 `.git`）。提交、切换分支和推送都在推理端进行；用户可通过 VS Code Remote-SSH 直接查看和编辑推理端的文件。
 
-- 一端移动 HEAD 后，`reasoning/git-align.sh` 把另一端的分支和暂存区移到同一提交，不修改文件。历史分叉或疑似有意的 reset 时，它停止并交由用户决定。
-- 两端仓库均设置 `core.autocrlf=input`（`git-align.sh --eol`）：检出的换行一致，提交时 CRLF 转为 LF。项目也可以提交 `.gitattributes` 固定换行规则。
+- 工作端目录中遗留的 `.git` 由 `probe.sh` 以 `working-git` 警告报告；`work-task.sh --project <name> project-detach-git` 把它移到 `%USERPROFILE%\.local-offload\git-backups\`，不删除任何内容。
+- 构建时读取 git 的工具（husky、`git describe`）在工作端找不到仓库：husky 用 `HUSKY=0` 跳过，版本号通过环境变量传入。
 
 ### 常用命令（推理端）
 
@@ -142,7 +141,6 @@ PS
 reasoning/work-task.sh sync-flush            # 立即同步最新改动（typecheck、build、--cmd 会自动执行）
 reasoning/work-task.sh chrome-restart        # WebGL 上下文丢失后恢复
 reasoning/work-task.sh chrome-gpu            # WebGL 使用硬件 GPU 时退出码为 0
-reasoning/git-align.sh                       # 两端项目仓库对齐到同一提交（--check 仅报告）
 reasoning/pair.sh --status                   # 当前项目是否已配对（--clone / --with <路径> 进行配对）
 reasoning/work-task.sh projects              # 列出已配对项目；--project <name> 在指定项目中运行任务
 ```

@@ -6,12 +6,11 @@
 | --- | --- |
 | `setup-ssh-alias.sh` | 幂等写入 `~/.ssh/config` 中的 `Host working-side` 托管块和 `reasoning.env`，并验证免密登录。公钥未授权时，输出调用工作端 `setup-host.ps1 -AuthorizedKeyPath … -FixAuthorizedKeysAcl` 的命令并暂停（指定 `--yes` 时直接失败）。省略的参数从已有的 `reasoning.env` 读取，因此工作端可先将 `handoff.ps1 -Format env` 的输出写入 `reasoning.env`，再无参数运行本脚本。`--print-pubkey` 仅输出（必要时生成）连接工作端所用的公钥。`--reasoning-dev-root` 写入推理端开发目录 `REASONING_DEV_ROOT`（SessionStart hook 使用） |
 | `setup-claude.sh` | 全局安装 `chrome-devtools-mcp`（跳过浏览器下载），以 `--browserUrl http://127.0.0.1:9222` 注册为 Claude Code 的 MCP 服务器；并在 `~/.claude/settings.json` 中注册 `hooks/` 下的三个 hook（命令指向已安装的 skill，末尾带 `#local-offload` 标记，重复运行只替换这些条目，其他 hook 保留；修改前备份原文件）。配置一致时不做修改。旧名 `setup-mcp.sh` 仍可用 |
-| `probe.sh` | 只读探针（约 5 秒）：skill 安装与版本、工具、Claude Code、`reasoning.env`、`Host working-side`、隧道端口、`ssh working-side` → `run-task.ps1`、两端 skill 版本、两端项目仓库是否在同一提交（`git`）及换行设置（`git-eol`）、CDP、浏览器 MCP、hook 是否已注册（`hooks`）。失败项附带修复命令；`--json` 输出机器可读结果 |
+| `probe.sh` | 只读探针（约 5 秒）：skill 安装与版本、工具、Claude Code、`reasoning.env`、`Host working-side`、隧道端口、`ssh working-side` → `run-task.ps1`、两端协议版本（`protocol`）、当前项目是否已配对（`paired`）、工作端项目目录中是否遗留 `.git`（`working-git`）、CDP、浏览器 MCP、hook 是否已注册（`hooks`）。失败项附带修复命令；`--json` 输出机器可读结果 |
 | `chrome-ready.sh` | 按需启动调试 Chrome：CDP 已可用时立即返回；否则运行 `work-task.sh chrome-start` 并等待 `/json/version` 响应（退出码 0 就绪 / 1 超时 / 3 隧道断开）。在首次调用浏览器 MCP 前运行 |
 | `verify-bridge.sh` | 五步检查：隧道端口、`run-task.ps1 chrome-status`（必要时 `chrome-start`）、CDP 版本、Mutagen 双向往返（当前目录所属的已配对项目，否则 `REASONING_PROJECT`）、`chrome-gpu` 确认硬件 GPU。任一步失败即以非零码退出；`--no-gpu` 跳过第 5 步 |
 | `work-task.sh` | 调用工作端的 `run-task.ps1`：`work-task.sh <task> [-Lines N] [-WaitSec N]`、`--cmd '<PowerShell>'` 或 `--cmd -`（从 stdin 读取，以 Base64 传输）、`--list`。项目任务在当前目录（git 顶层）所属的已配对项目中运行，`--project <name>` 指定其他项目；目录未配对时退出码为 4 |
-| `pair.sh` | 将当前项目与工作端目录配对：`--status`（0 已配对 / 10 工作端开发目录下有同名目录 / 11 没有）、`--clone`（克隆到工作端开发目录）、`--with <path>`，两端文件不同时用 `--keep reasoning\|working` 选择保留哪一端。被覆盖一端的未提交改动存入 stash，可能丢失的提交保留在 `local-offload-backup/*` 分支中。首次同步使用 two-way-safe，有冲突时（退出码 13）只报告不覆盖。见 `references/projects.md` |
-| `git-align.sh` | 两端各有自己的 `.git`（Mutagen 只同步文件）。本脚本将落后一端的分支、HEAD 和暂存区移到另一端的提交，不修改文件。历史分叉、落后端最近移动过 HEAD（疑似有意的 reset）或待移动的一端有暂存改动时停止（退出码 2）。`--check` 仅报告；`--eol` 为两端仓库设置 `core.autocrlf=input` |
+| `pair.sh` | 将当前项目与工作端目录配对：`--status`（0 已配对 / 10 工作端开发目录下有同名的非空目录 / 11 没有或为空）、`--clone`（配对到工作端开发目录下的同名目录）、`--with <path>`。工作端目录原有内容整体移到同级的 `<path>.local-offload-bak-<yyyyMMdd-HHmmss>`，输出给出该路径，不删除任何内容；随后登记项目并创建 Mutagen 会话，首次同步使用 two-way-safe，有冲突时（退出码 13）只报告不覆盖。git 仓库只在推理端，推理端目录不必是 git 仓库。退出码 2 表示拒绝（目录与其他项目重叠、名称已占用等）。见 `references/projects.md` |
 | `migrate-names.sh` | 一次性迁移：将使用旧名称（local/remote）的安装升级到新名称，见 `CHANGELOG.md` |
 | `hooks/guard-bash.sh` | Claude Code PreToolUse hook（Bash）：拒绝在本机运行 vite、tsc、构建、测试运行器和浏览器等重负载命令，提示改用 `work-task.sh`。误判时，以 `LOCAL_OFFLOAD_ALLOW_HEAVY=1 ` 开头的命令一律放行（agent 须先征得用户同意） |
 | `hooks/guard-chrome.sh` | Claude Code PreToolUse hook（`chrome-devtools` MCP）：拒绝 `bringToFront`；每个会话首次调用浏览器前运行 `chrome-ready.sh` |
@@ -27,5 +26,6 @@
 | `NO_COLOR` | 关闭彩色输出 |
 | `WORK_SSH_MUX=0` | 关闭 SSH 连接复用 |
 | `LOCAL_OFFLOAD_PROJECT` / `LOCAL_OFFLOAD_PROJECT_DIR` | 按项目名或推理端项目目录选择项目，代替当前目录 |
+| `LOCAL_OFFLOAD_WORK_TASK` | `pair.sh` 用它代替 `work-task.sh`（测试用） |
 
 `work-task.sh` 首次调用时在后台建立到 `working-side` 的 SSH 主连接（`ControlPersist` 30 分钟），后续调用复用该连接，省去每次的 TCP 连接、密钥交换和工作端的 Windows 登录。主连接与调用方的标准输入输出完全分离，不会阻塞 `$(...)`。

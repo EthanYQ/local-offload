@@ -110,11 +110,10 @@ When a task starts in an unpaired project, Claude runs `reasoning/pair.sh --stat
 
 | Situation | Action |
 | --- | --- |
-| A folder of the same name exists under the working-side dev folder | Ask the user: pair with it, use another folder, or leave the project unpaired |
-| No such folder | Clone into the working-side dev folder, from origin when possible, including the reasoning side's uncommitted changes |
-| The two folders hold different files | List the differences; the user chooses which side to keep |
+| A non-empty folder of the same name exists under the working-side dev folder | Ask the user: pair with it, use another folder, or leave the project unpaired |
+| No such folder, or it is empty | Create an empty folder under the working-side dev folder and pair; the first sync fills it from the reasoning side |
 
-Pairing never deletes data. The overwritten side's uncommitted changes go to a stash, and commits that could be lost are kept on a `local-offload-backup/*` branch.
+Pairing never deletes data. The working-side folder's previous files move as a whole to the sibling `<folder>.local-offload-bak-<yyyyMMdd-HHmmss>`; the pairing output names it. The reasoning-side folder need not be a git repository.
 
 `$WORK` tasks run in the project that contains the current folder. One project's Vite dev server runs at a time. Details: [references/projects.md](references/projects.md).
 
@@ -124,10 +123,10 @@ Mutagen syncs each project folder both ways, excluding `node_modules`, `.git`, `
 
 ### Git
 
-Each side has its own repository over the same synced files, so either side can commit, switch branches and push (for example, the user in SourceTree on the working side and Claude on the reasoning side).
+The project's git repository lives only on the reasoning side. The working-side folder is a build mirror without `.git` (Mutagen does not sync `.git`). Commits, branch switches and pushes happen on the reasoning side; the user can review and edit the reasoning side's files directly through VS Code Remote-SSH.
 
-- After one side moves HEAD, `reasoning/git-align.sh` moves the other side's branch and index to the same commit without changing files. It stops and leaves the decision to the user when the histories diverged or a reset looks deliberate.
-- Both repositories use `core.autocrlf=input` (`git-align.sh --eol`): checkouts have identical line endings and CRLF becomes LF on commit. Projects can also commit a `.gitattributes` to pin the rules.
+- `probe.sh` reports a `.git` left in a working-side folder as a `working-git` warning; `work-task.sh --project <name> project-detach-git` moves it to `%USERPROFILE%\.local-offload\git-backups\` and deletes nothing.
+- Tools that read git during a build (husky, `git describe`) find no repository on the working side: skip husky with `HUSKY=0`, and pass versions in through an environment variable.
 
 ### Common commands (reasoning side)
 
@@ -142,7 +141,6 @@ PS
 reasoning/work-task.sh sync-flush            # sync the latest edits now (typecheck, build and --cmd do this first)
 reasoning/work-task.sh chrome-restart        # recover from WebGL context loss
 reasoning/work-task.sh chrome-gpu            # exit 0 if WebGL uses the hardware GPU
-reasoning/git-align.sh                       # align both project repositories on one commit (--check only reports)
 reasoning/pair.sh --status                   # is the current project paired? (--clone / --with <path> to pair)
 reasoning/work-task.sh projects              # paired projects; --project <name> runs a task in another one
 ```

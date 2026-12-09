@@ -48,14 +48,14 @@ pwsh -NoProfile -File .\working\init-config.ps1 -ReasoningProjectPath /home/ubun
 pwsh -NoProfile -File .\working\init-config.ps1          # 显示当前值；缺少必填项时退出码为 2 并输出 MISSING
 ```
 
-项目通常由推理端的 `reasoning/pair.sh` 配对和登记（它会处理两端文件不一致的情况），见 [references/projects.md](../references/projects.md)。文件不存在时，`start-bridge.ps1` 会在交互式终端中询问推理端主机和第一个项目的两个目录。
+项目通常由推理端的 `reasoning/pair.sh` 配对和登记（工作端目录原有的文件移到备份目录，再由推理端填充），见 [references/projects.md](../references/projects.md)。文件不存在时，`start-bridge.ps1` 会在交互式终端中询问推理端主机和第一个项目的两个目录。
 
 推理端 SSH 端口不是 22 时，先在工作端的 `~/.ssh/config` 中定义 `Host` 别名，再将别名填入 `reasoningHost`：Mutagen 和隧道原样使用 `reasoningHost`，无法附带端口。
 
 | 字段 | 必填 | 说明 |
 | --- | --- | --- |
 | `reasoningHost` | 是 | 工作端 `~/.ssh/config` 中的推理端别名，或 `user@ip` |
-| `workingDevRoot` | 是 | 工作端开发目录：`pair.sh` 在此查找同名目录，没有时克隆到此处 |
+| `workingDevRoot` | 是 | 工作端开发目录：`pair.sh` 在此查找同名目录，没有时在此创建 |
 | `reasoningDevRoot` | 是 | 推理端开发目录（Linux 绝对路径） |
 | `projects` | 否 | 已配对的项目：`{ "name", "workingPath", "reasoningPath" }`，可选 `devServerPort`、`tasks`（覆盖顶层同名任务）。由 `pair.sh` 维护；旧版顶层的 `reasoningProjectPath` / `workingProjectPath` 读作单个项目 |
 | `sshReversePort` | 否 | 推理端 `127.0.0.1` 上转发到工作端 22 端口的端口，默认 `2222` |

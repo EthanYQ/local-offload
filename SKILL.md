@@ -78,7 +78,7 @@ returns the task's exit code (255 means SSH itself failed).
 
 The bridge serves any number of projects. Each is a folder here **paired** with a folder on
 the working side, with its own Mutagen session. Project tasks (`--cmd`, `typecheck`,
-`dev-*`, `sync-*`, `git-*`) run in the paired project that contains your current directory
+`dev-*`, `sync-*`) run in the paired project that contains your current directory
 (its git top level); `$WORK --project <name> …` picks another; `$WORK projects` lists them.
 New projects on this side live under the dev folder chosen at deployment; the working side
 has its own dev folder, and a project's two folders normally share its name.
@@ -92,16 +92,14 @@ run `~/.claude/skills/local-offload/reasoning/pair.sh --status` there before the
 | Exit | Meaning | Do this |
 | --- | --- | --- |
 | 0 | paired | carry on |
-| 10 | not paired; the working side has a folder of the same name | show the user what `--status` printed (same repository? branch, uncommitted changes) and ask: pair with it (`pair.sh --with '<path>'`), clone into another folder (`pair.sh --with '<other path>'`), or leave this project unpaired (no offloaded checks then) |
-| 11 | not paired; no such folder | tell the user you are cloning the project to the printed path, then `pair.sh --clone` |
+| 10 | not paired; the working side has a non-empty folder of the same name | show the user what `--status` printed (a git repository? uncommitted changes?) and ask: pair with it (`pair.sh --with '<path>'`; its contents move to the backup folder `<path>.local-offload-bak-<yyyyMMdd-HHmmss>` and the first sync fills it from here), pair with another folder (`pair.sh --with '<other path>'`), or leave this project unpaired (no offloaded checks then) |
+| 11 | not paired; no such folder, or it is empty | tell the user you are pairing the project with the printed path, then `pair.sh --clone` |
 
-`pair.sh --with` exits 12 when the two folders hold different files: show the user the
-diff stat it printed and ask whose files to keep, then rerun with `--keep reasoning` or
-`--keep working`. The other side's uncommitted work goes into a stash and a branch tip that
-would be lost keeps a `local-offload-backup/*` branch, so nothing is deleted. Exit 13: the
-first sync found files that differ on both sides (git-ignored ones such as `.env`); ask
-which copy to keep. Exit 2: refused (another repository, folder already paired, name
-taken); show the message. After pairing, run the `npm install` it suggests.
+Pairing also exits 13: the first sync found files that differ on both sides; ask which
+copy to keep. Exit 2: refused (folder overlaps another project, name taken, this folder
+already paired); show the message. Exit 1: an error such as a working-side file held open;
+show the message. When `MOVED_TO` (an `[ OK ]` line) names a backup folder, tell the user.
+After pairing, run the `npm install` it suggests.
 Details: [references/projects.md](references/projects.md).
 
 ## Rules
@@ -199,27 +197,14 @@ There are two channels to the working side, with very different costs:
 For 3D scenes also confirm the page renders on the real GPU before judging visuals:
 [references/webgl-verification.md](references/webgl-verification.md).
 
-## Git: one working tree, two repositories
+## Git: only on this side
 
-Each side has its own `.git`; Mutagen syncs the files but not `.git`. So a commit, branch
-switch or reset on one side leaves the other side's repository behind, and that side then
-shows the changes as uncommitted. `reasoning/git-align.sh` (in `~/.claude/skills/local-offload`)
-moves the side that is behind to the same commit and branch without touching any file. It
-works on the project of the current folder: run it there.
-
-- Run git here, as usual (it is fast and native). Run `git-align.sh`:
-  - **before you commit**: the user may have committed on the working side (an IDE,
-    SourceTree); committing here first would record their changes a second time;
-  - **after every git command that moves HEAD** here: commit, switch/checkout, pull, merge,
-    rebase, reset, `stash pop`.
-- A `$WORK` result starting with `[local-offload] 两端 git HEAD 不同` means the two
-  repositories differ: run `git-align.sh` before trusting a check that depends on history.
-- Exit 2 means a decision for the user: the histories diverged, the behind side moved
-  more recently (a deliberate reset aligning would undo), or the side to move has staged
-  changes. Show them its message; never force it.
-- Both repositories use `core.autocrlf=input`, so checkouts have identical bytes and CRLF
-  becomes LF on commit. `probe.sh` warns `git-eol` when that is missing: `git-align.sh --eol`.
-- Push from either side; each side fetches `origin` itself.
+The project's git repository lives here; the working-side folder is a build mirror with no
+`.git` (Mutagen excludes `.git`). Run git here as usual. Never run git in the working-side
+folder. If `probe.sh` warns `working-git`, run `$WORK --project <name> project-detach-git` (it moves that
+`.git` to a backup folder, nothing is deleted). Tools that read git during a build (husky,
+`git describe`) find no repository there: skip husky with `HUSKY=0`, and pass versions in
+through an environment variable.
 
 ## Other tools: extensions
 
@@ -262,7 +247,6 @@ $WORK ext-start -Extension <name>   # forwards up; starts a headless tool; exit 
 | Edited file not visible on the working side after `$WORK sync-flush` | `$WORK sync-status`. Exit 1 (paused/erroring): `$WORK sync-resume`. Exit 2 (conflicts): show the user the conflicting paths and ask which side wins. No session at all: `$WORK sync-create`. |
 | `probe.sh` warns `hooks` (the guard and status hooks are not installed) | `~/.claude/skills/local-offload/reasoning/setup-claude.sh`, then ask the user to restart Claude Code. Until then enforce the hooks' rules yourself: no vite, tsc, builds, test runners or browsers here; run `chrome-ready.sh` before the first browser call; never pass `bringToFront: true`; run `pair.sh --status` in a new project folder. |
 | `probe.sh` warns `working-skill` (the working side runs the bridge from a folder other than `%USERPROFILE%\.claude\skills\local-offload`) | Tell the user; the move needs them to restart the bridge. Steps: README "Moving the working-side checkout". Never treat another clone (a development checkout) as the install. |
-| `probe.sh` warns `git` (project repositories differ) | `reasoning/git-align.sh`. Exit 2: show the user its message and ask. |
 | `$WORK` exits 4 and prints `UNPAIRED=<folder>` | This folder is in no paired project: `pair.sh --status` there and follow "Projects" above, or `--project <name>`. |
 | A task dies at once with nothing in its log, `$WORK` returns 255 while `probe.sh` finds the tunnel up, or the user reports a security-software alert | Security software on the working side may be blocking the bridge. Check the working side's machine notes, then give the user the allowlist in [docs/setup-working-side.md](docs/setup-working-side.md#7-安全软件) (section 7) and record the outcome in those notes. Never disable the product or change its settings yourself. |
 | `exit 255` from `$WORK` | SSH failed (tunnel or key). Run `verify-bridge.sh`. |

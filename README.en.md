@@ -76,7 +76,7 @@ Reasoning side:
 git clone git@github.com:EthanYQ/local-offload.git ~/.claude/skills/local-offload
 cd ~/.claude/skills/local-offload
 reasoning/setup-ssh-alias.sh <arguments printed by handoff.ps1 -Format args>
-reasoning/setup-mcp.sh       # installs chrome-devtools-mcp globally (no browser download) and registers it with Claude Code
+reasoning/setup-claude.sh    # installs chrome-devtools-mcp globally (no browser download), registers it and the hooks with Claude Code; then restart Claude Code
 cd <project folder on the reasoning side> && ~/.claude/skills/local-offload/reasoning/pair.sh --status   # pair the project, see "Several projects"
 ~/.claude/skills/local-offload/reasoning/verify-bridge.sh   # tunnel ports → ssh + run-task → CDP → Mutagen round trip → hardware GPU
 ```

@@ -100,7 +100,7 @@ Windows 服务（包括 OpenSSH Server 的 `sshd`）运行在 Session 0。Sessio
 - `start-bridge.ps1`：复用已有的 Mutagen 会话，检测已运行的隧道 PID，重复运行不会产生重复进程。
 - `stop-bridge.ps1`：按状态文件和命令行标记定位进程；找不到时只报告，不结束无关进程。
 - `reasoning/setup-ssh-alias.sh`：只维护 `~/.ssh/config` 中带标记的托管块，内容相同时不写入。
-- `reasoning/setup-mcp.sh`：已安装时不重复安装；MCP 条目与预期一致时不修改，不一致时替换。
+- `reasoning/setup-claude.sh`：已安装时不重复安装；MCP 条目与预期一致时不修改，不一致时替换；`~/.claude/settings.json` 中只替换带 `#local-offload` 标记的 hook 条目，内容不变时不写入。
 - `reasoning/verify-bridge.sh`：只读检查，退出时清理 Mutagen 探针文件。
 - `working/init-config.ps1`：只修改传入的字段，内容不变时不写入。
 - `working/probe.ps1`、`reasoning/probe.sh`、`working/handoff.ps1`：只读。

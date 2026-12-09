@@ -25,7 +25,7 @@
 | WebGL 上下文丢失、画面变黑、MCP 调用无响应 | `reasoning/work-task.sh chrome-restart`，然后重新打开页面（旧 `pageId` 失效） |
 | 渲染器为 SwiftShader（软件渲染）；`chrome-gpu` 退出码 2 | Chrome 不是从桌面会话启动的，或桌面已锁定或注销：`chrome-restart`。判断方法见 [webgl-verification.md](../references/webgl-verification.md) |
 | MCP `new_page` 报 `Navigation timeout of 10000 ms exceeded` | Vite 首次启动需要编译依赖，传入 `timeout: 60000` |
-| `/mcp` 中没有 `chrome-devtools` | 重新运行 `reasoning/setup-mcp.sh`，然后重启 Claude Code |
+| `/mcp` 中没有 `chrome-devtools` | 重新运行 `reasoning/setup-claude.sh`，然后重启 Claude Code |
 
 ## Vite
 

@@ -76,7 +76,7 @@ pwsh -NoProfile -File .\working\handoff.ps1 -Format args            # 输出 set
 git clone git@github.com:EthanYQ/local-offload.git ~/.claude/skills/local-offload
 cd ~/.claude/skills/local-offload
 reasoning/setup-ssh-alias.sh <handoff.ps1 -Format args 输出的参数>
-reasoning/setup-mcp.sh       # 全局安装 chrome-devtools-mcp（不下载浏览器）并注册到 Claude Code
+reasoning/setup-claude.sh    # 全局安装 chrome-devtools-mcp（不下载浏览器）并注册到 Claude Code，安装 hook；然后重启 Claude Code
 cd <推理端项目目录> && ~/.claude/skills/local-offload/reasoning/pair.sh --status   # 配对项目，见“多个项目”
 ~/.claude/skills/local-offload/reasoning/verify-bridge.sh   # 隧道端口 → ssh + run-task → CDP → Mutagen 往返 → 硬件 GPU
 ```

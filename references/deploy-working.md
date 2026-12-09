@@ -185,7 +185,7 @@ run the reasoning-side scripts. Each is idempotent.
 ```bash
 pwsh -NoProfile -File "$SKILL/working/handoff.ps1" -Format env | ssh -o BatchMode=yes <reasoningHost> "umask 077; mkdir -p ~/.config/local-offload; tr -d '\r' > ~/.config/local-offload/reasoning.env"
 ssh -o BatchMode=yes <reasoningHost> "~/.claude/skills/local-offload/reasoning/setup-ssh-alias.sh --yes"
-ssh -o BatchMode=yes <reasoningHost> "~/.claude/skills/local-offload/reasoning/setup-mcp.sh"
+ssh -o BatchMode=yes <reasoningHost> "~/.claude/skills/local-offload/reasoning/setup-claude.sh"
 ssh -o BatchMode=yes <reasoningHost> "~/.claude/skills/local-offload/reasoning/verify-bridge.sh"
 ```
 

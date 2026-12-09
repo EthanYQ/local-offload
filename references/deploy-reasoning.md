@@ -45,13 +45,17 @@ Run the probe and pick the path:
 
 ```bash
 $SKILL/reasoning/setup-ssh-alias.sh --yes    # Host working-side block + key check; reads reasoning.env
-$SKILL/reasoning/setup-mcp.sh                # chrome-devtools-mcp, user scope, no browser download
+$SKILL/reasoning/setup-claude.sh             # chrome-devtools-mcp (user scope, no browser download) and the hooks
 ```
 
 - Key not authorized: the script prints the PowerShell line that authorizes this host on
   the working side. Pass it to the user (or the working-side agent) and wait; then re-run.
-- `setup-mcp.sh` installs `chrome-devtools-mcp` with `npm install -g` if it is missing.
+- `setup-claude.sh` installs `chrome-devtools-mcp` with `npm install -g` if it is missing.
   Ask first if the user has not approved it.
+- `setup-claude.sh` also registers three hooks in `~/.claude/settings.json`: a Bash guard
+  against heavy commands, a browser guard (starts Chrome, refuses `bringToFront`) and a
+  session-start status line. Other hooks there are kept. Ask the user to restart Claude Code
+  afterwards.
 
 ## R2. Verify the bridge
 

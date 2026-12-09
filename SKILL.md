@@ -83,9 +83,11 @@ the working side, with its own Mutagen session. Project tasks (`--cmd`, `typeche
 New projects on this side live under the dev folder chosen at deployment; the working side
 has its own dev folder, and a project's two folders normally share its name.
 
-**When a task starts in a project folder**, before the first `$WORK` call for it, run
-`~/.claude/skills/local-offload/reasoning/pair.sh --status` there (also whenever `$WORK`
-exits 4 and prints `UNPAIRED=`):
+**The pairing status arrives at session start:** in a folder under the dev folder, a hook
+adds one `local-offload:` line to your context (tunnel, CDP, paired or not). When it says
+the folder is not known to be paired, or no such line arrived (`probe.sh` warns `hooks`),
+run `~/.claude/skills/local-offload/reasoning/pair.sh --status` there before the first
+`$WORK` call for it (also whenever `$WORK` exits 4 and prints `UNPAIRED=`):
 
 | Exit | Meaning | Do this |
 | --- | --- | --- |
@@ -104,26 +106,17 @@ Details: [references/projects.md](references/projects.md).
 
 ## Rules
 
-1. **Never run heavy Node work on this host.** No `vite`, `npm run dev|build|preview`,
-   `tsc`, `webpack`, `esbuild`/`rollup` builds, `vitest`/`jest`/`playwright test`,
-   `npx playwright install`, or any Chromium on this host. They OOM this machine and can take
-   the session down with them. `node_modules` is not synced: install dependencies on the
-   working side with `$WORK --cmd 'npm install'` (in the project folder). Editing files,
-   `git`, `grep`, `jq` and small scripts are fine here.
+1. **No heavy Node work here** (vite, tsc, builds, test runners, browsers): a hook refuses heavy commands here; run them with `$WORK`.
+   `node_modules` is not synced: `$WORK --cmd 'npm install'` in the project folder.
 2. **All compute goes through `$WORK`.** Use a named task when one exists; use `--cmd` for
    anything ad hoc. Never hand-write `ssh working-side '…pwsh… "…"'` with nested quotes:
    `--cmd` sends the command as Base64, so nothing gets re-quoted by bash, cmd.exe or pwsh.
    If the command contains `'` or spans lines, pass it on stdin so bash leaves it alone:
    `$WORK --cmd - <<'PS'` … `PS`.
 3. **Look at pages only through the `chrome-devtools` MCP.** It drives the working side's Chrome
-   over CDP. Do not install or launch a browser here. The bridge does not start Chrome;
-   start it on demand: run `~/.claude/skills/local-offload/reasoning/chrome-ready.sh` before
-   the first browser call of a task, and again whenever an MCP call fails to connect
-   (`ECONNREFUSED`, `fetch failed`, "Could not connect"). It returns in milliseconds when
-   Chrome is already up, so it is cheap to call.
-   **Never take focus on the user's desktop:** do not pass `bringToFront: true` to
-   `select_page`; the Chrome window keeps rendering behind their windows, so nothing needs
-   it in front. Use `new_page` normally (it switches the tab, not the user's window).
+   over CDP. Do not install or launch a browser here. A hook starts Chrome before the first
+   browser call and refuses `bringToFront`; when an MCP call fails to connect (`ECONNREFUSED`,
+   `fetch failed`), run `~/.claude/skills/local-offload/reasoning/chrome-ready.sh`.
 4. The dev server URL is `http://127.0.0.1:5173` **as seen from the working side** (a
    project can set another port: the last column of `$WORK projects`). Open it in the MCP
    browser; do not `curl` it from this host (the tunnel does not forward 5173).
@@ -190,7 +183,7 @@ There are two channels to the working side, with very different costs:
    the page, give HMR a moment; if it still shows the old version, `$WORK sync-flush`.
 3. Verify on the working side:
    - types: `$WORK typecheck`; production build: `$WORK build`.
-   - running app: with the MCP (Chrome: `chrome-ready.sh` first; Vite: started on
+   - running app: with the MCP (Chrome: started by the hook; Vite: started on
      `ERR_CONNECTION_REFUSED` only, see rule 4):
      `list_pages` → reuse the tab on `127.0.0.1:5173` with `navigate_page` (`type: "reload"`)
      or open one with `new_page` (`url: "http://127.0.0.1:5173", timeout: 60000`; the
@@ -265,6 +258,7 @@ $WORK ext-start -Extension <name>   # forwards up; starts a headless tool; exit 
 | User reports windows losing focus | `$WORK host-repair` (an outdated scheduled task flashes a console). Never use `bringToFront`. |
 | `probe.sh` reports `protocol` (the two sides run different protocol numbers, or the working side predates the check) | Follow the `fix:` line. Working side lower or unknown: `$WORK self-update` (fast-forward only; exit 2 = the working side has uncommitted changes: tell the user, never overwrite them). Working side higher: `git -C ~/.claude/skills/local-offload pull --ff-only` here. Different commits with equal protocol are fine. |
 | Edited file not visible on the working side after `$WORK sync-flush` | `$WORK sync-status`. Exit 1 (paused/erroring): `$WORK sync-resume`. Exit 2 (conflicts): show the user the conflicting paths and ask which side wins. No session at all: `$WORK sync-create`. |
+| `probe.sh` warns `hooks` (the guard and status hooks are not installed) | `~/.claude/skills/local-offload/reasoning/setup-claude.sh`, then ask the user to restart Claude Code. Until then enforce the hooks' rules yourself: no vite, tsc, builds, test runners or browsers here; run `chrome-ready.sh` before the first browser call; never pass `bringToFront: true`; run `pair.sh --status` in a new project folder. |
 | `probe.sh` warns `working-skill` (the working side runs the bridge from a folder other than `%USERPROFILE%\.claude\skills\local-offload`) | Tell the user; the move needs them to restart the bridge. Steps: README "Moving the working-side checkout". Never treat another clone (a development checkout) as the install. |
 | `probe.sh` warns `git` (project repositories differ) | `reasoning/git-align.sh`. Exit 2: show the user its message and ask. |
 | `$WORK` exits 4 and prints `UNPAIRED=<folder>` | This folder is in no paired project: `pair.sh --status` there and follow "Projects" above, or `--project <name>`. |

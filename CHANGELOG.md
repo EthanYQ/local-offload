@@ -4,6 +4,27 @@ Notable changes, newest first. Each entry lists what changed and the steps an ex
 install needs. The **working side** is the user's workstation (Windows); the **reasoning
 side** is the host where Claude Code runs (Linux).
 
+## Hooks: heavy-command guard, browser guard, session status — 2026-12-10
+
+### Added
+
+- Claude Code hooks on the reasoning side, registered by `reasoning/setup-claude.sh` in `~/.claude/settings.json`:
+  - Bash commands that would run vite, tsc, builds, test runners or browsers on the reasoning side are refused, with a hint to run them through `work-task.sh`.
+  - The first browser MCP call of a session starts Chrome on the working side; `select_page` with `bringToFront` is refused.
+  - A session started in a folder under the reasoning-side dev folder gets a one-line status: tunnel, CDP, and whether the folder is paired.
+- `setup-ssh-alias.sh --reasoning-dev-root <folder>`: the parent folder of the reasoning-side projects. Without it, the parent of the default project is used.
+- `probe.sh` check `hooks`: warns when the hooks are not registered.
+
+### Changed
+
+- `reasoning/setup-mcp.sh` is now `reasoning/setup-claude.sh`. The old name still works and prints a deprecation notice.
+- `pair.sh --status`, `--with` and `--clone` record the paired projects for the session status line.
+- SKILL.md states the rules the hooks enforce in one line each.
+
+### Upgrade
+
+`git -C ~/.claude/skills/local-offload pull --ff-only`, then `reasoning/setup-claude.sh`, then restart Claude Code. Optional: `reasoning/setup-ssh-alias.sh --yes --reasoning-dev-root <folder>`.
+
 ## Protocol version instead of commit equality — 2026-12-10
 
 ### Added

@@ -1,0 +1,115 @@
+#!/usr/bin/env bats
+# setup-claude.sh: the browser MCP entry and the three hooks in ~/.claude/settings.json.
+
+load helpers
+
+setup() {
+  setup_fake_env
+  SETUP="$REASONING_DIR/setup-claude.sh"
+  SETTINGS="$HOME/.claude/settings.json"
+  # Nothing listens on the CDP port, so the reachability check only warns.
+  export CDP_PORT=1
+  # Fake claude, npm and chrome-devtools-mcp: the MCP part needs nothing real.
+  export FAKE_CLAUDE_LOG="$BATS_TEST_TMPDIR/claude.log"
+  cat >"$BATS_TEST_TMPDIR/bin/claude" <<'SH'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$FAKE_CLAUDE_LOG"
+SH
+  printf '#!/usr/bin/env bash\necho "npm must not run" >&2; exit 1\n' >"$BATS_TEST_TMPDIR/bin/npm"
+  printf '#!/usr/bin/env bash\necho 1.0.0\n' >"$BATS_TEST_TMPDIR/bin/chrome-devtools-mcp"
+  chmod +x "$BATS_TEST_TMPDIR/bin/"{claude,npm,chrome-devtools-mcp}
+}
+
+HOOKS='$HOME/.claude/skills/local-offload/reasoning/hooks'
+
+# hook_entry <event> <script>: the JSON of every hook command for that script in <event>.
+hook_entries() {
+  jq -c --arg e "$1" --arg s "$2" \
+    '[.hooks[$e][]? | . as $g | .hooks[] | select(.command | contains($s)) | {matcher: $g.matcher, command, timeout, type}]' "$SETTINGS"
+}
+
+@test "the first run registers the three hooks with the marker and the installed path" {
+  run "$SETUP"
+  [ "$status" -eq 0 ]
+  [ "$(hook_entries PreToolUse guard-bash.sh)" = \
+    "$(jq -cn --arg c "\"$HOOKS/guard-bash.sh\" #local-offload" '[{matcher:"Bash",command:$c,timeout:10,type:"command"}]')" ]
+  [ "$(hook_entries PreToolUse guard-chrome.sh)" = \
+    "$(jq -cn --arg c "\"$HOOKS/guard-chrome.sh\" #local-offload" '[{matcher:"^mcp__chrome-devtools__.*$",command:$c,timeout:60,type:"command"}]')" ]
+  [ "$(hook_entries SessionStart session-start.sh)" = \
+    "$(jq -cn --arg c "\"$HOOKS/session-start.sh\" #local-offload" '[{matcher:null,command:$c,timeout:5,type:"command"}]')" ]
+  [ "$(jq '[.. | .command? // empty | select(endswith(" #local-offload"))] | length' "$SETTINGS")" -eq 3 ]
+}
+
+@test "a second run leaves settings.json byte-identical and makes no backup" {
+  run "$SETUP"
+  [ "$status" -eq 0 ]
+  cp "$SETTINGS" "$BATS_TEST_TMPDIR/first.json"
+  run "$SETUP"
+  [ "$status" -eq 0 ]
+  cmp "$SETTINGS" "$BATS_TEST_TMPDIR/first.json"
+  [[ "$output" == *"hooks already registered"* ]]
+  [ -z "$(find "$HOME/.claude" -name 'settings.json.local-offload-bak-*')" ]
+}
+
+@test "an unrelated SessionEnd hook and other settings are kept" {
+  mkdir -p "$HOME/.claude"
+  cat >"$SETTINGS" <<'JSON'
+{
+  "hooks": {
+    "SessionEnd": [
+      { "hooks": [ { "type": "command", "command": "nohup setsid /opt/backup/backup.sh >>\"$HOME/x.log\" 2>&1 </dev/null &" } ] }
+    ],
+    "PreToolUse": [
+      { "matcher": "Bash", "hooks": [ { "type": "command", "command": "/opt/my-bash-hook.sh" } ] }
+    ]
+  },
+  "theme": "auto"
+}
+JSON
+  before="$(jq -S '{e: .hooks.SessionEnd, t: .theme}' "$SETTINGS")"
+  run "$SETUP"
+  [ "$status" -eq 0 ]
+  [ "$(jq -S '{e: .hooks.SessionEnd, t: .theme}' "$SETTINGS")" = "$before" ]
+  [ "$(hook_entries PreToolUse my-bash-hook.sh | jq -r '.[0].command')" = /opt/my-bash-hook.sh ]
+  [ "$(hook_entries PreToolUse guard-bash.sh | jq length)" -eq 1 ]
+  # The replaced file is kept next to it, and the script says where.
+  backup="$(find "$HOME/.claude" -name 'settings.json.local-offload-bak-*')"
+  [ -n "$backup" ]
+  [[ "$output" == *"$backup"* ]]
+  [ "$(jq -S '{e: .hooks.SessionEnd, t: .theme}' "$backup")" = "$before" ]
+}
+
+@test "a stale #local-offload entry with an old path is replaced" {
+  mkdir -p "$HOME/.claude"
+  jq -n '{hooks: {
+    PreToolUse: [{matcher: "Bash", hooks: [{type: "command", command: "/old/dev/reasoning/hooks/guard-bash.sh #local-offload"}]}],
+    SessionStart: [{hooks: [{type: "command", command: "/old/dev/reasoning/hooks/session-start.sh #local-offload", timeout: 30}]}]
+  }}' >"$SETTINGS"
+  run "$SETUP"
+  [ "$status" -eq 0 ]
+  ! grep -q /old/dev "$SETTINGS"
+  [ "$(jq '.hooks.PreToolUse | length' "$SETTINGS")" -eq 2 ]
+  [ "$(jq '.hooks.SessionStart | length' "$SETTINGS")" -eq 1 ]
+  [ "$(hook_entries SessionStart session-start.sh | jq -r '.[0].timeout')" -eq 5 ]
+}
+
+@test "settings.json that is not valid JSON is left alone and the script fails" {
+  mkdir -p "$HOME/.claude"
+  printf '{ "hooks": ' >"$SETTINGS"
+  run "$SETUP"
+  [ "$status" -ne 0 ]
+  [ "$(cat "$SETTINGS")" = '{ "hooks": ' ]
+}
+
+@test "the MCP server is registered through the claude CLI" {
+  run "$SETUP"
+  [ "$status" -eq 0 ]
+  grep -q '^mcp add-json -s user chrome-devtools ' "$FAKE_CLAUDE_LOG"
+}
+
+@test "setup-mcp.sh still works: it says it is deprecated and runs setup-claude.sh" {
+  run "$REASONING_DIR/setup-mcp.sh"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"setup-claude.sh"* ]]
+  [ "$(hook_entries SessionStart session-start.sh | jq length)" -eq 1 ]
+}

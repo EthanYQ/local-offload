@@ -1,0 +1,166 @@
+#!/usr/bin/env bash
+# Idempotently set up Claude Code on the reasoning side:
+# 1. a browser MCP server that drives the working side's GPU Chrome through the tunnelled
+#    CDP port (no browser is ever downloaded onto this host);
+# 2. the local-offload hooks in ~/.claude/settings.json: PreToolUse Bash -> guard-bash.sh,
+#    PreToolUse chrome-devtools MCP -> guard-chrome.sh, SessionStart -> session-start.sh.
+#
+#   setup-claude.sh [--name chrome-devtools] [--scope user|project|local] [--update]
+#
+# Uses chrome-devtools-mcp (puppeteer-core, no bundled Chromium, native
+# --browserUrl support). It is installed globally once so Claude Code does not
+# pay an `npx` cold start on every session. --update reinstalls the latest.
+# --scope project writes $REASONING_PROJECT/.mcp.json (shared with the repo);
+# the default, user, writes ~/.claude.json and applies to every project.
+# Hook entries end in " #local-offload"; a re-run replaces exactly those and keeps
+# every other hook. A changed settings.json is first copied aside (the path is printed).
+set -euo pipefail
+source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/common.sh"
+load_env
+augment_path
+
+NAME=chrome-devtools
+SCOPE=user
+UPDATE=0
+PKG=chrome-devtools-mcp
+
+usage() { sed -n '2,17s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"; exit "${1:-2}"; }
+while (($#)); do
+  case "$1" in
+    --name) NAME="$2"; shift 2 ;;
+    --scope) SCOPE="$2"; shift 2 ;;
+    --update) UPDATE=1; shift ;;
+    -h|--help) usage 0 ;;
+    *) err "Unknown argument: $1"; usage ;;
+  esac
+done
+[[ "$SCOPE" =~ ^(user|project|local)$ ]] || die "--scope must be user, project or local."
+
+command -v claude >/dev/null || die "claude CLI not found on PATH."
+command -v npm >/dev/null || die "npm not found on PATH."
+command -v jq >/dev/null || die "jq not found (apt-get install -y jq)."
+
+# Never let any package pull a browser onto this small host.
+export PUPPETEER_SKIP_DOWNLOAD=1 PUPPETEER_SKIP_CHROMIUM_DOWNLOAD=1 PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1
+
+# ------------------------------------------------------------------ install
+bin="$(command -v "$PKG" || true)"
+if [[ -z "$bin" || $UPDATE -eq 1 ]]; then
+  info "Installing $PKG globally (no browser download)..."
+  npm install -g --no-fund --no-audit "$PKG@latest" >/dev/null
+  hash -r
+  bin="$(command -v "$PKG")" || die "$PKG installed but not on PATH (check 'npm prefix -g')."
+  ok "Installed $PKG $("$bin" --version 2>/dev/null)"
+else
+  ok "$PKG already installed: $bin ($("$bin" --version 2>/dev/null))"
+fi
+
+# ------------------------------------------------------------------ register
+desired="$(jq -cn --arg cmd "$bin" --arg url "http://127.0.0.1:$CDP_PORT" '{
+  type: "stdio",
+  command: $cmd,
+  args: [
+    "--browserUrl", $url,
+    "--usageStatistics=false",
+    "--performanceCrux=false",
+    "--screenshotFormat", "jpeg",
+    "--screenshotMaxWidth", "1280"
+  ],
+  env: { CHROME_DEVTOOLS_MCP_NO_USAGE_STATISTICS: "1" }
+}')"
+
+config_file() {
+  case "$SCOPE" in
+    user|local) echo "$HOME/.claude.json" ;;
+    project) [[ -n "$REASONING_PROJECT" ]] || die "--scope project needs REASONING_PROJECT (setup-ssh-alias.sh --remote-project)."
+             echo "$REASONING_PROJECT/.mcp.json" ;;
+  esac
+}
+
+current_entry() {
+  local file; file="$(config_file)"
+  [[ -f "$file" ]] || return 0
+  case "$SCOPE" in
+    user|project) jq -c --arg n "$NAME" '.mcpServers[$n] // empty' "$file" ;;
+    local) jq -c --arg n "$NAME" --arg p "$PWD" '.projects[$p].mcpServers[$n] // empty' "$file" ;;
+  esac
+}
+
+normalize() { jq -cS '{type: (.type // "stdio"), command, args, env: (.env // {})}'; }
+
+cd "${REASONING_PROJECT:-$PWD}" 2>/dev/null || true  # working/project scopes key off the cwd
+current="$(current_entry)"
+if [[ -n "$current" && "$(normalize <<<"$current")" == "$(normalize <<<"$desired")" ]]; then
+  ok "MCP server '$NAME' ($SCOPE scope) is already configured."
+else
+  if [[ -n "$current" ]]; then
+    info "Replacing existing '$NAME' ($SCOPE scope) entry."
+    claude mcp remove -s "$SCOPE" "$NAME" >/dev/null
+  fi
+  claude mcp add-json -s "$SCOPE" "$NAME" "$desired" >/dev/null
+  ok "Registered MCP server '$NAME' ($SCOPE scope) -> http://127.0.0.1:$CDP_PORT"
+fi
+
+# Warn about other browser MCPs that would launch a Chromium on this host.
+for file in "$HOME/.claude.json" "${REASONING_PROJECT:+$REASONING_PROJECT/.mcp.json}"; do
+  [[ -n "$file" && -f "$file" ]] || continue
+  jq -r --arg n "$NAME" '
+    [.mcpServers // {}, (.projects // {} | to_entries[] | .value.mcpServers // {})]
+    | map(to_entries[]) | .[]
+    | select(.key != $n)
+    | select((.value.command // "") + " " + ((.value.args // []) | join(" ")) | test("playwright|chrome-devtools-mcp|puppeteer"))
+    | .key' "$file" 2>/dev/null | sort -u | while read -r other; do
+      warn "Another browser MCP '$other' is configured in $file; it may launch a browser on this host. Consider removing it."
+    done
+done
+
+# ------------------------------------------------------------------ reachability
+if curl -sf -m 5 "http://127.0.0.1:$CDP_PORT/json/version" >/dev/null; then
+  ok "CDP endpoint answers on 127.0.0.1:$CDP_PORT."
+else
+  warn "CDP is not answering on 127.0.0.1:$CDP_PORT yet. Run: reasoning/work-task.sh chrome-start"
+fi
+
+# ------------------------------------------------------------------ hooks
+# The commands always point at the installed skill, never at a development checkout.
+SETTINGS="$HOME/.claude/settings.json"
+HOOKS_DIR="$HOME/.claude/skills/local-offload/reasoning/hooks"
+# shellcheck disable=SC2016  # $HOME is expanded by the shell that runs the hook
+hook_cmd() { printf '"$HOME/.claude/skills/local-offload/reasoning/hooks/%s" #local-offload' "$1"; }
+
+current='{}'
+if [[ -s "$SETTINGS" ]]; then
+  current="$(jq -c . "$SETTINGS" 2>/dev/null)" || die "$SETTINGS is not valid JSON; fix it, then re-run (it was not changed)."
+fi
+desired="$(jq --arg bash "$(hook_cmd guard-bash.sh)" --arg chrome "$(hook_cmd guard-chrome.sh)" \
+  --arg start "$(hook_cmd session-start.sh)" '
+  def ours: (.command // "") | endswith(" #local-offload");
+  def strip: map(.hooks |= map(select(ours | not))) | map(select(.hooks | length > 0));
+  .hooks = ((.hooks // {}) | with_entries(.value |= strip) | with_entries(select(.value | length > 0)))
+  | .hooks.PreToolUse += [
+      {matcher: "Bash", hooks: [{type: "command", command: $bash, timeout: 10}]},
+      {matcher: "^mcp__chrome-devtools__.*$", hooks: [{type: "command", command: $chrome, timeout: 60}]}
+    ]
+  | .hooks.SessionStart += [{hooks: [{type: "command", command: $start, timeout: 5}]}]
+  ' <<<"$current")"
+
+if [[ "$(jq -cS . <<<"$current")" == "$(jq -cS . <<<"$desired")" ]]; then
+  ok "local-offload hooks already registered in $SETTINGS."
+else
+  mkdir -p "$(dirname "$SETTINGS")"
+  if [[ -e "$SETTINGS" ]]; then
+    backup="$SETTINGS.local-offload-bak-$(date +%Y%m%d-%H%M%S)"
+    cp -p "$SETTINGS" "$backup"
+    info "Previous settings kept as $backup"
+  fi
+  tmp="$(mktemp "$SETTINGS.XXXXXX")"
+  trap 'rm -f "$tmp"' EXIT
+  printf '%s\n' "$desired" >"$tmp"
+  [[ -e "$SETTINGS" ]] && chmod --reference="$SETTINGS" "$tmp"
+  mv -f "$tmp" "$SETTINGS"
+  ok "Registered the local-offload hooks in $SETTINGS (guard-bash, guard-chrome, session-start)."
+fi
+for script in guard-bash.sh guard-chrome.sh session-start.sh; do
+  [[ -x "$HOOKS_DIR/$script" ]] || warn "$HOOKS_DIR/$script is missing: update the installed skill (git -C ~/.claude/skills/local-offload pull --ff-only)."
+done
+echo "Restart Claude Code to load '$NAME' and the hooks."

@@ -128,4 +128,13 @@ Describe 'handoff.ps1' {
         $LASTEXITCODE | Should -Be 0
         $output | Should -Match "--reasoning-dev-root '/srv/开发 root'"
     }
+
+    It 'leaves REASONING_DEV_ROOT out when it is empty' {
+        $config = New-TestConfig
+        $envOut = (& pwsh -NoProfile -File $script:Handoff -Format env -ConfigPath $config 2>&1) -join "`n"
+        $LASTEXITCODE | Should -Be 0
+        $envOut | Should -Not -Match 'REASONING_DEV_ROOT'
+        $flags = (& pwsh -NoProfile -File $script:Handoff -Format args -ConfigPath $config 2>&1) -join "`n"
+        $flags | Should -Not -Match 'reasoning-dev-root'
+    }
 }

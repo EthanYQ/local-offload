@@ -1018,9 +1018,11 @@ function Invoke-ProjectPrepare {
         if ($refused) { break }
         if (Test-PathOverlap $path $other.workingPath) {
             $refused = "$path 与已配对项目 $($other.name) 的工作端目录 $($other.workingPath) 重叠"
-        } elseif ($other.reasoningPath -eq $reasoningPath) {
-            $refused = "推理端目录 $reasoningPath 已与项目 $($other.name) 的工作端目录 $($other.workingPath) 配对"
         }
+    }
+    $pairedHere = Select-ConfigProject -Config $config -ReasoningPath $reasoningPath
+    if (-not $refused -and $pairedHere) {
+        $refused = "推理端目录 $reasoningPath 已属于项目 $($pairedHere.name)（工作端目录 $($pairedHere.workingPath)）"
     }
     if ($refused) { Write-Host "REFUSED=$refused"; return 2 }
 
@@ -1038,11 +1040,35 @@ function Invoke-ProjectPrepare {
             }
         }
     }
-    New-Item -ItemType Directory -Path $path -Force | Out-Null
     if ($movedTo) { Write-Host "[local-offload] 原有文件已移到 $movedTo" }
+    try {
+        New-Item -ItemType Directory -Path $path -Force -ErrorAction Stop | Out-Null
+    } catch {
+        Write-Host "MOVED_TO=$movedTo"
+        $where = if ($movedTo) { "; the original files are in $movedTo" } else { '' }
+        Write-Host "ERROR=cannot create ${path}: $($_.Exception.Message)$where"
+        return 1
+    }
     Write-Host "PREPARED=$path"
     Write-Host "MOVED_TO=$movedTo"
     return 0
+}
+
+# Number of files and their total size under a folder (or of one file).
+function Get-TreeStats {
+    param([string]$Path)
+    $files = @(if (Test-Path -LiteralPath $Path -PathType Leaf) { Get-Item -LiteralPath $Path -Force }
+        else { Get-ChildItem -LiteralPath $Path -Recurse -Force -File })
+    $bytes = [long]0
+    foreach ($file in $files) { $bytes += $file.Length }
+    return [pscustomobject]@{ Files = $files.Count; Bytes = $bytes }
+}
+
+function Remove-EmptyFolder {
+    param([string]$Path)
+    if ((Test-Path -LiteralPath $Path -PathType Container) -and -not (Get-ChildItem -LiteralPath $Path -Force | Select-Object -First 1)) {
+        Remove-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
+    }
 }
 
 function Invoke-ProjectDetachGit {
@@ -1055,26 +1081,57 @@ function Invoke-ProjectDetachGit {
     $backup = Join-Path $env:USERPROFILE ".local-offload\git-backups\$($entry.name)-$(Get-BackupStamp)"
     if (Test-Path -LiteralPath $backup) { Write-Host "ERROR=备份位置已存在：$backup; retry in a second"; return 1 }
     $target = Join-Path $backup '.git'
-    $staged = $git
-    try {
-        if ([System.IO.Path]::GetPathRoot((Get-FullWorkingPath $git)) -ine [System.IO.Path]::GetPathRoot((Get-FullWorkingPath $backup))) {
-            # Another volume: Move-Item copies, then deletes, and can stop half-way. Rename it out
-            # of the synced folder first (atomic, on the same volume), then move it over.
-            $staged = "$($entry.workingPath.TrimEnd('\')).local-offload-git-$(Get-BackupStamp)"
-            Move-PathAtomic $git $staged
-            New-Item -ItemType Directory -Path $backup -Force | Out-Null
-            Move-Item -LiteralPath $staged -Destination $target -ErrorAction Stop
-        } else {
-            New-Item -ItemType Directory -Path $backup -Force | Out-Null
+    $rootOf = { param($p) [System.IO.Path]::GetPathRoot((Get-FullWorkingPath $p)) }
+    # Test hook (LOCAL_OFFLOAD_TEST_DETACH): 'cross-volume' takes the other-volume path on one
+    # volume; 'short-copy' also drops a file from the copy, as a copy that stopped half-way.
+    $testHook = [string]$env:LOCAL_OFFLOAD_TEST_DETACH
+    if (-not $testHook -and (& $rootOf $git) -ieq (& $rootOf $backup)) {
+        try {
+            New-Item -ItemType Directory -Path $backup -Force -ErrorAction Stop | Out-Null
             Move-PathAtomic $git $target
+        } catch {
+            Remove-EmptyFolder $backup
+            Write-Host "ERROR=$($_.Exception.Message); close programs using $git (an editor, a git client) and retry"
+            return 1
         }
-    } catch {
-        if (-not (Get-ChildItem -LiteralPath $backup -Force -ErrorAction SilentlyContinue | Select-Object -First 1)) {
-            Remove-Item -LiteralPath $backup -Force -ErrorAction SilentlyContinue
+    } else {
+        # Another volume: a move would copy, then delete, and could stop half-way. Rename .git out
+        # of the synced folder first (atomic, same volume), copy it, check the copy, and only
+        # then delete the renamed one. A failure leaves the renamed .git whole.
+        $staged = "$($entry.workingPath.TrimEnd('\')).local-offload-git-$(Get-BackupStamp)"
+        try {
+            Move-PathAtomic $git $staged
+        } catch {
+            Write-Host "ERROR=$($_.Exception.Message); close programs using $git (an editor, a git client) and retry"
+            return 1
         }
-        $where = if ($staged -ne $git -and (Test-Path -LiteralPath $staged)) { "；.git 现在在 $staged" } else { '' }
-        Write-Host "ERROR=$($_.Exception.Message)$where; close programs using $git (an editor, a git client) and retry"
-        return 1
+        try {
+            New-Item -ItemType Directory -Path $backup -Force -ErrorAction Stop | Out-Null
+            Copy-Item -LiteralPath $staged -Destination $target -Recurse -Force -ErrorAction Stop
+            if ($testHook -eq 'short-copy') {
+                Get-ChildItem -LiteralPath $target -Recurse -Force -File | Select-Object -First 1 | Remove-Item -Force
+            }
+            $from = Get-TreeStats $staged
+            $to = Get-TreeStats $target
+            if ($from.Files -ne $to.Files -or $from.Bytes -ne $to.Bytes) {
+                throw "the copy is incomplete ($($to.Files) of $($from.Files) files, $($to.Bytes) of $($from.Bytes) bytes)"
+            }
+        } catch {
+            $message = $_.Exception.Message
+            # $staged is only read above, so it is still whole: drop the partial copy.
+            Remove-Item -LiteralPath $target -Recurse -Force -ErrorAction SilentlyContinue
+            Remove-EmptyFolder $backup
+            $where = "; .git is whole in $staged"
+            if (Test-Path -LiteralPath $target) { $where += " and a partial copy is in $target" }
+            Write-Host "ERROR=${message}${where}"
+            return 1
+        }
+        try {
+            Remove-Item -LiteralPath $staged -Recurse -Force -ErrorAction Stop
+        } catch {
+            # The backup is complete and checked; only the leftover could not be deleted.
+            Write-Host "[local-offload] 警告：.git 已完整复制到 $target，但没能删除 $staged（$($_.Exception.Message)）；确认后可手动删除。"
+        }
     }
     Write-Host "[local-offload] 工作端的 .git 已移到 $target"
     Write-Host "MOVED_TO=$target"

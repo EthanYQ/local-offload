@@ -25,9 +25,11 @@ BeforeAll {
         gamma = New-ProjectFolder gamma -GitFile 'gitdir: C:/elsewhere/.git/worktrees/gamma'
         delta = New-ProjectFolder delta
         eps   = New-ProjectFolder eps -GitDir
+        zeta  = New-ProjectFolder zeta -GitDir
+        eta   = New-ProjectFolder eta -GitDir
     }
     $script:Config = New-TestConfig -Projects @(
-        foreach ($name in 'alpha', 'beta', 'gamma', 'delta', 'eps') {
+        foreach ($name in 'alpha', 'beta', 'gamma', 'delta', 'eps', 'zeta', 'eta') {
             @{ name = $name; workingPath = $script:Paths[$name]; reasoningPath = "/srv/项目 $name" }
         }
     )
@@ -123,6 +125,15 @@ Describe 'project-prepare' {
         Test-Path -LiteralPath (Join-Path $path 'a.txt') | Should -BeTrue
     }
 
+    It 'refuses a reasoning-side folder inside a paired project, with or without a trailing slash' {
+        $path = Join-Path $script:Root '子 目录'
+        foreach ($reasoning in '/srv/项目 alpha/sub', '/srv/项目 alpha/') {
+            $result = Invoke-RunTask -Task project-prepare -ConfigPath $script:Config -WorkingPathB64 (ConvertTo-Base64Url $path) -ReasoningPathB64 (ConvertTo-Base64Url $reasoning)
+            $result.ExitCode | Should -Be 2
+            $result.Kv['REFUSED'] | Should -Match 'alpha'
+        }
+    }
+
     It 'exits 1 with ERROR and moves nothing when a file is held open' {
         $path = Join-Path $script:Root '占用 目录'
         New-Item -ItemType Directory -Path (Join-Path $path 'src') -Force | Out-Null
@@ -185,6 +196,34 @@ Describe 'project-detach-git' {
         $moved | Should -Match '\\gamma-\d{8}-\d{6}\\\.git$'
         Get-Content -LiteralPath $moved | Should -Match '^gitdir: '
         Test-Path -LiteralPath (Join-Path $script:Paths.gamma '.git') | Should -BeFalse
+    }
+
+    Context 'across volumes (simulated with LOCAL_OFFLOAD_TEST_DETACH)' {
+        AfterEach { Remove-Item Env:LOCAL_OFFLOAD_TEST_DETACH -ErrorAction SilentlyContinue }
+
+        It 'copies .git, checks the copy and removes the renamed original' {
+            $env:LOCAL_OFFLOAD_TEST_DETACH = 'cross-volume'
+            $result = Invoke-RunTask -Task project-detach-git -ConfigPath $script:Config -Project zeta
+            $result.ExitCode | Should -Be 0
+            $moved = $result.Kv['MOVED_TO']
+            $moved | Should -Match '\\zeta-\d{8}-\d{6}\\\.git$'
+            Get-Content -LiteralPath (Join-Path $moved 'HEAD') | Should -Be 'ref: refs/heads/main'
+            Test-Path -LiteralPath (Join-Path $script:Paths.zeta '.git') | Should -BeFalse
+            @(Get-ChildItem -LiteralPath $script:Root -Force | Where-Object Name -like '*zeta.local-offload-git-*').Count | Should -Be 0
+        }
+
+        It 'keeps the renamed .git whole and names it when the copy is incomplete' {
+            $env:LOCAL_OFFLOAD_TEST_DETACH = 'short-copy'
+            $result = Invoke-RunTask -Task project-detach-git -ConfigPath $script:Config -Project eta
+            $result.ExitCode | Should -Be 1
+            $result.Kv['ERROR'] | Should -Match 'incomplete'
+            $staged = @(Get-ChildItem -LiteralPath $script:Root -Force | Where-Object Name -like '*eta.local-offload-git-*')
+            $staged.Count | Should -Be 1
+            $result.Kv['ERROR'] | Should -Match ([regex]::Escape(".git is whole in $($staged[0].FullName)"))
+            Get-Content -LiteralPath (Join-Path $staged[0].FullName 'HEAD') | Should -Be 'ref: refs/heads/main'
+            Test-Path -LiteralPath (Join-Path $staged[0].FullName 'objects') | Should -BeTrue
+            @(Get-ChildItem -LiteralPath (Join-Path $script:Profile '.local-offload\git-backups') -Force | Where-Object Name -like 'eta-*').Count | Should -Be 0
+        }
     }
 
     It 'prints an empty MOVED_TO when there is no .git' {

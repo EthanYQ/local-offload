@@ -1,142 +1,158 @@
 # Changelog
 
-Notable changes, newest first. Each entry says what changed and what an existing install
-has to do. Terms: the **working side** is the user's workstation (Windows today), the
-**reasoning side** is where Claude Code runs (a small Linux server today).
+Notable changes, newest first. Each entry lists what changed and the steps an existing
+install needs. The **working side** is the user's workstation (Windows); the **reasoning
+side** is the host where Claude Code runs (Linux).
 
-## Your own files: machine notes and developer notes
+## User files: machine notes and developer notes — 2026-12-09
 
-A clear line between the skill and what belongs to one machine or one person (README
-"Your own files", SKILL.md "The user's own files").
+### Added
 
-- Kept outside the skill repository, untouched by updates: settings
-  (`working/config.local.json`, `reasoning.env`), extensions, and now **machine notes**
-  (`notes.md`) and **developer notes** (`dev-notes.md`), in `%USERPROFILE%\.local-offload\`
-  on the working side and `~/.config/local-offload/` on the reasoning side. Template:
-  `examples/notes.md`.
-- Agents read a machine's notes before troubleshooting it and add what they learn there;
-  deployment writes them at the end. Facts about one machine no longer go into the docs.
-- Docs: machine-specific examples (paths, GPU model, server size) replaced with generic
-  ones; developer-only notes removed from the README.
-- New section 7 in `docs/setup-working-side.md`: what to add to security software's
-  allowlist so it does not interfere with the bridge.
-- Existing installs: nothing to update. To start the notes, ask Claude on each side to
-  create them from the template.
+- Machine notes (`notes.md`) and developer notes (`dev-notes.md`), kept outside the
+  repository: `%USERPROFILE%\.local-offload\` on the working side,
+  `~/.config/local-offload/` on the reasoning side. Template: `examples/notes.md`.
+- README "User files" and SKILL.md "The user's own files": which files belong to the user
+  (settings, extensions, notes) and where they live.
+- `docs/setup-working-side.md` section 7: what to add to a security product's allowlist.
 
-## Fix: no stray PowerShell window after start-bridge
+### Changed
 
-Starting the bridge from the desktop ("local-offload bridge") with an extension installed
-left a console window titled `pwsh.exe` open, and closing it stopped the extension's port
-forwards. The processes the bridge starts in the background (the extension tunnel,
-`dev-start`, `ext-start`) now run without a window in every session.
+- Agents read a machine's notes before troubleshooting it and record new findings there;
+  deployment writes them as its last step.
+- Documentation uses generic examples and a consistent, concise style.
 
-- Existing installs: `self-update` on the working side. If the extension tunnel was stopped
-  by closing that window, `ext-reload` (or start the bridge again).
+### Upgrade
 
-## Extensions: ports for other tools
+Nothing to update. To start the notes, ask Claude on each side to create them from the
+template.
 
-Tools beyond Vite and Chrome (a Blender MCP, a local service) can now be connected without
-editing the skill.
+## No console window from background processes — 2026-12-09
 
-- An extension is an `extension.json` (`schema: 1`) in a folder under the user's extensions
-  folder: `%USERPROFILE%\.local-offload\extensions` by default, `extensionsPath` in
-  `config.local.json` to move it. It lists ports to forward (`reasoningPort` on the
-  reasoning side to `workingHost:workingPort`), a health port, and optional `start` / `stop`
-  commands for headless tools (started through WMI: no window, survives the SSH call).
-- The folder is outside the skill checkout: local extensions are unaffected by skill
-  updates, and `self-update` never sees them as local changes. To keep their history, make
-  that folder a git repository of its own. The `schema` number guards the format: a newer
-  schema is reported as unsupported instead of being misread.
-- Extension forwards ride a second SSH tunnel, so `ext-reload` from the reasoning side never
-  drops the main tunnel (2222/9222), which carries the reasoning side's own calls.
-  `start-bridge` / `stop-bridge` start and stop it with the main one.
-- Validation: the main tunnel's ports are refused, a reasoning-side port can belong to one
-  extension only (folder-name order), reasoning ports are 1024-65535.
-- New run-task tasks `ext-list`, `ext-reload`, `ext-start`, `ext-stop`; `probe.ps1` adds an
-  `extensions` check. Examples in `examples/extensions/` (`blender`, `echo-test`); guide in
-  `docs/extending.md`, agent rules in SKILL.md ("Other tools: extensions").
+### Fixed
 
-**Upgrade:** pull on the reasoning side and `reasoning/work-task.sh self-update`. Nothing
-else changes until an extension is added.
+- Starting the bridge from the desktop with an extension installed left a console window
+  titled `pwsh.exe` open; closing it stopped the extension's port forwards. Background
+  processes (the extension tunnel, `dev-start`, `ext-start`) now run without a window in
+  every session.
 
-## Several projects, and pairing
+### Upgrade
 
-The bridge used to serve one project, fixed at deployment. It now serves any number, each
-a folder on the reasoning side paired with a folder on the working side.
+`reasoning/work-task.sh self-update`. If the extension tunnel was stopped by closing the
+window, run `reasoning/work-task.sh ext-reload` or start the bridge again.
 
-- Config (`working/config.local.json`): `workingDevRoot` and `reasoningDevRoot` (where
-  projects live on each side) and `projects`, a list of `{ name, workingPath,
-  reasoningPath }` with optional per-project `devServerPort` and `tasks` (merged over the
-  top-level `tasks`). A config with the old top-level `reasoningProjectPath` /
-  `workingProjectPath` is read as a one-project list; `init-config.ps1` (and therefore
-  `host-repair`) rewrites it, and takes `-WorkingDevRoot` / `-ReasoningDevRoot`.
+## Extensions — 2026-12-09
+
+Tools other than Vite and Chrome (a Blender MCP, a local service) can be connected without
+changing the skill.
+
+### Added
+
+- Extensions: an `extension.json` (`schema: 1`) per tool, in the extensions folder
+  (default `%USERPROFILE%\.local-offload\extensions`; `extensionsPath` in
+  `config.local.json`). It declares ports to forward (`reasoningPort` on the reasoning side
+  to `workingHost:workingPort`), a health port, and optional `start` / `stop` commands for
+  headless tools.
+- Extension ports use a second SSH tunnel, so `ext-reload` never drops the main tunnel
+  (2222/9222). `start-bridge` and `stop-bridge` manage both.
+- Validation: the main tunnel's ports are refused; each reasoning-side port belongs to one
+  extension (folder-name order); reasoning-side ports must be 1024-65535. A newer `schema`
+  is reported as unsupported rather than misread.
+- run-task tasks `ext-list`, `ext-reload`, `ext-start`, `ext-stop`; `probe.ps1` check
+  `extensions`.
+- Examples in `examples/extensions/` (`blender`, `echo-test`); guide in
+  `docs/extending.md`; agent rules in SKILL.md ("Other tools: extensions").
+
+Local extensions are outside the skill checkout and unaffected by skill updates. To keep
+their history, make the extensions folder a git repository of its own.
+
+### Upgrade
+
+`git pull --ff-only` on the reasoning side, then `reasoning/work-task.sh self-update`.
+
+## Several projects and pairing — 2026-12-09
+
+The bridge serves any number of projects, each a reasoning-side folder paired with a
+working-side folder. Previously it served one project, fixed at deployment.
+
+### Added
+
+- `reasoning/pair.sh`:
+  - `--status`: 0 paired, 10 a same-named folder exists under the working-side dev folder,
+    11 none.
+  - `--clone`: clone from origin (else from the reasoning-side repository) and carry over
+    the reasoning side's branch and uncommitted files.
+  - `--with <path>`, and `--keep reasoning|working` when the folders hold different files.
+  - The side that is overwritten has its uncommitted changes stashed
+    (`local-offload: before pairing`); commits that could be lost are kept on
+    `local-offload-backup/<branch>-<time>`.
+  - The first sync uses Mutagen `two-way-safe`: a git-ignored file that differs on both
+    sides (such as `.env`) is reported (exit 13), not overwritten.
+- Config keys `workingDevRoot`, `reasoningDevRoot` and `projects` (`{ name, workingPath,
+  reasoningPath }`, optional `devServerPort` and `tasks`, which override top-level tasks).
+- run-task tasks `projects`, `project-lookup`, `project-clone`, `project-snapshot`,
+  `project-apply`, `project-add`, `project-remove`, `sync-create`, `sync-pause`.
+- `--project <name>` / `LOCAL_OFFLOAD_PROJECT` to choose a project by name.
+
+### Changed
+
+- Project tasks run in the paired project that contains the caller's folder (its git top
+  level). Outside a paired project they exit 4 with `UNPAIRED=<folder>`, and `--cmd` runs
+  in the user's home folder. `git-align.sh`, `probe.sh` and `verify-bridge.sh` follow the
+  same rule.
+- SKILL.md: run `pair.sh --status` at the start of a task in a project folder.
+- `start-bridge.ps1` and `stop-bridge.ps1` manage every project's session; the bridge opens
+  the tunnel even with no project. `probe.ps1` reports `projects` and one `sync:<name>`
+  check per project. `sync-status` names conflicting files.
+- One dev server at a time: `dev-start` in another project stops the previous one.
 - Deployment asks for the two dev folders; a first project is optional.
-- New `reasoning/pair.sh`: `--status` (0 paired, 10 a same-named folder exists under the
-  working-side dev folder, 11 none), `--clone` (from origin, else from the reasoning-side
-  repository; the clone then gets this side's branch and uncommitted files), `--with
-  <path>`, and `--keep reasoning|working` when both folders hold different files. The side
-  that gives way has its uncommitted work stashed (`local-offload: before pairing`) and a
-  branch tip that would be lost kept as `local-offload-backup/<branch>-<time>`. The first
-  sync runs in Mutagen `two-way-safe` mode, so a git-ignored file that differs on both sides
-  (`.env`) is reported (exit 13) instead of overwritten; then the session switches to
-  `two-way-resolved`.
-- SKILL.md: at the start of a task in a project folder, `pair.sh --status`; ask the user
-  when a same-named folder exists, clone (and say so) when none does.
-- `work-task.sh` passes the caller's folder (git top level of the current directory), so
-  project tasks run in that project; `--project <name>` / `$LOCAL_OFFLOAD_PROJECT` pick
-  one by name. A folder in no paired project makes project tasks exit 4 with
-  `UNPAIRED=<folder>`; `--cmd` then runs in the user's home folder. `git-align.sh`,
-  `probe.sh` and `verify-bridge.sh` use the current folder's project too.
-- New run-task tasks: `projects`, `project-lookup`, `project-clone`, `project-snapshot`,
-  `project-apply`, `project-add`, `project-remove`, `sync-create` (sessions can now be
-  created from the reasoning side: the Mutagen daemon in the desktop session makes the
-  connection), `sync-pause`. `sync-status` names the conflicting files.
-- `start-bridge.ps1` and `stop-bridge.ps1` handle every project's session; the working-side
-  probe reports `projects` and one `sync:<name>` check per project. A bridge with no
-  project yet still opens the tunnel.
-- One project's dev server at a time: `dev-start` in another project stops the previous
-  one (they share `vite.log` and usually the port).
-- `REASONING_PROJECT` / `WORK_PROJECT` in `reasoning.env` are now only the default for
-  scripts run outside a project folder.
+- `REASONING_PROJECT` / `WORK_PROJECT` in `reasoning.env` are only the default for scripts
+  run outside a project folder.
+- A config with top-level `reasoningProjectPath` / `workingProjectPath` is read as a
+  one-project list; `init-config.ps1` (and `host-repair`) rewrites it.
 
-**Upgrade:** pull on the reasoning side, `reasoning/work-task.sh self-update`, then
+### Upgrade
+
+`git pull --ff-only` on the reasoning side, `reasoning/work-task.sh self-update`, then
 `reasoning/work-task.sh host-repair` (rewrites the config as a project list). Check the dev
-folders it guessed (the parents of the existing project) with `reasoning/work-task.sh
-projects`; change them with `init-config.ps1 -WorkingDevRoot … -ReasoningDevRoot …` on the
-working side.
+folders it derived from the existing project with `reasoning/work-task.sh projects`; change
+them with `init-config.ps1 -WorkingDevRoot … -ReasoningDevRoot …` on the working side.
 
-## Git on both sides
+## Git on both sides — 2026-12-09
 
-Each side keeps its own `.git` for the project (Mutagen syncs the files, never `.git`), so
-the user can commit on the working side (IDE, SourceTree) and Claude on the reasoning side.
+Each side keeps its own `.git` for the project (Mutagen syncs files, not `.git`), so the
+user can commit on the working side (IDE, SourceTree) and Claude on the reasoning side.
 
-- New `reasoning/git-align.sh`: moves the side that is behind to the other side's commit
-  and branch (fast-forward only) without touching files. It stops with exit 2 when the
-  histories diverged, when the behind side's HEAD moved more recently (a deliberate
-  reset), or when the side to move has staged changes. `--check` only reports.
-- Commits travel over the working side's existing SSH access to the reasoning host, as
-  `refs/local-offload/{working,reasoning}/HEAD` in both repositories.
-- Line endings: `git-align.sh --eol` sets `core.autocrlf=input` in both repositories, so a
-  checkout has the same bytes on both sides and CRLF becomes LF on commit. A Windows
-  checkout with `core.autocrlf=true` used to show every CRLF file as modified on the
-  reasoning side. It also refreshes files that differed only in line endings (nothing new
-  is staged).
-- New run-task tasks `git-state`, `git-adopt`, `git-eol` (the working-side halves).
-- `work-task.sh` passes the reasoning side's HEAD to project tasks and `--cmd`; the working
-  side prints a `[local-offload] 两端 git HEAD 不同` line when the repositories differ.
-  Built-in tasks never get the extra argument, so `self-update` still works against an
-  older working side.
+### Added
+
+- `reasoning/git-align.sh`: moves the side that is behind to the other side's commit and
+  branch (fast-forward only) without changing files. Exits 2 when the histories diverged,
+  when the behind side's HEAD moved more recently (a deliberate reset), or when the side to
+  move has staged changes. `--check` only reports.
+- `git-align.sh --eol`: sets `core.autocrlf=input` in both repositories, so checkouts have
+  identical bytes and CRLF becomes LF on commit. Files that differed only in line endings
+  are refreshed; nothing is staged.
+- run-task tasks `git-state`, `git-adopt`, `git-eol`; `probe.sh` checks `git` and `git-eol`.
+- Project tasks and `--cmd` print `[local-offload] 两端 git HEAD 不同` when the two
+  repositories differ.
+
+### Changed
+
+- Commits are exchanged over the working side's SSH access to the reasoning side, as
+  `refs/local-offload/{working,reasoning}/HEAD`.
 - `work-task.sh` accepts `/` in task arguments (branch names).
-- `probe.sh` adds `git` (same commit on both sides) and `git-eol` checks.
 
-**Upgrade:** pull on the reasoning side, `reasoning/work-task.sh self-update`, then
+### Upgrade
+
+`git pull --ff-only` on the reasoning side, `reasoning/work-task.sh self-update`, then
 `reasoning/git-align.sh --eol` once per project.
 
-## Working side / reasoning side names
+## Working side / reasoning side names — 2026-12-09
 
-"Local" and "remote" meant opposite machines to the user and to Claude, so the project now
-names the two machines by role everywhere: docs, SKILL.md, file and folder names, script
-variables, config keys and probe check IDs.
+"Local" and "remote" mean opposite machines to the user and to Claude. The two machines are
+now named by role everywhere: docs, SKILL.md, files and folders, script variables, config
+keys and probe check IDs.
+
+### Changed
 
 | Before | After |
 | --- | --- |
@@ -149,31 +165,38 @@ variables, config keys and probe check IDs.
 | `WIN_ALIAS`, `WIN_USER`, `WIN_SSH_PORT`, `WIN_PWSH`, `WIN_RUN_TASK`, `WIN_PROJECT`, `WIN_SSH_MUX`, `WIN_IDENTITY` | `WORK_ALIAS`, `WORK_USER`, `WORK_SSH_PORT`, `WORK_PWSH`, `WORK_RUN_TASK`, `WORK_PROJECT`, `WORK_SSH_MUX`, `WORK_IDENTITY` |
 | `REMOTE_PROJECT` | `REASONING_PROJECT` |
 | SSH alias `win-local` | `working-side` |
-| config keys `remoteHost`, `remoteProjectPath`, `localProjectPath` | `reasoningHost`, `reasoningProjectPath`, `workingProjectPath` |
+| Config keys `remoteHost`, `remoteProjectPath`, `localProjectPath` | `reasoningHost`, `reasoningProjectPath`, `workingProjectPath` |
 | `init-config.ps1 -RemoteHost -RemoteProjectPath -LocalProjectPath` | `-ReasoningHost -ReasoningProjectPath -WorkingProjectPath` |
 | `setup-ssh-alias.sh --remote-project --win-project` | `--reasoning-project --working-project` |
 | `probe.ps1 -Remote` | `probe.ps1 -Reasoning` |
-| probe IDs `remote-*`, `remote-to-win`, `win-ssh` | `reasoning-*`, `reasoning-to-working`, `working-ssh` |
+| Probe IDs `remote-*`, `remote-to-win`, `win-ssh` | `reasoning-*`, `reasoning-to-working`, `working-ssh` |
 | run-task `chrome-task-repair` | `host-repair` (also re-creates the desktop shortcut) |
 
-Kept as they were: the skill name `local-offload`, the scheduled task
-`LocalOffload-ChromeCDP`, Mutagen session names, the Chrome profile directory.
+Unchanged: the skill name `local-offload`, the scheduled task `LocalOffload-ChromeCDP`,
+Mutagen session names and the Chrome profile directory.
 
-**Compatibility.** The old names keep working until you migrate: the reasoning side reads
-`remote.env` (mapping the old variable names) when `reasoning.env` is missing; the working
-side reads the old config keys, accepts `probe.ps1 -Remote` and `-Task chrome-task-repair`,
-and moves the ignored files that `git pull` leaves in `local\` (`config.local.json`,
-`.state\`, logs) into `working\` the first time any script runs. Logs that a running
-process still holds open are moved later.
+### Compatibility
 
-**Upgrade an existing install** (bridge up), on the reasoning side:
+The old names work until the install is migrated:
+
+- The reasoning side reads `remote.env` (mapping the old variable names) when
+  `reasoning.env` is missing.
+- The working side reads the old config keys and accepts `probe.ps1 -Remote` and
+  `-Task chrome-task-repair`.
+- Ignored files that `git pull` leaves in `local\` (`config.local.json`, `.state\`, logs)
+  move to `working\` the first time any script runs; logs held open by a running process
+  move later.
+
+### Upgrade
+
+With the bridge up, on the reasoning side:
 
 ```bash
 cd ~/.claude/skills/local-offload && git pull --ff-only
 reasoning/migrate-names.sh          # --keep-alias keeps the old SSH alias name
 ```
 
-It fast-forwards the working-side checkout through the old `local\run-task.ps1`, writes
-`reasoning.env` (keeping `remote.env.bak`), renames the SSH alias to `working-side`, runs
-`host-repair` on the working side (scheduled task, desktop shortcut, config keys) and then
-the probe.
+The script fast-forwards the working-side checkout through the old `local\run-task.ps1`,
+writes `reasoning.env` (keeping `remote.env.bak`), renames the SSH alias to `working-side`,
+runs `host-repair` on the working side (scheduled task, desktop shortcut, config keys) and
+then runs the probe.

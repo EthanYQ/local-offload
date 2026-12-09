@@ -93,7 +93,7 @@ First write what you learned about this host to `~/.config/local-offload/notes.m
 (create it from `$SKILL/examples/notes.md`; add to it if it exists), as SKILL.md
 ("The user's own files") describes. Facts about this machine never go into `$SKILL`.
 
-A short table: each probe check, `verify-bridge.sh` result, GPU renderer, MCP result, and
-what you changed on this host. Then one line: from now on the user just works here; if
-the bridge drops (reboot, logoff), they double-click **local-offload bridge** on the
-Windows desktop, and you handle the rest.
+Then report in a short table: each probe check, the `verify-bridge.sh` result, the GPU
+renderer, the MCP result, and what you changed on this host. End with one line: the user
+works here from now on; if the bridge drops (reboot, logoff), they run **local-offload
+bridge** on the Windows desktop, and you handle the rest.

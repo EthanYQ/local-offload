@@ -61,7 +61,7 @@ outside the repository; skill updates do not affect them.
 
 ## On the reasoning side
 
-This host is a small server (little RAM, few CPUs). The working side (discrete GPU, plenty of RAM) is
+This host is a small server (little RAM, few CPUs). The working side (GPU, ample RAM) is
 reachable through a reverse tunnel that the working side opens:
 
 | On this host | Goes to (working side) | Use |
@@ -107,8 +107,9 @@ Details: [references/projects.md](references/projects.md).
 1. **Never run heavy Node work on this host.** No `vite`, `npm run dev|build|preview`,
    `tsc`, `webpack`, `esbuild`/`rollup` builds, `vitest`/`jest`/`playwright test`,
    `npx playwright install`, or any Chromium on this host. They OOM this machine and can take
-   the session down with them. `node_modules` is not synced, so dependency changes are
-   installed on the working side too: `$WORK --cmd 'npm install'` (in the project folder). Editing files, `git`, `grep`, `jq` and small scripts are fine here.
+   the session down with them. `node_modules` is not synced: install dependencies on the
+   working side with `$WORK --cmd 'npm install'` (in the project folder). Editing files,
+   `git`, `grep`, `jq` and small scripts are fine here.
 2. **All compute goes through `$WORK`.** Use a named task when one exists; use `--cmd` for
    anything ad hoc. Never hand-write `ssh working-side '…pwsh… "…"'` with nested quotes:
    `--cmd` sends the command as Base64, so nothing gets re-quoted by bash, cmd.exe or pwsh.
@@ -123,9 +124,10 @@ Details: [references/projects.md](references/projects.md).
    **Never take focus on the user's desktop:** do not pass `bringToFront: true` to
    `select_page`; the Chrome window keeps rendering behind their windows, so nothing needs
    it in front. Use `new_page` normally (it switches the tab, not the user's window).
-4. The dev server URL is `http://127.0.0.1:5173` **as seen from the working side** (a project
-   can set another port: the last column of `$WORK projects`). Open it in the MCP browser; do not `curl` it from this host (the tunnel does not forward 5173).
-   Vite is also started on demand: just open or reload the page. Only when that fails with
+4. The dev server URL is `http://127.0.0.1:5173` **as seen from the working side** (a
+   project can set another port: the last column of `$WORK projects`). Open it in the MCP
+   browser; do not `curl` it from this host (the tunnel does not forward 5173).
+   Vite is also started on demand: open or reload the page. Only when that fails with
    `net::ERR_CONNECTION_REFUSED` run `$WORK dev-start`, then retry. One project's dev
    server runs at a time: `dev-start` in another project stops the previous one, so after
    switching projects reload before trusting what the page shows.
@@ -155,7 +157,7 @@ $WORK --cmd 'npm run lint -- --fix'   # ad hoc PowerShell, runs in the project r
 ```
 
 Config tasks (`typecheck`, `build`, ...) and `--cmd` flush Mutagen first, so they always see
-the edits you just made here; `--cmd '…' -NoFlush` skips that (~0.2 s) when the command
+the latest edits made here; `--cmd '…' -NoFlush` skips that (~0.2 s) when the command
 does not read project files. `-Isolated` runs `--cmd` in its own pwsh process.
 
 Full task contract and exit codes:
@@ -169,8 +171,6 @@ There are two channels to the working side, with very different costs:
 | --- | --- | --- |
 | Browser MCP (CDP straight through the tunnel) | ~0.1-0.5 s | everything you can see in the page: reload, console, `evaluate_script`, screenshots |
 | `$WORK` (SSH + PowerShell on the working side) | ~1-1.5 s fixed (one reused SSH connection), before the command itself runs | starting things, type checks, builds, file operations |
-
-So:
 
 - **Iterate through the browser, not through `$WORK`.** Each try is: edit → Mutagen + HMR
   → `list_console_messages` / `evaluate_script` / `take_screenshot`. No `$WORK` call per
@@ -262,7 +262,7 @@ $WORK ext-start -Extension <name>   # forwards up; starts a headless tool; exit 
 | Console shows `WebGL: CONTEXT_LOST_WEBGL`, `THREE.WebGLRenderer: Context Lost`, or the canvas goes black / MCP calls hang | `$WORK chrome-restart`, then reopen the page with `new_page`. Old `pageId`s are gone after a restart. |
 | Renderer is SwiftShader / `software: true` | Chrome was started outside the desktop session. `$WORK chrome-restart`; if it persists, tell the user (they must be logged in at the Windows desktop). |
 | `chrome-start` times out | The Windows user is not logged in interactively, or the `LocalOffload-ChromeCDP` scheduled task is missing: `$WORK host-repair`, retry, then tell the user. |
-| User says windows lose focus while you work | `$WORK host-repair` (an old task flashes a console). Never use `bringToFront`. |
+| User reports windows losing focus | `$WORK host-repair` (an outdated scheduled task flashes a console). Never use `bringToFront`. |
 | `probe.sh` warns `versions` (working-side checkout behind this one) | `$WORK self-update` (fast-forward only; exit 2 = the working side has uncommitted changes: tell the user, never overwrite them). If the working side is *ahead*, `git pull --ff-only` here instead. |
 | Edited file not visible on the working side after `$WORK sync-flush` | `$WORK sync-status`. Exit 1 (paused/erroring): `$WORK sync-resume`. Exit 2 (conflicts): show the user the conflicting paths and ask which side wins. No session at all: `$WORK sync-create`. |
 | `probe.sh` warns `git` (project repositories differ) | `reasoning/git-align.sh`. Exit 2: show the user its message and ask. |
@@ -270,6 +270,6 @@ $WORK ext-start -Extension <name>   # forwards up; starts a headless tool; exit 
 | A task dies at once with nothing in its log, `$WORK` returns 255 while `probe.sh` finds the tunnel up, or the user reports a security-software alert | Security software on the working side may be blocking the bridge. Check the working side's machine notes, then give the user the allowlist in [docs/setup-working-side.md](docs/setup-working-side.md#7-安全软件) (section 7) and record the outcome in those notes. Never disable the product or change its settings yourself. |
 | `exit 255` from `$WORK` | SSH failed (tunnel or key). Run `verify-bridge.sh`. |
 
-When something looks wrong, look before guessing: `reasoning/probe.sh` (read-only, ~5 s)
-says which piece is down and how to fix it; `reasoning/verify-bridge.sh` (~20 s) also
-proves a Mutagen round trip and the hardware GPU.
+Diagnose before guessing: `reasoning/probe.sh` (read-only, ~5 s) names the failing piece
+and its fix; `reasoning/verify-bridge.sh` (~20 s) also proves a Mutagen round trip and the
+hardware GPU. Check the machine notes ("The user's own files") for known issues.

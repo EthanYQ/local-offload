@@ -204,12 +204,14 @@ The skill repository holds only what is true for every install: behaviour, defau
 | `examples/notes.md` | users and Claude | Machine notes template |
 | `reasoning/README.md` | users | Reasoning-side scripts at a glance (Chinese) |
 | `CHANGELOG.md` | users | Notable changes and upgrade steps |
-| `SKILL.md` | Claude | Terms, side detection, user files, reasoning-side rules, edit → sync → verify loop, recovery playbook |
+| `SKILL.md` | Claude | Terms, side detection, reasoning-side rules, edit → sync → verify loop, task list, pairing, git, extensions |
 | `references/deploy-working.md` | Claude (working side) | Full deployment from the working side |
 | `references/deploy-reasoning.md` | Claude (reasoning side) | Finishing on the reasoning side, MCP smoke test, handoff when starting there |
 | `references/quoting-and-tasks.md` | Claude, users | `run-task.ps1` tasks, parameters, exit codes, Base64 |
 | `references/webgl-verification.md` | Claude | Verifying Three.js / WebGL on the hardware GPU |
 | `references/projects.md` | Claude, users | Several projects and pairing (`pair.sh`) |
+| `references/recovery.md` | Claude | Recovery playbook: symptoms and fixes on the reasoning side |
+| `references/user-files.md` | Claude | The user's own files: settings, extensions, machine notes, developer notes |
 
 ## Security
 

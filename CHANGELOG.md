@@ -4,6 +4,16 @@ Notable changes, newest first. Each entry lists what changed and the steps an ex
 install needs. The **working side** is the user's workstation (Windows); the **reasoning
 side** is the host where Claude Code runs (Linux).
 
+## Shorter SKILL.md — 2026-12-10
+
+### Changed
+
+- `SKILL.md` keeps only what every task needs. The recovery playbook moved to `references/recovery.md`, and the user-files table with the rules for machine and developer notes moved to `references/user-files.md`; `SKILL.md` points to both. Behaviour is unchanged.
+
+### Upgrade
+
+1. `git -C ~/.claude/skills/local-offload pull --ff-only` on the reasoning side. The working side needs no update.
+
 ## Two-repository tasks removed — 2026-12-10
 
 ### Removed

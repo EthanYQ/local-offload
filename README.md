@@ -204,12 +204,14 @@ skill 仓库只包含对所有安装都成立的内容：行为、默认值和�
 | `examples/notes.md` | 用户与 Claude | 本机笔记模板 |
 | `reasoning/README.md` | 用户 | 推理端脚本一览 |
 | `CHANGELOG.md` | 用户 | 重要变化与升级步骤 |
-| `SKILL.md` | Claude | 术语、角色判断、用户文件位置、推理端规则、编辑→同步→验证流程、恢复手册 |
+| `SKILL.md` | Claude | 术语、角色判断、推理端规则、编辑→同步→验证流程、任务列表、配对、git、扩展 |
 | `references/deploy-working.md` | Claude（工作端） | 从工作端部署的完整流程 |
 | `references/deploy-reasoning.md` | Claude（推理端） | 推理端收尾、MCP 冒烟测试、推理端先行时的交接 |
 | `references/quoting-and-tasks.md` | Claude、用户 | `run-task.ps1` 任务、参数、退出码、Base64 |
 | `references/webgl-verification.md` | Claude | Three.js / WebGL 硬件 GPU 验证 |
 | `references/projects.md` | Claude、用户 | 多项目与配对（`pair.sh`） |
+| `references/recovery.md` | Claude | 恢复手册：推理端的故障现象与处理 |
+| `references/user-files.md` | Claude | 用户文件：设置、扩展、本机笔记、开发者笔记 |
 
 ## 安全
 

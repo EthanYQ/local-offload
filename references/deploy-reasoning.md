@@ -65,7 +65,7 @@ $SKILL/reasoning/verify-bridge.sh
 
 Five checks, stops at the first failure: tunnel ports, `run-task.ps1` over
 `ssh working-side`, CDP, a Mutagen round trip both ways, hardware GPU (`chrome-gpu`).
-The recovery playbook in SKILL.md covers each failure. Step 4 needs a paired project: if
+The recovery playbook ([recovery.md](recovery.md)) covers each failure. Step 4 needs a paired project: if
 it says the folder is not paired, pair it first (R2b), then re-run.
 
 ## R2b. Pair the project
@@ -95,8 +95,8 @@ With the tools available:
 ## R4. Report
 
 First write what you learned about this host to `~/.config/local-offload/notes.md`
-(create it from `$SKILL/examples/notes.md`; add to it if it exists), as SKILL.md
-("The user's own files") describes. Facts about this machine never go into `$SKILL`.
+(create it from `$SKILL/examples/notes.md`; add to it if it exists), as
+[user-files.md](user-files.md) describes. Facts about this machine never go into `$SKILL`.
 
 Then report in a short table: each probe check, the `verify-bridge.sh` result, the GPU
 renderer, the MCP result, and what you changed on this host. End with one line: the user

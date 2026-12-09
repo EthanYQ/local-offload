@@ -62,6 +62,22 @@ work_kv() {
   return "$code"
 }
 
+# Rewrite the paired-projects cache (common.sh) from `work-task.sh projects`: one line
+# "<reasoning path><TAB><name>" per project. The SessionStart hook reads it. Best effort:
+# a failed call leaves the old cache.
+refresh_paired_cache() {
+  local out cache tmp
+  out="$("$WORK" projects 2>/dev/null | tr -d '\r')" || return 0
+  cache="$(paired_cache_file)"
+  mkdir -p "$(dirname "$cache")" 2>/dev/null || return 0
+  tmp="$(mktemp "$cache.XXXXXX" 2>/dev/null)" || return 0
+  if sed -n 's/^PROJECT=\([^\t]*\)\t\([^\t]*\)\t.*$/\2\t\1/p' <<<"$out" >"$tmp"; then
+    mv -f "$tmp" "$cache"
+  else
+    rm -f "$tmp"
+  fi
+}
+
 kv12() { local v="${KV[$1]:-}"; printf '%s' "${v:0:12}"; }
 
 lookup() {
@@ -189,6 +205,7 @@ finish() {
   work_kv project-add -Project "$NAME" -WorkingPathB64 "$(b64url "$working")" -ReasoningPathB64 "$R64" \
     || die "could not register the project on the working side."
   ok "registered project $NAME: $DIR <-> $working"
+  refresh_paired_cache
   if ((IS_GIT)); then
     "$WORK" --project "$NAME" git-eol -NoFlush >/dev/null || warn "git-eol failed on the working side"
   fi
@@ -248,6 +265,7 @@ clone_into() {
 # ---------------------------------------------------------------- main
 lookup "$WITH"
 if [[ -n "${KV[PAIRED]:-}" ]]; then
+  refresh_paired_cache
   ok "paired: project ${KV[PAIRED]:-}  ${KV[PAIRED_REASONING]:-} <-> ${KV[PAIRED_WORKING]:-}"
   [[ "$MODE" == status ]] || info "nothing to do"
   exit 0
@@ -255,6 +273,7 @@ fi
 TARGET="${KV[CANDIDATE]:-}"
 
 if [[ "$MODE" == status ]]; then
+  refresh_paired_cache
   describe_reasoning
   if [[ -z "$TARGET" ]]; then
     warn "not paired, and the working side has no dev folder configured (workingDevRoot)."

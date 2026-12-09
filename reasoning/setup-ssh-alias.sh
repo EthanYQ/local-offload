@@ -5,6 +5,7 @@
 #       --run-task 'D:\path\to\local-offload\working\run-task.ps1' \
 #       [--pwsh 'C:\Program Files\PowerShell\7\pwsh.exe'] \
 #       [--reasoning-project ~/projects/my-app] [--working-project 'D:\path\to\my-app'] \
+#       [--reasoning-dev-root ~/projects] \
 #       [--alias working-side] [--port 2222] [--identity ~/.ssh/id_ed25519] [--yes]
 #   setup-ssh-alias.sh --print-pubkey
 #
@@ -24,9 +25,9 @@ ASSUME_YES=0
 PRINT_PUBKEY=0
 WORK_USER="${WORK_USER:-}"
 
-usage() { sed -n '2,16s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"; exit "${1:-2}"; }
+usage() { sed -n '2,17s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"; exit "${1:-2}"; }
 
-# shellcheck disable=SC2034  # REASONING_PROJECT and WORK_PROJECT are read indirectly (${!name}) when the config is written
+# shellcheck disable=SC2034  # REASONING_PROJECT, WORK_PROJECT and REASONING_DEV_ROOT are read indirectly (${!name}) when the config is written
 while (($#)); do
   case "$1" in
     --user) WORK_USER="$2"; shift 2 ;;
@@ -34,6 +35,7 @@ while (($#)); do
     --run-task) WORK_RUN_TASK="$2"; shift 2 ;;
     --reasoning-project|--remote-project) REASONING_PROJECT="$2"; shift 2 ;;
     --working-project|--win-project) WORK_PROJECT="$2"; shift 2 ;;
+    --reasoning-dev-root) REASONING_DEV_ROOT="$2"; shift 2 ;;
     --alias) WORK_ALIAS="$2"; shift 2 ;;
     --port) WORK_SSH_PORT="$2"; shift 2 ;;
     --identity) IDENTITY="$2"; shift 2 ;;
@@ -130,7 +132,7 @@ fi
 mkdir -p "$(dirname "$LOCAL_OFFLOAD_ENV")"
 {
   echo "# Written by local-offload/reasoning/setup-ssh-alias.sh. Machine-specific; never commit."
-  for name in WORK_ALIAS WORK_USER WORK_SSH_PORT CDP_PORT DEV_SERVER_PORT WORK_PWSH WORK_RUN_TASK REASONING_PROJECT WORK_PROJECT; do
+  for name in WORK_ALIAS WORK_USER WORK_SSH_PORT CDP_PORT DEV_SERVER_PORT WORK_PWSH WORK_RUN_TASK REASONING_PROJECT WORK_PROJECT REASONING_DEV_ROOT; do
     printf '%s=%q\n' "$name" "${!name:-}"
   done
 } >"$tmp"

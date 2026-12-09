@@ -20,6 +20,7 @@ LOCAL_OFFLOAD_ENV="${LOCAL_OFFLOAD_ENV:-$HOME/.config/local-offload/reasoning.en
 : "${WORK_RUN_TASK:=}"
 : "${REASONING_PROJECT:=}"
 : "${WORK_PROJECT:=}"
+: "${REASONING_DEV_ROOT:=}"  # parent folder of the reasoning-side projects (SessionStart hook)
 
 if [[ -t 1 && -z "${NO_COLOR:-}" ]]; then
   C_OK=$'\e[32m' C_ERR=$'\e[31m' C_WARN=$'\e[33m' C_DIM=$'\e[2m' C_OFF=$'\e[0m'
@@ -87,6 +88,11 @@ caller_project_dir() {
   [[ -n "$dir" ]] || dir="$(git rev-parse --show-toplevel 2>/dev/null || pwd -P)"
   (cd "$dir" 2>/dev/null && pwd -P) || printf '%s' "$dir"
 }
+
+# The paired-projects cache: one line per paired project, "<reasoning path><TAB><name>",
+# written by pair.sh from `work-task.sh projects`. A convenience for the SessionStart hook,
+# not a health check: a missing or stale file means "unknown".
+paired_cache_file() { printf '%s' "$HOME/.cache/local-offload/paired-projects"; }
 
 # Quote a Windows path for cmd.exe (the default OpenSSH shell on Windows).
 work_quote() { printf '"%s"' "$1"; }

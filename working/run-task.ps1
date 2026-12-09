@@ -17,7 +17,7 @@
       sync-flush      立即同步一轮（推理端刚改完文件时用，比等 Mutagen 的 10 秒轮询快）
       sync-create     （重新）创建本项目的 Mutagen 会话，-SyncMode two-way-resolved|two-way-safe
       sync-pause      暂停本项目的 Mutagen 会话
-      host-repair     把计划任务（conhost --headless，不抢焦点）和桌面快捷方式重新指向本仓库；
+      host-repair     把计划任务（conhost --headless，不抢焦点）和桌面快捷方式（启动、停止）重新指向本仓库；
                       改名前的配置键一并改写。chrome-task-repair 是它的旧名
       self-update     git pull --ff-only 本仓库；有未提交的改动时不动，退出 2
       git-state       项目仓库的 HEAD / 分支 / 暂存区 / HEAD 最后移动时间（key=value）；
@@ -666,12 +666,12 @@ function Invoke-SyncTask {
 }
 
 # Point everything that stores a path into this checkout back at it: the Chrome scheduled
-# task (registered headless) and the desktop shortcut. Also rewrites config keys from before
+# task (registered headless) and the desktop shortcuts. Also rewrites config keys from before
 # the working/reasoning rename. Safe to repeat; needs no admin rights.
 function Invoke-HostRepair {
     $argument = Register-ChromeCdpTask
     Write-Host "scheduled task : $(Get-ScheduledTaskName) -> conhost.exe $argument"
-    Write-Host "shortcut       : $(New-BridgeShortcutFile)"
+    Write-Host "shortcuts      : $(New-BridgeShortcutFile)"
     $configPath = if ($ConfigPath) { $ConfigPath } else { Join-Path (Get-LocalOffloadDir) 'config.local.json' }
     if (Test-Path -LiteralPath $configPath) {
         & (Join-Path (Get-LocalOffloadDir) 'init-config.ps1') -ConfigPath $configPath | Out-Null

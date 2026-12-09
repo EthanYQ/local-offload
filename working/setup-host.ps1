@@ -9,7 +9,7 @@
     pwsh -NoProfile -File .\working\setup-host.ps1 -Install
     pwsh -NoProfile -File .\working\setup-host.ps1 -AuthorizedKeyPath .\remote-key.pub -FixAuthorizedKeysAcl
     pwsh -NoProfile -File .\working\setup-host.ps1 -Install -Elevate   # 从非管理员终端（如 agent）运行：弹一次 UAC
-    pwsh -NoProfile -File .\working\setup-host.ps1 -DesktopShortcut    # 桌面放一个双击启动桥接的快捷方式
+    pwsh -NoProfile -File .\working\setup-host.ps1 -DesktopShortcut    # 桌面放双击启动、停止桥接的快捷方式
 
 .NOTES
     -Elevate：当前进程未提权时，用 RunAs 以相同参数重新启动自身，等待结束，

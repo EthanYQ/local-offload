@@ -918,18 +918,27 @@ function Register-ChromeCdpTask {
     return $argument
 }
 
-# Create (or overwrite) the desktop shortcut "local-offload bridge" that runs
-# start-bridge.cmd from this checkout. Returns the .lnk path.
+# Create (or overwrite) the desktop shortcuts "local-offload bridge" (start-bridge.cmd)
+# and "local-offload bridge (stop)" (stop-bridge.cmd) for this checkout. Returns the
+# .lnk paths, comma-separated.
 function New-BridgeShortcutFile {
-    $target = Join-Path (Get-LocalOffloadDir) 'start-bridge.cmd'
-    if (-not (Test-Path -LiteralPath $target)) { throw "找不到 $target" }
-    $path = Join-Path ([Environment]::GetFolderPath('Desktop')) 'local-offload bridge.lnk'
     $shell = New-Object -ComObject WScript.Shell
-    $link = $shell.CreateShortcut($path)
-    $link.TargetPath = $target
-    $link.WorkingDirectory = Get-LocalOffloadDir
-    $link.Description = 'Start the local-offload bridge (sync, tunnel, GPU Chrome)'
-    $link.IconLocation = "$env:SystemRoot\System32\imageres.dll,170"
-    $link.Save()
-    return $path
+    $desktop = [Environment]::GetFolderPath('Desktop')
+    $paths = foreach ($entry in @(
+            @{ Name = 'local-offload bridge'; Script = 'start-bridge.cmd'; Icon = 'imageres.dll,170'
+               Description = 'Start the local-offload bridge (sync, tunnel, GPU Chrome)' },
+            @{ Name = 'local-offload bridge (stop)'; Script = 'stop-bridge.cmd'; Icon = 'shell32.dll,27'
+               Description = 'Stop the local-offload bridge (tunnels, sync, debug Chrome)' })) {
+        $target = Join-Path (Get-LocalOffloadDir) $entry.Script
+        if (-not (Test-Path -LiteralPath $target)) { throw "找不到 $target" }
+        $path = Join-Path $desktop "$($entry.Name).lnk"
+        $link = $shell.CreateShortcut($path)
+        $link.TargetPath = $target
+        $link.WorkingDirectory = Get-LocalOffloadDir
+        $link.Description = $entry.Description
+        $link.IconLocation = "$env:SystemRoot\System32\$($entry.Icon)"
+        $link.Save()
+        $path
+    }
+    return ($paths -join ', ')
 }

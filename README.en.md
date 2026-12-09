@@ -98,7 +98,7 @@ reasoning/probe.sh                                       # reasoning side
 
 ### Start and stop
 
-After a reboot or a new logon, double-click the **local-offload bridge** desktop shortcut on the working side (`working\start-bridge.cmd`; deployment creates it, or run `setup-host.ps1 -DesktopShortcut`). It starts the sync and the tunnel; the window closes on success and stays open with the reason on failure. Running it again is safe. To stop the bridge, run `working\stop-bridge.cmd`.
+After a reboot or a new logon, double-click the **local-offload bridge** desktop shortcut on the working side (`working\start-bridge.cmd`; deployment creates it, or run `setup-host.ps1 -DesktopShortcut`). It starts the sync and the tunnel; the window closes on success and stays open with the reason on failure. Running it again is safe. To stop the bridge, double-click **local-offload bridge (stop)** (`working\stop-bridge.cmd`, created with the start shortcut).
 
 Only the working side can open the tunnel, and the tunnel is the reasoning side's only way in. Once it is up, Claude Code on the reasoning side handles the rest (starting and restarting Chrome, starting and stopping Vite, resuming Mutagen); if the tunnel drops, it asks the user to run the shortcut again. All of this runs in the background: no window opens, focus is never taken, and the debug Chrome keeps rendering when other windows cover it.
 
@@ -170,8 +170,8 @@ The scheduled task, the desktop shortcut and `WORK_RUN_TASK` in the reasoning si
 $skill = "$env:USERPROFILE\.claude\skills\local-offload"
 git clone <repository URL> $skill                                     # skip if installed
 Copy-Item <old checkout>\working\config.local.json $skill\working\
-pwsh -NoProfile -File <old checkout>\working\stop-bridge.ps1          # stops the tunnels, pauses sync
-pwsh -NoProfile -File $skill\working\run-task.ps1 -Task host-repair    # scheduled task and shortcut -> new checkout
+<old checkout>\working\stop-bridge.cmd                                # stops the tunnels, pauses sync
+pwsh -NoProfile -File $skill\working\run-task.ps1 -Task host-repair    # scheduled task and shortcuts (start, stop) -> new checkout
 pwsh -NoProfile -File $skill\working\handoff.ps1 -Format env           # prints the new WORK_RUN_TASK
 ```
 

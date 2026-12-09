@@ -149,8 +149,9 @@ pwsh -NoProfile -File "$SKILL/working/setup-host.ps1" -Install -AuthorizedKeyPat
 Tell the user a UAC prompt is coming. `-Elevate` re-launches the script elevated, waits,
 and replays its output; exit 3 means UAC was declined (ask once more, then stop). Exit 1
 lists what is still missing. Drop `-Install` when nothing is missing. `-DesktopShortcut`
-puts a "local-offload bridge" shortcut to `working\start-bridge.cmd` on the desktop: the one
-thing the user does after a reboot.
+puts a "local-offload bridge" shortcut to `working\start-bridge.cmd` on the desktop (the one
+thing the user does after a reboot) and "local-offload bridge (stop)" for
+`working\stop-bridge.cmd`.
 
 Then the `skill` check: the bridge must run from the installed skill (see `$SKILL` above).
 If it warns that an existing bridge runs from another folder, move it with README "Moving

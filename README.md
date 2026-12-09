@@ -98,7 +98,7 @@ reasoning/probe.sh                                       # 推理端
 
 ### 启动与停止
 
-开机或重新登录后，在工作端双击桌面上的 **local-offload bridge** 启动器（指向 `working\start-bridge.cmd`，部署时创建，也可用 `setup-host.ps1 -DesktopShortcut` 创建）。它启动同步和隧道；成功后窗口自动关闭，失败时保留窗口并显示原因。重复运行是安全的。停止桥接运行 `working\stop-bridge.cmd`。
+开机或重新登录后，在工作端双击桌面上的 **local-offload bridge** 启动器（指向 `working\start-bridge.cmd`，部署时创建，也可用 `setup-host.ps1 -DesktopShortcut` 创建）。它启动同步和隧道；成功后窗口自动关闭，失败时保留窗口并显示原因。重复运行是安全的。停止桥接时双击 **local-offload bridge (stop)**（指向 `working\stop-bridge.cmd`，与启动器一同创建）。
 
 只有工作端能建立隧道，隧道是推理端访问工作端的唯一通道。隧道建立后，其余维护（Chrome 启动与重启、Vite 启停、Mutagen 恢复）由推理端的 Claude Code 完成；隧道断开时，它会提示用户重新运行快捷方式。这些操作都在后台执行，不打开窗口、不抢占焦点；调试 Chrome 被其他窗口遮挡时仍正常渲染。
 
@@ -170,8 +170,8 @@ reasoning/work-task.sh self-update                     # 工作端副本（有�
 $skill = "$env:USERPROFILE\.claude\skills\local-offload"
 git clone <仓库地址> $skill                                          # 已安装则跳过
 Copy-Item <旧副本>\working\config.local.json $skill\working\
-pwsh -NoProfile -File <旧副本>\working\stop-bridge.ps1               # 停止隧道、扩展隧道，暂停同步
-pwsh -NoProfile -File $skill\working\run-task.ps1 -Task host-repair   # 计划任务和桌面快捷方式指向新副本
+<旧副本>\working\stop-bridge.cmd                                     # 停止隧道、扩展隧道，暂停同步
+pwsh -NoProfile -File $skill\working\run-task.ps1 -Task host-repair   # 计划任务和桌面快捷方式（启动、停止）指向新副本
 pwsh -NoProfile -File $skill\working\handoff.ps1 -Format env          # 输出新的 WORK_RUN_TASK
 ```
 

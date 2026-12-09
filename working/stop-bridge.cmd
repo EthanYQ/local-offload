@@ -1,8 +1,9 @@
 @echo off
 rem Double-click to stop the local-offload bridge: the tunnel, Mutagen (paused,
-rem not deleted) and the debug Chrome. Your everyday Chrome is not touched.
+rem not deleted), the extension tunnel and the debug Chrome. Your everyday Chrome is
+rem not touched. Extra arguments are passed to stop-bridge.ps1.
 setlocal
-title local-offload bridge
+title local-offload bridge (stop)
 set "PWSH="
 for /f "delims=" %%P in ('where pwsh.exe 2^>nul') do if not defined PWSH set "PWSH=%%P"
 if not defined PWSH if exist "%ProgramFiles%\PowerShell\7\pwsh.exe" set "PWSH=%ProgramFiles%\PowerShell\7\pwsh.exe"

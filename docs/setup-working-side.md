@@ -28,7 +28,7 @@ pwsh -NoProfile -File .\working\setup-host.ps1 -Install   # 安装缺失组件�
 | `-OpenFirewall` | 开放 22 端口入站。反向隧道只使用回环地址，默认不需要；仅用于局域网 SSH |
 | `-StopSshAgentService` | 停止系统级 `ssh-agent` 并改为手动启动。winget 的 OpenSSH MSI 将其注册为自动启动的 LocalSystem 服务，会与 SourceTree 等 GUI 工具的用户级 agent 冲突（`Access is denied`） |
 | `-SkipScheduledTask` | 不注册计划任务 |
-| `-DesktopShortcut` | 在桌面创建指向 `working\start-bridge.cmd` 的快捷方式 “local-offload bridge” |
+| `-DesktopShortcut` | 在桌面创建快捷方式 “local-offload bridge”（`working\start-bridge.cmd`）和 “local-offload bridge (stop)”（`working\stop-bridge.cmd`） |
 | `-Elevate` | 当前终端未提权时，经 UAC 以相同参数重新启动自身，等待结束并回放输出（`working/.state/setup-host-elevated.log`），退出码与提权进程一致；UAC 被拒绝时退出码为 3。供 agent 等非管理员终端使用 |
 
 脚本可重复运行。
@@ -86,7 +86,7 @@ ssh <reasoningHost> echo ok               # 不应再要求输入密码
 
 ## 4. 启动与停止
 
-日常使用 `working\start-bridge.cmd`（或桌面快捷方式 “local-offload bridge”，由 `setup-host.ps1 -DesktopShortcut` 创建）。它查找 PowerShell 7 并运行 `start-bridge.ps1`（不带 `-WithChrome`：调试 Chrome 由推理端的 `chrome-ready.sh` 按需启动）；成功后 5 秒自动关闭，失败时保留窗口并指出日志位置。`working\stop-bridge.cmd` 同理（带 `-StopChrome`）。两个 `.cmd` 都将额外参数原样传给对应的 `.ps1`。
+日常使用 `working\start-bridge.cmd`（或桌面快捷方式 “local-offload bridge”，由 `setup-host.ps1 -DesktopShortcut` 创建）。它查找 PowerShell 7 并运行 `start-bridge.ps1`（不带 `-WithChrome`：调试 Chrome 由推理端的 `chrome-ready.sh` 按需启动）；成功后 5 秒自动关闭，失败时保留窗口并指出日志位置。`working\stop-bridge.cmd`（桌面快捷方式 “local-offload bridge (stop)”）同理，停止隧道、扩展隧道和调试 Chrome，暂停同步。两个 `.cmd` 都将额外参数原样传给对应的 `.ps1`。
 
 等价命令：
 

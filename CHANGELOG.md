@@ -4,6 +4,18 @@ Notable changes, newest first. Each entry lists what changed and the steps an ex
 install needs. The **working side** is the user's workstation (Windows); the **reasoning
 side** is the host where Claude Code runs (Linux).
 
+## Desktop shortcut to stop the bridge — 2026-12-09
+
+### Added
+
+- Desktop shortcut **local-offload bridge (stop)** for `working\stop-bridge.cmd`, created
+  together with **local-offload bridge** by `setup-host.ps1 -DesktopShortcut` and
+  `host-repair`.
+
+### Upgrade
+
+`reasoning/work-task.sh self-update`, then `reasoning/work-task.sh host-repair`.
+
 ## Standard install location on the working side — 2026-12-09
 
 ### Changed

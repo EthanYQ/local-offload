@@ -17,8 +17,8 @@
 
 | 名称 | 说明 | 平台 | 仓库目录 | 脚本中的名称 |
 | --- | --- | --- | --- | --- |
-| **工作端**（working side） | 用户的工作站：运行构建、开发服务器、GPU Chrome 等工具，并建立隧道 | 仅 Windows | `working/` | `$WORK`、`WORK_*`、`workingDevRoot`、`workingPath` |
-| **推理端**（reasoning side） | Claude Code 运行、编辑代码并决定执行什么的主机 | Linux（小内存服务器） | `reasoning/` | `REASONING_*`、`reasoningHost`、`reasoningDevRoot`、`reasoningPath` |
+| **工作端**（working side） | 工作站：运行构建、开发服务器、GPU Chrome 等工具，并建立隧道 | Windows | `working/` | `$WORK`、`WORK_*`、`workingDevRoot`、`workingPath` |
+| **推理端**（reasoning side） | Claude Code 编写代码和命令的主机 | Linux（小服务器） | `reasoning/` | `REASONING_*`、`reasoningHost`、`reasoningDevRoot`、`reasoningPath` |
 
 仅在描述平台本身（PowerShell、Windows 桌面、cmd.exe）时使用 Windows / Linux。旧名称的迁移见 [CHANGELOG.md](CHANGELOG.md)。
 

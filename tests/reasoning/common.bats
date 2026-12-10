@@ -62,3 +62,35 @@ setup() {
   [ "$(local_protocol)" = "$(tr -d '[:space:]' <"$REPO_ROOT/PROTOCOL")" ]
   [[ "$(local_protocol)" =~ ^[0-9]+$ ]]
 }
+
+# A fake ssh for work_forwarding_state: prints $1 to stdout and $2 to stderr.
+fake_forward_ssh() {
+  cat >"$BATS_TEST_TMPDIR/bin/ssh" <<SSH
+#!/usr/bin/env bash
+printf '%s' "$1"
+printf '%s' "$2" >&2
+exit ${3:-0}
+SSH
+  chmod +x "$BATS_TEST_TMPDIR/bin/ssh"
+}
+
+@test "work_forwarding_state: open when the sshd banner comes back" {
+  setup_fake_env
+  fake_forward_ssh $'SSH-2.0-OpenSSH_for_Windows_9.5\r\n' ''
+  source "$REASONING_DIR/common.sh"
+  [ "$(work_forwarding_state)" = open ]
+}
+
+@test "work_forwarding_state: restricted when the channel is refused" {
+  setup_fake_env
+  fake_forward_ssh '' $'channel 0: open failed: administratively prohibited: open failed\nstdio forwarding failed\n' 255
+  source "$REASONING_DIR/common.sh"
+  [ "$(work_forwarding_state)" = restricted ]
+}
+
+@test "work_forwarding_state: unknown when ssh cannot connect" {
+  setup_fake_env
+  fake_forward_ssh '' $'ssh: connect to host 127.0.0.1 port 2222: Connection refused\n' 255
+  source "$REASONING_DIR/common.sh"
+  [ "$(work_forwarding_state)" = unknown ]
+}

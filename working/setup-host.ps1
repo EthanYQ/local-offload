@@ -477,6 +477,23 @@ function Update-AuthorizedKeyLines {
     return [pscustomobject]@{ Lines = [string[]]$result.ToArray(); Action = $action }
 }
 
+# The lines of $Lines that authorize a local-offload key (comment starting with
+# local-offload) without restrict, or with an option that turns a restricted feature back
+# on: sshd still lets that key forward ports.
+function Get-UnrestrictedBridgeKeyLines {
+    param([Parameter(Mandatory)][AllowEmptyCollection()][AllowEmptyString()][string[]]$Lines)
+    $permissive = @('port-forwarding', 'pty', 'agent-forwarding', 'x11-forwarding', 'user-rc')
+    foreach ($line in $Lines) {
+        $parts = Split-AuthorizedKeyLine -Line $line
+        if (-not $parts) { continue }
+        if ($parts.Key -notmatch '^\S+\s+\S+\s+local-offload') { continue }
+        $options = @([regex]::Matches($parts.Options, '(?:[^,"]|"(?:\\.|[^"\\])*")+') |
+            ForEach-Object { $_.Value.Trim().ToLowerInvariant() })
+        $restricted = ($options -contains 'restrict') -and -not ($options | Where-Object { $permissive -contains $_ })
+        if (-not $restricted) { $line.Trim() }
+    }
+}
+
 # Authorize and restrict each of $PublicKeys in the authorized_keys file $Path (which must
 # exist). When it changes a non-empty file, the old one is kept as <file>.bak-<stamp>.
 # Returns the backup's path, or $null when nothing was backed up.
@@ -542,6 +559,19 @@ function Test-AuthorizedKeys {
 
     $keyLines = @(Get-Content -LiteralPath $keyPath -Encoding utf8 | Where-Object { $_.Trim() -and -not $_.Trim().StartsWith('#') })
     Write-Check -Name 'authorized_keys' -Ok ($keyLines.Count -gt 0) -Detail "$($keyLines.Count) 个条目"
+
+    # Without -AuthorizedKeyPath nothing is rewritten: report a bridge key that can still
+    # forward ports, so an upgrade that never ran does not pass as all green.
+    $unrestricted = @(Get-UnrestrictedBridgeKeyLines -Lines $keyLines)
+    if ($unrestricted.Count -gt 0) {
+        Write-Check -Name 'key restrict' -Ok $false -Detail "$($unrestricted.Count) 个 local-offload 公钥没有 restrict，仍可转发端口"
+        Write-Host '  修复（会弹出 UAC）：'
+        Write-Host '    ssh <reasoningHost> "~/.claude/skills/local-offload/reasoning/setup-ssh-alias.sh --print-pubkey" > "$env:TEMP\local-offload-reasoning.pub"'
+        Write-Host '    pwsh -NoProfile -File .\working\setup-host.ps1 -AuthorizedKeyPath "$env:TEMP\local-offload-reasoning.pub" -FixAuthorizedKeysAcl -SkipScheduledTask -Elevate'
+        $problems.Add('local-offload 公钥没有 restrict')
+    } elseif (@($keyLines | Where-Object { $parts = Split-AuthorizedKeyLine -Line $_; $parts -and $parts.Key -match '^\S+\s+\S+\s+local-offload' }).Count -gt 0) {
+        Write-Check -Name 'key restrict' -Ok $true -Detail 'local-offload 公钥不能转发端口'
+    }
 
     if ($keyPath -like '*administrators_authorized_keys') {
         $aclIssues = @(Get-KeyFileAclProblems -Path $keyPath)

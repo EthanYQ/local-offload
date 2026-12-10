@@ -122,6 +122,23 @@ work_ssh_opts() {
   printf '%s\n' -o ControlPath=none
 }
 
+# Whether the working side lets this host's key forward ports: asks its sshd for a
+# direct-tcpip channel to its own port 22 (no new listener, nothing started). Prints
+# restricted (refused: authorized_keys has `restrict`), open (the sshd banner came back) or
+# unknown. Own connection: a multiplexing master started here would keep `$(...)` waiting.
+work_forwarding_state() {
+  local out
+  out="$(timeout 15 ssh -o ControlPath=none -o ControlMaster=no -o ConnectTimeout=10 \
+    -W 127.0.0.1:22 "$WORK_ALIAS" </dev/null 2>&1 | head -c 512 | tr -d '\0\r')" || true
+  if grep -q '^SSH-' <<<"$out"; then
+    echo open
+  elif grep -qi 'administratively prohibited' <<<"$out"; then
+    echo restricted
+  else
+    echo unknown
+  fi
+}
+
 tcp_listening() {
   local port="$1"
   if command -v ss >/dev/null 2>&1; then

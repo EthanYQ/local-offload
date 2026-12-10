@@ -4,7 +4,8 @@
 #   verify-bridge.sh [--no-wake] [--sync-timeout SEC] [--no-gpu]
 #
 #   1. TCP listeners on 127.0.0.1:$WORK_SSH_PORT (SSH) and :$CDP_PORT (CDP)
-#   2. ssh working-side -> run-task.ps1 -Task chrome-status (chrome-start if CDP is down)
+#   2. ssh working-side -> run-task.ps1 -Task chrome-status (chrome-start if CDP is down);
+#      warns when the working side lets this key forward ports (no `restrict`)
 #   3. curl /json/version through the tunnel
 #   4. Mutagen round trip: reasoning -> working side, working -> reasoning side, delete -> working side,
 #      in the paired project of the current directory (else REASONING_PROJECT from reasoning.env)
@@ -22,7 +23,7 @@ while (($#)); do
     --no-wake) WAKE=0; shift ;;
     --no-gpu) GPU=0; shift ;;
     --sync-timeout) SYNC_TIMEOUT="$2"; shift 2 ;;
-    -h|--help) sed -n '2,12s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"; exit 0 ;;
+    -h|--help) sed -n '2,13s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"; exit 0 ;;
     *) die "Unknown argument: $1" ;;
   esac
 done
@@ -67,6 +68,11 @@ elif ((WAKE)); then
 else
   die "Debug Chrome is not running (--no-wake given)."
 fi
+case "$(work_forwarding_state)" in
+  restricted) ok "key restricted: the working side refuses port forwarding" ;;
+  open) warn "The working side lets this host's key forward ports: its authorized_keys line has no \`restrict\`. The bridge works; tell the user to run setup-host.ps1 -AuthorizedKeyPath as in docs/setup-working-side.md section 1 (needs UAC)." ;;
+  *) info "could not tell whether the key is restricted" ;;
+esac
 
 # ------------------------------------------------------------------ 3
 echo "== 3/5 CDP /json/version"

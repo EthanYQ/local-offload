@@ -13,7 +13,7 @@ BeforeAll {
     # setup-host.ps1 and bridge-watchdog.ps1 run their main part when dot-sourced: load
     # only the functions under test.
     foreach ($entry in @(
-            @{ File = 'setup-host.ps1'; Names = @('Split-AuthorizedKeyLine', 'Format-AuthorizedKeyLine', 'Update-AuthorizedKeyLines', 'Update-AuthorizedKeysFile') },
+            @{ File = 'setup-host.ps1'; Names = @('Split-AuthorizedKeyLine', 'Format-AuthorizedKeyLine', 'Update-AuthorizedKeyLines', 'Update-AuthorizedKeysFile', 'Get-UnrestrictedBridgeKeyLines') },
             @{ File = 'bridge-watchdog.ps1'; Names = @('Test-BridgeIdle', 'Measure-BridgeActivity') })) {
         $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $script:WorkingDir $entry.File), [ref]$null, [ref]$null)
         foreach ($name in $entry.Names) {
@@ -56,6 +56,34 @@ Describe 'Format-AuthorizedKeyLine' {
 
     It 'rejects text that is not a public key' {
         { Format-AuthorizedKeyLine -PublicKey 'not a key' } | Should -Throw
+    }
+}
+
+Describe 'Get-UnrestrictedBridgeKeyLines' {
+    It 'reports a local-offload key without options' {
+        @(Get-UnrestrictedBridgeKeyLines -Lines @($script:Key)) | Should -Be @($script:Key)
+    }
+
+    It 'passes a local-offload key with restrict, wherever restrict stands' {
+        @(Get-UnrestrictedBridgeKeyLines -Lines @("restrict $script:Key", "from=`"10.0.0.1`",RESTRICT $script:Key")).Count | Should -Be 0
+    }
+
+    It 'reports restrict that an option turns back on' {
+        @(Get-UnrestrictedBridgeKeyLines -Lines @("restrict,port-forwarding $script:Key")).Count | Should -Be 1
+    }
+
+    It 'reports a key whose comment is local-offload-reverse' {
+        $line = ($script:Key -replace ' \S+$', ' local-offload-reverse')
+        @(Get-UnrestrictedBridgeKeyLines -Lines @($line)) | Should -Be @($line)
+    }
+
+    It 'ignores other keys, comments and blank lines' {
+        @(Get-UnrestrictedBridgeKeyLines -Lines @($script:OtherKey, '# local-offload', '', 'garbage')).Count | Should -Be 0
+    }
+
+    It 'reports a key without a comment as not ours' {
+        $line = ($script:Key -replace ' \S+$', '')
+        @(Get-UnrestrictedBridgeKeyLines -Lines @($line)).Count | Should -Be 0
     }
 }
 

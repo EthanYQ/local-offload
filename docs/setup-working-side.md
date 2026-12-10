@@ -13,6 +13,7 @@
 ```powershell
 git clone git@github.com:EthanYQ/local-offload.git
 cd local-offload
+pwsh -NoProfile -File .\working\run-task.ps1 -Task self-update   # 切换到最新的发布版本
 pwsh -NoProfile -File .\working\setup-host.ps1            # 仅检测 pwsh、OpenSSH Server、Mutagen、Chrome，并注册计划任务
 pwsh -NoProfile -File .\working\setup-host.ps1 -Install   # 安装缺失组件（管理员 PowerShell）
 ```

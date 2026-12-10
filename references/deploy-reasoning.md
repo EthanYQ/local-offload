@@ -31,7 +31,9 @@ Run the probe and pick the path:
   working side is not deployed. Nothing on this host can start the tunnel. Tell the user,
   in a few lines, to do this on their Windows workstation and come back with the message
   it prints:
-  1. `git clone <origin URL of $SKILL> %USERPROFILE%\.claude\skills\local-offload`
+  1. `git clone <origin URL of $SKILL> %USERPROFILE%\.claude\skills\local-offload`, then
+     `pwsh -NoProfile -File %USERPROFILE%\.claude\skills\local-offload\working\run-task.ps1 -Task self-update`
+     (moves the clone to the newest release)
   2. open Claude Code on Windows and say: *Use the local-offload skill to deploy the
      working side. Reasoning host: `<how Windows reaches this host>`, reasoning-side
      dev folder: `<path>`.* Fill in what you know (`id -un`, the parent of the project

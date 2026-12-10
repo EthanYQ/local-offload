@@ -20,6 +20,7 @@ Prerequisites: Git and Claude Code on the working side, and SSH access from the 
 
 ```powershell
 git clone git@github.com:EthanYQ/local-offload.git $env:USERPROFILE\.claude\skills\local-offload
+pwsh -NoProfile -File $env:USERPROFILE\.claude\skills\local-offload\working\run-task.ps1 -Task self-update   # the newest release
 ```
 
 In Claude Code on the working side, enter: **"Use the local-offload skill to deploy the bridge."** Claude follows [references/deploy-working.md](references/deploy-working.md). The user confirms one UAC prompt, enters the reasoning side's password once if there is no key, and logs in to Claude Code on the reasoning side the first time. Deployment ends with a handoff message to paste into Claude Code in a project folder on the reasoning side.

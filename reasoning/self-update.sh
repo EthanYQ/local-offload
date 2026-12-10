@@ -9,7 +9,8 @@
 #   HEAD) is switched to it. Until the first tag exists: git pull --ff-only of main.
 # main: switch to main and git pull --ff-only (follows the main tip; for testing).
 # Exit codes: 0 updated or already current; 2 uncommitted changes (listed, nothing touched);
-# 1 git failed, or the checkout is on another branch.
+# 1 git failed, the checkout is on another branch, the local branch release has diverged from
+# the tag, or (no tag yet) the checkout is on a detached HEAD.
 # The working side has the same logic: reasoning/work-task.sh self-update.
 set -euo pipefail
 HERE="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
@@ -24,7 +25,7 @@ while (($#)); do
       channel="$2"
       shift 2
       ;;
-    -h|--help) sed -n '2,14s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"; exit 0 ;;
+    -h|--help) sed -n '2,15s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"; exit 0 ;;
     *) die "Unknown argument: $1" ;;
   esac
 done
@@ -47,6 +48,9 @@ if [[ "$channel" == release ]]; then
       [[ -z "$branch" || "$branch" == main ]] ||
         die "$REPO is on the branch $branch (not main or release); not updated. Switch to main and retry, or use --channel main."
       if g show-ref --verify --quiet refs/heads/release; then
+        # Check before switching: a diverged release must not become the checked-out branch.
+        g merge-base --is-ancestor refs/heads/release "$tag^{commit}" ||
+          die "the local branch release has diverged from $tag (commits not in the tag) in $REPO; not updated, still on ${branch:-a detached HEAD}. Inspect it with: git -C $REPO log $tag..release"
         g switch --quiet release || die "git switch release failed in $REPO"
       else
         g switch --quiet --no-track -c release "$tag" || die "git switch -c release $tag failed in $REPO"
@@ -57,7 +61,9 @@ if [[ "$channel" == release ]]; then
     ok "release $tag (branch release): $(g log --oneline -1)"
     exit 0
   fi
-  info "no release tag (vX.Y.Z) yet: fast-forwarding the branch ${branch:-?} instead"
+  [[ -n "$branch" ]] ||
+    die "$REPO is on a detached HEAD and there is no release tag (vX.Y.Z) yet; not updated. Use --channel main."
+  info "no release tag (vX.Y.Z) yet: fast-forwarding the branch $branch instead"
 elif [[ "$branch" != main ]]; then
   g switch --quiet main || die "git switch main failed in $REPO"
 fi

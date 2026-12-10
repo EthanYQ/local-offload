@@ -108,7 +108,7 @@ if (Test-Path -LiteralPath (Join-Path $skillLink 'SKILL.md')) {
     else { Add-Result 'skill' 'warn' "this checkout ($repo) is not the installed skill ($skillLink)" "$moveFix" }
 } else {
     $origin = (& git -C $repo remote get-url origin 2>$null)
-    Add-Result 'skill' 'warn' "skill not installed at $skillLink; the bridge runs from $repo" "git clone $(if ($origin) { $origin } else { '<repository URL>' }) '$skillLink', then $moveFix"
+    Add-Result 'skill' 'warn' "skill not installed at $skillLink; the bridge runs from $repo" "git clone $(if ($origin) { $origin } else { '<repository URL>' }) '$skillLink', then pwsh -NoProfile -File '$skillLink\working\run-task.ps1' -Task self-update, then $moveFix"
 }
 
 # ---------------------------------------------------------------- config + bridge
@@ -250,7 +250,7 @@ echo __LOCAL_OFFLOAD_END__
         $skillRev = & $releaseLabel (& $get 'skill')
         $localRev = (& git -C $repo describe --tags --always --match 'v[0-9]*' 2>$null)
         $localRev = if ($localRev) { & $releaseLabel $localRev } else { 'unknown' }
-        if (-not $skillRev) { Add-Result 'reasoning-skill' 'fail' 'not installed at ~/.claude/skills/local-offload' "ssh <reasoningHost> `"git clone $((& git -C $repo remote get-url origin 2>$null)) ~/.claude/skills/local-offload`"" }
+        if (-not $skillRev) { Add-Result 'reasoning-skill' 'fail' 'not installed at ~/.claude/skills/local-offload' "ssh <reasoningHost> `"git clone $((& git -C $repo remote get-url origin 2>$null)) ~/.claude/skills/local-offload && ~/.claude/skills/local-offload/reasoning/self-update.sh`"" }
         else {
             Add-Result 'reasoning-skill' 'ok' "installed at $skillRev"
             # The sides must speak the same protocol (the PROTOCOL file); commits may differ.

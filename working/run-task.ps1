@@ -474,8 +474,15 @@ function Update-SelfCheckout {
                     return 1
                 }
                 & git -C $repo show-ref --verify --quiet refs/heads/release
-                if ($LASTEXITCODE -eq 0) { & git -C $repo switch --quiet release 2>&1 | Out-Host }
-                else { & git -C $repo switch --quiet --no-track -c release $tag 2>&1 | Out-Host }
+                if ($LASTEXITCODE -eq 0) {
+                    # Check before switching: a diverged release must not become the checked-out branch.
+                    & git -C $repo merge-base --is-ancestor refs/heads/release "$tag^{commit}"
+                    if ($LASTEXITCODE -ne 0) {
+                        Write-Host "$repo 的本地分支 release 与 $tag 已分叉（有不在标签里的提交），未更新，仍在 $(if ($branch) { $branch } else { '游离 HEAD' }) 上。查看：git -C $repo log $tag..release"
+                        return 1
+                    }
+                    & git -C $repo switch --quiet release 2>&1 | Out-Host
+                } else { & git -C $repo switch --quiet --no-track -c release $tag 2>&1 | Out-Host }
                 if ($LASTEXITCODE -ne 0) { return 1 }
                 Write-Host "已从 $(if ($branch) { $branch } else { '游离 HEAD' }) 切换到分支 release。"
             }
@@ -484,6 +491,10 @@ function Update-SelfCheckout {
             Write-Host "发布版本：$tag（分支 release）"
             & git -C $repo log --oneline -1 2>&1 | Out-Host
             return 0
+        }
+        if (-not $branch) {
+            Write-Host "$repo 处于游离 HEAD，且还没有发布标签（vX.Y.Z），未更新。请用 -Channel main。"
+            return 1
         }
         Write-Host "还没有发布标签（vX.Y.Z），按当前分支 $branch 快进更新。"
     } elseif ($branch -ne 'main') {

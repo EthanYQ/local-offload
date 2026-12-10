@@ -84,11 +84,12 @@ Describe 'self-update' {
         Get-Head $repos | Should -Be (Get-Commit $repos 'v1.1.0')
 
         Invoke-Git $repos.Src tag -a v1.10.0 -m 'v1.10.0' | Out-Null
-        Invoke-Git $repos.Src push -q origin v1.10.0 | Out-Null
+        Invoke-Git $repos.Src tag v1.11.0-rc1 | Out-Null
+        Invoke-Git $repos.Src push -q origin --tags | Out-Null
         $result = Invoke-SelfUpdate $repos
         $result.ExitCode | Should -Be 0 -Because $result.Output
         Get-Branch $repos | Should -Be 'release'
-        # Version sort: v1.10.0 is newer than v1.1.0.
+        # Version sort (v1.10.0 is newer than v1.1.0); pre-release tags are not releases.
         Get-Head $repos | Should -Be (Get-Commit $repos 'v1.10.0')
     }
 
@@ -113,6 +114,55 @@ Describe 'self-update' {
         $result.ExitCode | Should -Be 0 -Because $result.Output
         Get-Branch $repos | Should -Be 'main'
         Get-Head $repos | Should -Be (Get-Commit $repos 'main')
+    }
+
+    It 'switches to a local release that is only behind and fast-forwards it' {
+        $repos = New-ReleaseRepos
+        (Invoke-SelfUpdate $repos).ExitCode | Should -Be 0
+        Invoke-Git $repos.Install switch -q main | Out-Null
+        Add-ReleaseCommit -Repos $repos -Name 'later'
+        Invoke-Git $repos.Src tag -a v1.2.0 -m 'v1.2.0' | Out-Null
+        Invoke-Git $repos.Src push -q origin main --tags | Out-Null
+        $result = Invoke-SelfUpdate $repos
+        $result.ExitCode | Should -Be 0 -Because $result.Output
+        Get-Branch $repos | Should -Be 'release'
+        Get-Head $repos | Should -Be (Get-Commit $repos 'v1.2.0')
+    }
+
+    It 'does not switch to a diverged local release: exit 1, still on main' {
+        $repos = New-ReleaseRepos
+        Invoke-Git $repos.Install switch -q -c release v1.0.0 | Out-Null
+        Set-Content -LiteralPath (Join-Path $repos.Install 'local.txt') -Value 'local'
+        Invoke-Git $repos.Install add -A | Out-Null
+        Invoke-Git $repos.Install commit -q -m 'local' | Out-Null
+        Invoke-Git $repos.Install switch -q main | Out-Null
+        $before = Get-Head $repos
+        $diverged = Invoke-Git $repos.Install rev-parse release
+        $result = Invoke-SelfUpdate $repos
+        $result.ExitCode | Should -Be 1
+        $result.Output | Should -Match 'release 与 v1\.1\.0 已分叉'
+        Get-Branch $repos | Should -Be 'main'
+        Get-Head $repos | Should -Be $before
+        Invoke-Git $repos.Install rev-parse release | Should -Be $diverged
+    }
+
+    It 'refuses a checkout on another branch' {
+        $repos = New-ReleaseRepos
+        Invoke-Git $repos.Install switch -q -c topic | Out-Null
+        $result = Invoke-SelfUpdate $repos
+        $result.ExitCode | Should -Be 1
+        $result.Output | Should -Match '分支 topic'
+        Get-Branch $repos | Should -Be 'topic'
+    }
+
+    It 'refuses a detached HEAD when there is no release tag yet' {
+        $repos = New-ReleaseRepos -NoTags
+        Invoke-Git $repos.Install switch -q --detach HEAD~1 | Out-Null
+        $before = Get-Head $repos
+        $result = Invoke-SelfUpdate $repos
+        $result.ExitCode | Should -Be 1
+        $result.Output | Should -Match '游离 HEAD.*-Channel main'
+        Get-Head $repos | Should -Be $before
     }
 
     It 'fast-forwards the current branch and says so when the remote has no v* tag yet' {

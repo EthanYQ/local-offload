@@ -20,7 +20,8 @@ The first tagged release. It contains every change listed below it.
 
 - `self-update` fetches the tags and fast-forwards the branch `release` to the newest `vX.Y.Z` tag. The branch is created from the tag if missing; a checkout on `main` is switched to it. Commits on `main` reach an install only once they are tagged.
 - `self-update -Channel main` keeps the previous behaviour (`git pull --ff-only` of `main`), for testing. Before the first tag exists, `self-update` also keeps it and says so.
-- `self-update` refuses a checkout on another branch (exit 1) and no longer needs `config.local.json`.
+- `self-update` exits 1 without changing branches when the checkout is on another branch, when the local branch `release` has commits that are not in the tag, or on a detached HEAD before the first tag. It no longer needs `config.local.json`.
+- Installation: run `self-update` right after `git clone` (the clone is on `main`); the README and deployment steps include it.
 - Both probes show each side's release next to the protocol: the tag (`v1.0.0`), commits past it (`v1.0.0-2-g<sha>`), or a commit marked "no release tag". `__version__` reports this as `REV=`.
 
 ### Upgrade

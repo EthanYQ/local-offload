@@ -39,6 +39,7 @@
 
 ```powershell
 git clone git@github.com:EthanYQ/local-offload.git $env:USERPROFILE\.claude\skills\local-offload
+pwsh -NoProfile -File $env:USERPROFILE\.claude\skills\local-offload\working\run-task.ps1 -Task self-update   # 切换到最新的发布版本
 ```
 
 在工作端的 Claude Code 中输入：**“用 local-offload skill 部署桥接”**。部署按 [references/deploy-working.md](references/deploy-working.md) 分阶段进行：先探测两台机器，一次性询问所需信息和安装许可，然后：
@@ -74,6 +75,7 @@ pwsh -NoProfile -File .\working\handoff.ps1 -Format args            # 输出 set
 
 ```bash
 git clone git@github.com:EthanYQ/local-offload.git ~/.claude/skills/local-offload
+~/.claude/skills/local-offload/reasoning/self-update.sh   # 切换到最新的发布版本
 cd ~/.claude/skills/local-offload
 reasoning/setup-ssh-alias.sh <handoff.ps1 -Format args 输出的参数>
 reasoning/setup-claude.sh    # 全局安装 chrome-devtools-mcp（不下载浏览器）并注册到 Claude Code，安装 hook；然后重启 Claude Code
@@ -148,7 +150,8 @@ reasoning/work-task.sh self-update                         # 工作端副本
 - 两端都更新到最新的发布版本：取回标签，把分支 `release` 快进到最新的 `vX.Y.Z` 标签。分支不存在时从标签创建；副本在 `main` 上时切换到 `release`。
 - `main` 上尚未打标签的提交不会进入安装。
 - 还没有发布标签时，按分支 `main` 快进（`git pull --ff-only`），并给出提示。
-- 有未提交的改动时拒绝执行，退出 2。副本在其他分支上时不更新，退出 1。
+- 有未提交的改动时拒绝执行，退出 2。
+- 以下情况不更新、不切换分支，退出 1：副本在其他分支上；本地分支 `release` 含有不在标签中的提交（已分叉）；还没有发布标签时副本处于游离 HEAD。
 - 跟踪 `main` 的最新提交（用于测试）：推理端 `self-update.sh --channel main`，工作端 `work-task.sh self-update -Channel main`。
 - 没有 `self-update.sh` 的旧安装，先在推理端运行一次 `git -C ~/.claude/skills/local-offload pull --ff-only`。
 
@@ -161,6 +164,7 @@ reasoning/work-task.sh self-update                         # 工作端副本
 ```powershell
 $skill = "$env:USERPROFILE\.claude\skills\local-offload"
 git clone <仓库地址> $skill                                          # 已安装则跳过
+pwsh -NoProfile -File $skill\working\run-task.ps1 -Task self-update   # 切换到最新的发布版本
 Copy-Item <旧副本>\working\config.local.json $skill\working\
 <旧副本>\working\stop-bridge.cmd                                     # 停止隧道、扩展隧道，暂停同步
 pwsh -NoProfile -File $skill\working\run-task.ps1 -Task host-repair   # 计划任务和桌面快捷方式（启动、停止）指向新副本

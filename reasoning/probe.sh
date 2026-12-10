@@ -45,7 +45,7 @@ if [[ -f "$SKILL_DIR/SKILL.md" ]]; then
     add skill info "running from $REPO; the installed copy is $SKILL_DIR at $(release_of "$SKILL_DIR")"
   fi
 else
-  add skill fail "not installed at $SKILL_DIR" "git clone <repo-url> $SKILL_DIR"
+  add skill fail "not installed at $SKILL_DIR" "git clone <repo-url> $SKILL_DIR && $SKILL_DIR/reasoning/self-update.sh"
 fi
 
 missing=()
@@ -148,7 +148,7 @@ PS
     case "$(sed -n 's/^SKILL_SAME=//p' <<<"$out" | head -1)" in
       True) add working-skill ok "the bridge runs from the installed skill $skill_home" ;;
       False) add working-skill warn "the bridge runs from $checkout, not from the installed skill $skill_home" "on the working side: README 'Moving the working-side checkout'" ;;
-      missing) add working-skill warn "skill not installed at $skill_home on the working side; the bridge runs from $checkout" "on the working side: git clone <repo-url> into it, then README 'Moving the working-side checkout'" ;;
+      missing) add working-skill warn "skill not installed at $skill_home on the working side; the bridge runs from $checkout" "on the working side: git clone <repo-url> into it, run-task.ps1 -Task self-update there, then README 'Moving the working-side checkout'" ;;
     esac
     # The project's pairing, and a .git left in its working-side folder (git lives only here).
     if [[ -n "$PROJECT_DIR" ]]; then

@@ -90,6 +90,35 @@ commit_of() { git -C "$SRC" rev-parse "$1^{commit}"; }
   [ "$(head_of)" = "$(commit_of main)" ]
 }
 
+@test "a local release that is only behind is switched to and fast-forwarded" {
+  update
+  git -C "$INSTALL" switch -q main
+  add_commit later
+  git -C "$SRC" tag -a v1.2.0 -m v1.2.0
+  git -C "$SRC" push -q origin main --tags
+  update
+  [ "$status" -eq 0 ]
+  [ "$(branch_of)" = release ]
+  [ "$(head_of)" = "$(commit_of v1.2.0)" ]
+}
+
+@test "a diverged local release is not switched to: exit 1, still on main" {
+  git -C "$INSTALL" branch release v1.0.0
+  git -C "$INSTALL" switch -q release
+  echo local >"$INSTALL/local.txt"
+  git -C "$INSTALL" add -A
+  git -C "$INSTALL" commit -q -m local
+  git -C "$INSTALL" switch -q main
+  before="$(head_of)"
+  diverged="$(git -C "$INSTALL" rev-parse release)"
+  update
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"release has diverged from v1.1.0"* ]]
+  [ "$(branch_of)" = main ]
+  [ "$(head_of)" = "$before" ]
+  [ "$(git -C "$INSTALL" rev-parse release)" = "$diverged" ]
+}
+
 @test "refuses a checkout on another branch" {
   git -C "$INSTALL" switch -q -c topic
   update
@@ -112,4 +141,15 @@ commit_of() { git -C "$SRC" rev-parse "$1^{commit}"; }
   [[ "$output" == *"no release tag"* ]]
   [ "$(branch_of)" = main ]
   [ "$(head_of)" = "$(commit_of main)" ]
+}
+
+@test "refuses a detached HEAD when there is no release tag yet" {
+  rm -rf "$ORIGIN" "$SRC" "$INSTALL"
+  NO_TAGS=1 setup
+  git -C "$INSTALL" switch -q --detach HEAD~1
+  before="$(head_of)"
+  update
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"detached HEAD"*"--channel main"* ]]
+  [ "$(head_of)" = "$before" ]
 }

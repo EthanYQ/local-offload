@@ -91,6 +91,54 @@ Describe 'project-prepare' {
         @(Get-ChildItem -LiteralPath $path -Force).Count | Should -Be 0
     }
 
+    It 'with -CopyFromB64 copies node_modules and dist into a new folder and leaves the source as it is' {
+        $source = Join-Path $script:Root '源 检出'
+        foreach ($file in 'index.html', '.git\HEAD', 'node_modules\pkg\index.js', 'dist\app.js',
+            'packages\ui\node_modules\dep\x.js', 'packages\ui\src\a.ts', '.git\dist\no.txt') {
+            $full = Join-Path $source $file
+            New-Item -ItemType Directory -Path (Split-Path -Parent $full) -Force | Out-Null
+            Set-Content -LiteralPath $full -Value $file
+        }
+        $before = @(Get-ChildItem -LiteralPath $source -Recurse -Force -File).Count
+        $path = Join-Path $script:Root '源 检出-mirror'
+        $result = Invoke-RunTask -Task project-prepare -ConfigPath $script:Config -WorkingPathB64 (ConvertTo-Base64Url $path) -ReasoningPathB64 $script:NewReasoning -CopyFromB64 (ConvertTo-Base64Url $source)
+        $result.ExitCode | Should -Be 0 -Because $result.Output
+        $result.Kv['PREPARED'] | Should -Be $path
+        $result.Kv['MOVED_TO'] | Should -BeExactly ''
+        $result.Kv['COPY_WARNING'] | Should -BeExactly ''
+        @($result.Kv['COPIED'] -split ';' | Sort-Object) | Should -Be @('dist', 'node_modules', 'packages\ui\node_modules')
+        Get-Content -LiteralPath (Join-Path $path 'node_modules\pkg\index.js') | Should -Be 'node_modules\pkg\index.js'
+        Get-Content -LiteralPath (Join-Path $path 'packages\ui\node_modules\dep\x.js') | Should -Be 'packages\ui\node_modules\dep\x.js'
+        Test-Path -LiteralPath (Join-Path $path 'dist\app.js') | Should -BeTrue
+        # Only those folders: sources come from the first sync, .git never.
+        Test-Path -LiteralPath (Join-Path $path 'index.html') | Should -BeFalse
+        Test-Path -LiteralPath (Join-Path $path 'packages\ui\src') | Should -BeFalse
+        Test-Path -LiteralPath (Join-Path $path '.git') | Should -BeFalse
+        @(Get-ChildItem -LiteralPath $source -Recurse -Force -File).Count | Should -Be $before
+        @(Get-Backups $source).Count | Should -Be 0
+    }
+
+    It 'with -CopyFromB64 refuses a non-empty target, a missing source and overlapping folders, moving nothing' {
+        $source = Join-Path $script:Root '源 二'
+        New-Item -ItemType Directory -Path (Join-Path $source 'node_modules') -Force | Out-Null
+        $full = Join-Path $script:Root '满 目标'
+        New-Item -ItemType Directory -Path $full -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $full 'keep.txt') -Value 'keep'
+        $cases = @(
+            @{ Target = $full; Source = $source },
+            @{ Target = (Join-Path $script:Root '新 目标'); Source = (Join-Path $script:Root '没有 这个') },
+            @{ Target = (Join-Path $source 'mirror'); Source = $source }
+        )
+        foreach ($case in $cases) {
+            $result = Invoke-RunTask -Task project-prepare -ConfigPath $script:Config -WorkingPathB64 (ConvertTo-Base64Url $case.Target) -ReasoningPathB64 $script:NewReasoning -CopyFromB64 (ConvertTo-Base64Url $case.Source)
+            $result.ExitCode | Should -Be 2 -Because $result.Output
+            $result.Kv['REFUSED'] | Should -Not -BeNullOrEmpty
+        }
+        Get-Content -LiteralPath (Join-Path $full 'keep.txt') | Should -Be 'keep'
+        @(Get-Backups $full).Count | Should -Be 0
+        Test-Path -LiteralPath (Join-Path $source 'mirror') | Should -BeFalse
+    }
+
     It 'refuses a path that is a file' {
         $path = Join-Path $script:Root '一个 文件.txt'
         Set-Content -LiteralPath $path -Value 'x'

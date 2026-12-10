@@ -7,6 +7,19 @@ side** is the host where Claude Code runs (Linux).
 Entries from v1.0.0 on are headed by the release tag: `## vX.Y.Z — <date>`. A protocol change
 (`PROTOCOL`) raises the minor version while at 1.x and is named in its entry.
 
+## Unreleased
+
+Protocol version 4: the next release is v1.1.0.
+
+### Added
+
+- `pair.sh --copy` pairs with a new working-side folder `<workingDevRoot>\<name>-mirror` (or `--with '<path>'`) and leaves the existing checkout of the same name as it is, `.git` included. The new folder gets that checkout's `node_modules` and `dist` folders (copied with `robocopy`; Mutagen never syncs them, so no fresh `npm install` is needed); the first sync fills the rest from the reasoning side. `--copy-from '<path>'` copies from another checkout. `pair.sh --status` offers it first when it exits 10.
+- `project-prepare -CopyFromB64 <checkout>` on the working side does that copy. It never moves anything: the target must be missing or empty.
+
+### Upgrading
+
+Update both sides (`self-update` on the working side, `reasoning/self-update.sh` here): `probe.sh` fails the `protocol` check until both run protocol 4.
+
 ## v1.0.0 — 2026-12-10
 
 The first tagged release. It contains every change listed below it.

@@ -24,6 +24,8 @@ printf '%s\n' "$*" >>"$WORK_LOG"
 [[ "${1:-}" == --project ]] && shift 2
 task="$1"
 [[ "$task" == sync-create && " $* " == *" two-way-safe "* ]] && task=sync-create-safe
+# A lookup of an explicit folder reads project-lookup-with.* when that exists.
+[[ "$task" == project-lookup && " $* " == *" -WorkingPathB64 "* && -f "$FAKE_DIR/project-lookup-with.out" ]] && task=project-lookup-with
 [[ -f "$FAKE_DIR/$task.out" ]] && cat "$FAKE_DIR/$task.out"
 exit "$(cat "$FAKE_DIR/$task.exit" 2>/dev/null || echo 0)"
 WORK
@@ -73,14 +75,14 @@ prepare_moved() {
   [[ "$output" == *"--project my-app project-detach-git"* ]]
 }
 
-@test "--status: a non-empty folder of the same name gives exit 10 and says it is moved aside" {
+@test "--status: a non-empty folder of the same name gives exit 10 and offers --copy and --with" {
   lookup_not_empty
   cd "$PROJECT"
   run "$PAIR" --status
   [ "$status" -eq 10 ]
   [[ "$output" == *"git repository"*"uncommitted changes"* ]]
-  [[ "$output" == *"backup folder"* ]]
   [[ "$output" == *"local-offload-bak-"* ]]
+  [[ "$output" == *"pair.sh --copy"*"D:\\dev\\my-app-mirror"* ]]
 }
 
 @test "--status: no such folder, or an empty one, gives exit 11" {
@@ -338,4 +340,89 @@ prepare_moved() {
   prepare_moved
   run "$PAIR" --with 'D:\dev\my-app'
   [ "$status" -eq 0 ]
+}
+
+# ---------------------------------------------------------------- --copy
+
+# The lookup of the new folder: free and missing.
+lookup_mirror() {
+  answer project-lookup-with $'PAIRED=\r\nNAME_TAKEN=0\r\nCANDIDATE=D:\\dev\\my-app-mirror\r\nUSED_BY=\r\nEXISTS=0\r\nEMPTY=0\r'
+}
+
+@test "--copy pairs with <name>-mirror and copies from the folder of the same name" {
+  lookup_not_empty
+  lookup_mirror
+  answer project-prepare $'COPIED_FROM=D:\\dev\\my-app\r\nCOPIED=node_modules;dist\r\nCOPY_WARNING=\r\nPREPARED=D:\\dev\\my-app-mirror\r\nMOVED_TO=\r'
+  echo '{}' >"$PROJECT/package.json"
+  cd "$PROJECT"
+  run "$PAIR" --copy
+  [ "$status" -eq 0 ]
+  [ "$(tasks_called | tr '\n' ' ')" = "project-lookup project-lookup project-prepare project-add sync-create sync-create " ]
+  grep -qx "project-prepare -WorkingPathB64 $(b64url_of 'D:\dev\my-app-mirror') -ReasoningPathB64 $(b64url_of "$PROJECT") -CopyFromB64 $(b64url_of 'D:\dev\my-app')" "$WORK_LOG"
+  grep -q "^project-add -Project my-app -WorkingPathB64 $(b64url_of 'D:\dev\my-app-mirror') " "$WORK_LOG"
+  [[ "$output" == *"D:\\dev\\my-app is unchanged"* ]]
+  [[ "$output" == *"copied from D:\\dev\\my-app: node_modules, dist"* ]]
+  [[ "$output" == *"node_modules came with the copy"* ]]
+  [[ "$output" != *"moved"* ]]
+}
+
+@test "--copy-from with --with uses both paths" {
+  lookup_not_empty
+  answer project-lookup-with $'PAIRED=\r\nNAME_TAKEN=0\r\nCANDIDATE=E:\\build\\app\r\nUSED_BY=\r\nEXISTS=0\r'
+  answer project-prepare $'COPIED=\r\nCOPY_WARNING=\r\nPREPARED=E:\\build\\app\r\nMOVED_TO=\r'
+  cd "$PROJECT"
+  run "$PAIR" --copy-from 'D:\src\app' --with 'E:\build\app'
+  [ "$status" -eq 0 ]
+  grep -qx "project-prepare -WorkingPathB64 $(b64url_of 'E:\build\app') -ReasoningPathB64 $(b64url_of "$PROJECT") -CopyFromB64 $(b64url_of 'D:\src\app')" "$WORK_LOG"
+  [[ "$output" == *"no node_modules or dist folder to copy"* ]]
+}
+
+@test "--copy with a partial copy warns and suggests npm install" {
+  lookup_not_empty
+  lookup_mirror
+  answer project-prepare $'COPIED=dist\r\nCOPY_WARNING=node_modules (robocopy 8)\r\nPREPARED=D:\\dev\\my-app-mirror\r\nMOVED_TO=\r'
+  echo '{}' >"$PROJECT/package.json"
+  cd "$PROJECT"
+  run "$PAIR" --copy
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"[WARN] copied only in part: node_modules (robocopy 8)"* ]]
+  [[ "$output" == *"node_modules is not synced"*"npm install"* ]]
+}
+
+@test "--copy when the folder of the same name is missing exits 1 before prepare" {
+  answer project-lookup $'PAIRED=\r\nCANDIDATE=D:\\dev\\my-app\r\nEXISTS=0\r\nEMPTY=0\r'
+  cd "$PROJECT"
+  run "$PAIR" --copy
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"nothing to copy"* ]]
+  [ "$(grep -c project-prepare "$WORK_LOG")" -eq 0 ]
+}
+
+@test "--copy refused by prepare (the new folder holds files) exits 2" {
+  lookup_not_empty
+  lookup_mirror
+  answer project-prepare $'REFUSED=D:\\dev\\my-app-mirror is not empty\r' 2
+  cd "$PROJECT"
+  run "$PAIR" --copy
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"not empty"* ]]
+  [ "$(grep -c project-add "$WORK_LOG")" -eq 0 ]
+}
+
+@test "--copy with --status or --clone is an error" {
+  cd "$PROJECT"
+  run "$PAIR" --copy --status
+  [ "$status" -eq 1 ]
+  run "$PAIR" --clone --copy
+  [ "$status" -eq 1 ]
+  [ -z "$(tasks_called)" ]
+}
+
+@test "--copy on a paired project does nothing" {
+  answer project-lookup $'PAIRED=my-app\r\nPAIRED_REASONING=/x\r\nPAIRED_WORKING=D:\\dev\\my-app-mirror\r\nPAIRED_HAS_GIT=0\r'
+  cd "$PROJECT"
+  run "$PAIR" --copy
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"nothing to do"* ]]
+  [ "$(grep -c project-prepare "$WORK_LOG")" -eq 0 ]
 }

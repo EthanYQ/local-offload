@@ -69,7 +69,22 @@ exit 10 is the user's decision, exit 11 is a pairing the agent announces and run
    folder is stopped first. Nothing is deleted: tell the user where the old files went.
 2. `project-add` registers the pair in `config.local.json`.
 3. First sync (below), then the session runs as `two-way-resolved`.
-4. The `npm install` hint, when the project has a `package.json`.
+4. The `npm install` hint, when the project has a `package.json` (with `--copy`, only when
+   no `node_modules` was copied).
+
+### Pairing with a copy (`--copy`)
+
+For a working-side checkout the user keeps using (its own `.git`, its own `node_modules`):
+`pair.sh --copy` pairs with a new folder `<workingDevRoot>\<name>-mirror` (or `--with
+'<path>'`); `--copy-from '<path>'` names another checkout to copy from. Nothing is moved:
+the new folder must be missing or empty (`REFUSED=` otherwise). `project-prepare
+-CopyFromB64` creates it and copies the checkout's `node_modules` and `dist` folders (at any
+depth, never inside `.git`) to the same places with `robocopy`; links (pnpm, workspaces) stay
+links and still point where the originals point. It prints `COPIED=` (the folders, `;`
+between them) and `COPY_WARNING=` (folders copied only in part; pairing goes on and
+`pair.sh` suggests `npm install`). Everything else, the sources included, comes from this
+side in the first sync, so a stale checkout never syncs files back here. The checkout
+itself is read only: it stays a normal git repository.
 
 Exit codes: 0 paired; 2 refused (the folder is a file, overlaps a paired project's folder,
 this reasoning-side folder is already paired, or the name is taken); 13 first-sync

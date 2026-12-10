@@ -91,7 +91,7 @@ run `~/.claude/skills/local-offload/reasoning/pair.sh --status` there before the
 | Exit | Meaning | Do this |
 | --- | --- | --- |
 | 0 | paired | carry on |
-| 10 | not paired; the working side has a non-empty folder of the same name | show the user what `--status` printed (a git repository? uncommitted changes?) and ask: pair with it (`pair.sh --with '<path>'`; its contents move to the backup folder `<path>.local-offload-bak-<yyyyMMdd-HHmmss>` and the first sync fills it from here), pair with another folder (`pair.sh --with '<other path>'`), or leave this project unpaired (no offloaded checks then) |
+| 10 | not paired; the working side has a non-empty folder of the same name | show the user what `--status` printed (a git repository? uncommitted changes?) and ask: pair with a copy (`pair.sh --copy`: a new folder `<path>-mirror` gets that folder's `node_modules` and `dist`, the first sync fills the rest from here, and the original stays as it is, `.git` included), pair with it (`pair.sh --with '<path>'`; its contents move to the backup folder `<path>.local-offload-bak-<yyyyMMdd-HHmmss>` and the first sync fills it from here), pair with another folder (`pair.sh --with '<other path>'`), or leave this project unpaired (no offloaded checks then) |
 | 11 | not paired; no such folder, or it is empty | tell the user you are pairing the project with the printed path, then `pair.sh --clone` |
 
 Pairing also exits 13 (the first sync found files that differ on both sides: ask which copy

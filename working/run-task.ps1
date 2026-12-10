@@ -30,7 +30,9 @@
       project-prepare -WorkingPathB64 -ReasoningPathB64：为配对准备一个空的工作端目录。不存在则创建；
                       不为空则整个移到同级的 <目录>.local-offload-bak-<时间>（MOVED_TO=）再建空目录。
                       先停止在该目录运行的 dev-start 进程。是文件或已属于某个项目时 REFUSED=，退出 2；
-                      移动失败（文件被占用）时 ERROR=，退出 1，什么也没有移动
+                      移动失败（文件被占用）时 ERROR=，退出 1，什么也没有移动。
+                      加 -CopyFromB64 <现有检出>：目标须不存在或为空（不移动任何东西），再把该检出里的
+                      node_modules、dist 目录复制进来（COPIED=，失败时 COPY_WARNING=）；该检出本身不变
       project-detach-git -Project <name>：把项目工作端目录里的 .git（目录，或 worktree 的 .git 文件）
                       移到 %USERPROFILE%\.local-offload\git-backups\<name>-<时间>\.git（MOVED_TO=）
       project-add     -Project <name> -WorkingPathB64 -ReasoningPathB64：登记到 config.local.json
@@ -92,6 +94,9 @@ param(
     [ValidatePattern('^[A-Za-z0-9._-]*$')][string]$Project = '',
     [ValidatePattern('^[A-Za-z0-9_-]*$')][string]$ReasoningPathB64 = '',
     [ValidatePattern('^[A-Za-z0-9_-]*$')][string]$WorkingPathB64 = '',
+    # project-prepare: an existing checkout whose node_modules and dist folders are copied
+    # into the new folder (Mutagen never syncs those). The checkout itself is not changed.
+    [ValidatePattern('^[A-Za-z0-9_-]*$')][string]$CopyFromB64 = '',
     [ValidateSet('two-way-resolved', 'two-way-safe')][string]$SyncMode = 'two-way-resolved',
     # ext-start / ext-stop
     [ValidatePattern('^[A-Za-z0-9._-]*$')][string]$Extension = '',
@@ -809,6 +814,15 @@ function Invoke-ProjectPrepare {
     if (-not $refused -and $pairedHere) {
         $refused = "推理端目录 $reasoningPath 已属于项目 $($pairedHere.name)（工作端目录 $($pairedHere.workingPath)）"
     }
+    $source = ''
+    if (-not $refused -and $CopyFromB64) {
+        $source = Get-FullWorkingPath (Get-ArgumentPath $CopyFromB64 '-CopyFromB64')
+        if (-not (Test-Path -LiteralPath $source -PathType Container)) { $refused = "要复制的目录 $source 不存在" }
+        elseif (Test-PathOverlap $path $source) { $refused = "$path 与要复制的目录 $source 重叠" }
+        elseif ((Test-Path -LiteralPath $path -PathType Container) -and (Get-ChildItem -LiteralPath $path -Force | Select-Object -First 1)) {
+            $refused = "$path 不为空；复制方式只用新的或空的目录（不移动任何东西）"
+        }
+    }
     if ($refused) { Write-Host "REFUSED=$refused"; return 2 }
 
     $movedTo = ''
@@ -834,9 +848,43 @@ function Invoke-ProjectPrepare {
         Write-Host "ERROR=cannot create ${path}: $($_.Exception.Message)$where"
         return 1
     }
+    if ($source) { Copy-UnsyncedFolders -Source $source -Destination $path }
     Write-Host "PREPARED=$path"
     Write-Host "MOVED_TO=$movedTo"
     return 0
+}
+
+# Copies every node_modules and dist folder of an existing checkout to the same place in a new
+# folder: the folders Mutagen never syncs, so the copy builds without a fresh install. .git is
+# skipped (git lives on the reasoning side). Links (junctions, symlinks: pnpm, workspaces) are
+# copied as links, so they point where the originals point. Never fails the pairing: a copy
+# that stopped short prints COPY_WARNING= and the reasoning side suggests an install.
+function Copy-UnsyncedFolders {
+    param([string]$Source, [string]$Destination)
+    $copied = New-Object System.Collections.Generic.List[string]
+    $warnings = New-Object System.Collections.Generic.List[string]
+    $pending = New-Object System.Collections.Generic.Queue[string]
+    $pending.Enqueue($Source)
+    while ($pending.Count) {
+        $folder = $pending.Dequeue()
+        foreach ($child in @(Get-ChildItem -LiteralPath $folder -Directory -Force -ErrorAction SilentlyContinue)) {
+            if ($child.Name -ieq '.git') { continue }
+            if ($child.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
+            if ($child.Name -ieq 'node_modules' -or $child.Name -ieq 'dist') {
+                $relative = $child.FullName.Substring($Source.Length).TrimStart('\')
+                $target = Join-Path $Destination $relative
+                Write-Host "[local-offload] 复制 $relative ..."
+                & robocopy.exe $child.FullName $target /E /SJ /SL /COPY:DAT /DCOPY:DAT /R:1 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null
+                if ($LASTEXITCODE -ge 8) { $warnings.Add("$relative (robocopy $LASTEXITCODE)") } else { $copied.Add($relative) }
+                continue
+            }
+            $pending.Enqueue($child.FullName)
+        }
+    }
+    $global:LASTEXITCODE = 0
+    Write-Host "COPIED_FROM=$Source"
+    Write-Host "COPIED=$($copied -join ';')"
+    Write-Host "COPY_WARNING=$($warnings -join ';')"
 }
 
 # Number of files and their total size under a folder (or of one file).

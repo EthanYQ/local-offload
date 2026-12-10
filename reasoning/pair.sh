@@ -5,15 +5,21 @@
 # See references/projects.md.
 #
 #   pair.sh --status              exit 0 paired; 10 a non-empty folder of the same name exists
-#                                 under the working side's dev folder (pairing moves it aside
-#                                 to a backup folder: ask the user first); 11 there is none,
+#                                 under the working side's dev folder (ask the user: --copy
+#                                 leaves it alone, --with moves it aside); 11 there is none,
 #                                 or it is empty (pair.sh --clone creates it)
 #   pair.sh --clone               pair with <workingDevRoot>\<name>
 #   pair.sh --with '<path>'       pair with that working-side folder
+#   pair.sh --copy                pair with a new folder <workingDevRoot>\<name>-mirror (or
+#                                 --with '<path>'), filled from this side, plus the node_modules
+#                                 and dist folders copied from <workingDevRoot>\<name>, which
+#                                 stays as it is (its .git included)
+#   --copy-from '<path>'          like --copy, from that working-side checkout
 #   --name <name>                 project name (default: the folder name)
 #
-# Pairing moves the working-side folder's old contents, if any, to
-# <path>.local-offload-bak-<yyyyMMdd-HHmmss> and fills the empty folder from this side.
+# --with and --clone move the working-side folder's old contents, if any, to
+# <path>.local-offload-bak-<yyyyMMdd-HHmmss> and fill the empty folder from this side.
+# --copy moves nothing: the new folder must be missing or empty.
 # Exit codes: 0 paired; 10, 11 see --status; 13 the first sync found conflicts (listed;
 # the session stays in two-way-safe mode); 2 refused (folder overlaps another project,
 # name taken, this folder paired elsewhere...); 1 error.
@@ -25,12 +31,14 @@ require_env WORK_ALIAS WORK_PWSH WORK_RUN_TASK
 WORK="${LOCAL_OFFLOAD_WORK_TASK:-$HERE/work-task.sh}"  # tests point this at a fake
 
 usage() { sed -n '2,20s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"; }
-MODE="" WITH="" NAME=""
+MODE="" WITH="" NAME="" COPY=0 COPY_FROM=""
 while (($#)); do
   case "$1" in
     --status) MODE=status; shift ;;
     --clone) MODE=clone; shift ;;
     --with) (($# >= 2)) || die "--with takes a working-side path."; MODE=with WITH="$2"; shift 2 ;;
+    --copy) COPY=1; shift ;;
+    --copy-from) (($# >= 2)) || die "--copy-from takes a working-side path."; COPY=1 COPY_FROM="$2"; shift 2 ;;
     --keep)
       err "--keep is gone: the working-side folder is moved aside to a backup instead (see references/projects.md)"
       exit 2 ;;
@@ -39,6 +47,10 @@ while (($#)); do
     *) die "Unknown argument: $1 (see --help)" ;;
   esac
 done
+if ((COPY)); then
+  [[ "$MODE" != status && "$MODE" != clone ]] || die "--copy pairs with a new folder: use it without --status or --clone."
+  MODE=copy
+fi
 [[ -n "$MODE" ]] || { usage; exit 2; }
 
 DIR="$(caller_project_dir)"
@@ -121,12 +133,16 @@ describe_candidate() {
 
 # ---------------------------------------------------------------- pairing
 pair_with() {
-  local target="$1" w64 code out
+  local target="$1" source="${2:-}" w64 code out deps_copied=0
   w64="$(b64url "$target")"
 
-  # 1. An empty folder on the working side; old contents move to a backup folder.
+  # 1. An empty folder on the working side; old contents move to a backup folder. With a
+  # source (--copy), the folder must be new or empty, and the source's node_modules and dist
+  # are copied into it.
+  local prepare=(project-prepare -WorkingPathB64 "$w64" -ReasoningPathB64 "$R64")
+  [[ -n "$source" ]] && prepare+=(-CopyFromB64 "$(b64url "$source")")
   code=0
-  work_kv project-prepare -WorkingPathB64 "$w64" -ReasoningPathB64 "$R64" || code=$?
+  work_kv "${prepare[@]}" || code=$?
   if ((code == 2)) || [[ -n "${KV[REFUSED]:-}" ]]; then
     err "refused: ${KV[REFUSED]:-project-prepare exit $code}"
     exit 2
@@ -139,7 +155,22 @@ pair_with() {
   if [[ -n "${KV[MOVED_TO]:-}" ]]; then
     ok "moved the folder's old contents to ${KV[MOVED_TO]:-} (nothing deleted)"
   fi
-  ok "prepared $target (empty; the first sync fills it from this side)"
+  if [[ -n "$source" ]]; then
+    ok "prepared $target; $source is unchanged"
+    if [[ -n "${KV[COPIED]:-}" ]]; then
+      ok "copied from $source: ${KV[COPIED]//;/, }"
+      [[ "${KV[COPIED]}" == *node_modules* ]] && deps_copied=1
+    else
+      info "$source has no node_modules or dist folder to copy"
+    fi
+    if [[ -n "${KV[COPY_WARNING]:-}" ]]; then
+      warn "copied only in part: ${KV[COPY_WARNING]//;/, }"
+      deps_copied=0
+    fi
+    ok "the first sync fills the rest from this side"
+  else
+    ok "prepared $target (empty; the first sync fills it from this side)"
+  fi
 
   # 2. Register.
   work_kv project-add -Project "$NAME" -WorkingPathB64 "$w64" -ReasoningPathB64 "$R64" \
@@ -168,7 +199,10 @@ pair_with() {
   ok "Mutagen session watching (two-way-resolved: the working side wins later conflicts)"
 
   # 5. Dependencies.
-  if [[ -f "$DIR/package.json" ]]; then
+  if ((deps_copied)); then
+    info "node_modules came with the copy. If a build cannot find a package (links from pnpm or"
+    info "workspaces still point into $source), run: $WORK --project $NAME --cmd 'npm install'"
+  elif [[ -f "$DIR/package.json" ]]; then
     info "next: dependencies on the working side (node_modules is not synced):"
     info "  $WORK --project $NAME --cmd 'npm install'"
   fi
@@ -176,6 +210,20 @@ pair_with() {
 }
 
 # ---------------------------------------------------------------- main
+SOURCE=""
+if [[ "$MODE" == copy ]]; then
+  # The checkout to copy from: --copy-from, else the folder of the same name.
+  lookup ""
+  if [[ -z "${KV[PAIRED]:-}" ]]; then
+    SOURCE="${COPY_FROM:-${KV[CANDIDATE]:-}}"
+    [[ -n "$SOURCE" ]] || die "no working-side dev folder configured: pass --copy-from '<working-side path>'."
+    if [[ -z "$COPY_FROM" && ( "${KV[EXISTS]:-}" != 1 || "${KV[EMPTY]:-}" == 1 ) ]]; then
+      die "$SOURCE is missing or empty: nothing to copy. Use pair.sh --clone."
+    fi
+    SOURCE="${SOURCE%\\}"
+    WITH="${WITH:-$SOURCE-mirror}"
+  fi
+fi
 lookup "$WITH"
 if [[ -n "${KV[PAIRED]:-}" ]]; then
   refresh_paired_cache
@@ -202,10 +250,12 @@ if [[ "$MODE" == status ]]; then
   ((taken == 0)) && warn "the name $NAME is taken by another project: pass --name"
   ((taken == 2)) && warn "could not list the paired projects to check the name $NAME"
   if [[ "${KV[EXISTS]:-}" == 1 && "${KV[EMPTY]:-}" != 1 ]]; then
-    warn "not paired; a working-side folder of the same name holds files."
-    info "pairing moves it aside to a backup folder ($TARGET.local-offload-bak-<yyyyMMdd-HHmmss>)"
-    info "and fills an empty one from this side. Ask the user: pair with it (pair.sh --with '$TARGET'),"
-    info "pair with another folder (pair.sh --with '<path>'), or leave it."
+    warn "not paired; a working-side folder of the same name holds files. Ask the user:"
+    info "  pair.sh --copy: pair with a new folder $TARGET-mirror, with node_modules and dist"
+    info "    copied from $TARGET, which stays as it is (its .git too)"
+    info "  pair.sh --with '$TARGET': pair with that folder; its contents move to"
+    info "    $TARGET.local-offload-bak-<yyyyMMdd-HHmmss> and the first sync refills it"
+    info "  pair.sh --with '<path>': another folder; or leave the project unpaired"
     exit 10
   fi
   warn "not paired; pair.sh --clone creates and fills $TARGET"
@@ -217,4 +267,4 @@ fi
 taken=0; name_taken || taken=$?
 ((taken != 0)) || { err "the name $NAME is taken by another project: pass --name <name>."; exit 2; }
 ((taken != 2)) || die "could not list the paired projects on the working side to check the name $NAME."
-pair_with "$TARGET"
+pair_with "$TARGET" "$SOURCE"

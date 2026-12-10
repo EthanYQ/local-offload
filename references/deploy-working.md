@@ -167,13 +167,15 @@ bridge starts, rather than after a task fails, and record the product in the mac
 ## 5. Bridge
 
 ```bash
-pwsh -NoProfile -File "$SKILL/working/start-bridge.ps1" -WithChrome
+pwsh -NoProfile -File "$SKILL/working/start-bridge.ps1"
+pwsh -NoProfile -File "$SKILL/working/run-task.ps1" -Task chrome-start
 pwsh -NoProfile -File "$SKILL/working/run-task.ps1" -Task chrome-gpu
 ```
 
 `start-bridge` creates or resumes one Mutagen session per configured project (none yet is
-fine: projects are paired later), starts the reverse tunnel and wakes the GPU Chrome; it is
-safe to re-run. `chrome-gpu` must print `GPU : hardware`
+fine: projects are paired later) and starts the reverse tunnel; it is safe to re-run. Day to
+day the reasoning side starts the debug Chrome on demand; here `chrome-start` starts it so
+that `chrome-gpu` can check the GPU now. `chrome-gpu` must print `GPU : hardware`
 (exit 0); exit 2 means SwiftShader: the user must be at an unlocked desktop session.
 Tunnel errors are in `$SKILL/working/ssh-tunnel.err.log`; a `remote port forwarding failed`
 there means something else still holds 2222/9222 on the reasoning side. Before each start,

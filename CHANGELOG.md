@@ -17,6 +17,10 @@ Protocol 4: `run-task.ps1` has the new parameters `-TimeoutSec` and `-WatchCalle
 - `project-prepare -CopyFromB64 <checkout>` on the working side does that copy. It never moves anything: the target must be missing or empty.
 - `work-task.sh --timeout <seconds>`: stops the run and every process it started after that many seconds and exits 124. Without it there is no time limit.
 
+### Changed
+
+- The setup steps, the `setup-host.ps1` "next step" line and the README no longer tell you to run `start-bridge.ps1 -WithChrome`. The reasoning side starts the debug Chrome on demand. `-WithChrome` still works.
+
 ### Fixed
 
 - A `$WORK` call whose caller went away (killed, timed out, connection lost) left its processes running on the working side indefinitely. The working side now stops the run and every process it started, and logs it in `working/run-task.log`. Commands run through `$WORK` get NUL as standard input: a prompt gets end of file at once, as before.

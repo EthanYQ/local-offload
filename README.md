@@ -67,7 +67,7 @@ cd $env:USERPROFILE\.claude\skills\local-offload
 pwsh -NoProfile -File .\working\setup-host.ps1 -Install -DesktopShortcut -Elevate   # OpenSSH Server、Mutagen、Chrome、计划任务、桌面快捷方式
 pwsh -NoProfile -File .\working\init-config.ps1 -ReasoningHost <别名> -WorkingDevRoot <Windows 开发目录> -ReasoningDevRoot <Linux 开发目录>
 ssh <reasoningHost> echo ok                                        # 必须免密：Mutagen 和隧道依赖它
-pwsh -NoProfile -File .\working\start-bridge.ps1 -WithChrome
+pwsh -NoProfile -File .\working\start-bridge.ps1
 pwsh -NoProfile -File .\working\handoff.ps1 -Format args            # 输出 setup-ssh-alias.sh 的参数
 ```
 

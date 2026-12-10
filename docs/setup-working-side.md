@@ -108,7 +108,7 @@ pwsh -NoProfile -File .\working\start-bridge.ps1
 3. 从推理端确认端口已监听；
 4. `tunnelIdleHours` 大于 0 时启动空闲看门狗；
 5. 有扩展时另起扩展隧道。扩展隧道失败只给出警告，不影响主隧道和看门狗；有警告时 `start-bridge.ps1` 以退出码 3 结束，`start-bridge.cmd` 的窗口保持打开；
-6. 指定 `-WithChrome` 时，通过计划任务启动调试 Chrome。
+6. 指定 `-WithChrome` 时，通过计划任务立即启动调试 Chrome。一般不需要：推理端在第一次浏览器调用前按需启动它。
 
 其他参数：`-SkipMutagen`、`-SkipTunnel`、`-ConfigPath`。重复运行不会产生重复进程：隧道、扩展隧道和看门狗以 `working/.state/` 中的状态文件记录。状态文件丢失时，`start-bridge.ps1` 按命令行找到本工具启动的进程：转发端口与当前配置一致的隧道被接管（重新写入状态文件），其他的先停止。`stop-bridge.ps1` 同样停止没有状态文件的这些进程。
 

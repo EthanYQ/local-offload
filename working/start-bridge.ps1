@@ -5,7 +5,9 @@
 
 .EXAMPLE
     pwsh -NoProfile -File .\working\start-bridge.ps1
-    pwsh -NoProfile -File .\working\start-bridge.ps1 -WithChrome
+
+.PARAMETER WithChrome
+    另外立即启动调试 Chrome。一般不需要：推理端在第一次浏览器调用前按需启动它。
 #>
 [CmdletBinding()]
 param(

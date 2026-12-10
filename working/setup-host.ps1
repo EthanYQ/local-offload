@@ -626,7 +626,7 @@ if ($config) {
 Write-Section '结果'
 if ($problems.Count -eq 0) {
     Write-Host '全部必需组件已就绪。下一步：' -ForegroundColor Green
-    Write-Host '  pwsh -NoProfile -File .\working\start-bridge.ps1 -WithChrome'
+    Write-Host '  pwsh -NoProfile -File .\working\start-bridge.ps1'
     exit 0
 }
 

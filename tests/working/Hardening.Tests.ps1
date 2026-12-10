@@ -1,3 +1,9 @@
+BeforeDiscovery {
+    # -Skip is evaluated at discovery, before BeforeAll runs: a real tunnel's state would make
+    # the watchdog keep running, so test it only in a copy.
+    $script:HasTunnel = Test-Path -LiteralPath (Join-Path $PSScriptRoot '..\..\working\.state\ssh-tunnel.json')
+}
+
 BeforeAll {
     . (Join-Path $PSScriptRoot 'TestHelpers.ps1')
     $script:WorkingDir = Join-Path $PSScriptRoot '..\..\working'
@@ -180,8 +186,7 @@ Describe 'bridge-watchdog.ps1' {
     BeforeAll {
         $script:StateDir = Join-Path $script:WorkingDir '.state'
         $script:WatchdogLog = Join-Path $script:StateDir 'watchdog.log'
-        # A real tunnel's state would make the watchdog keep running: test only in a copy.
-        $script:HasTunnel = Test-Path -LiteralPath (Join-Path $script:StateDir 'ssh-tunnel.json')
+        # HasTunnel (a live tunnel's state next to this checkout) is set in BeforeDiscovery.
         function Invoke-Watchdog {
             param([string]$ConfigPath, [switch]$NoDryRun, [string]$IdleMinutes)
             $before = if (Test-Path -LiteralPath $script:WatchdogLog) { @(Get-Content -LiteralPath $script:WatchdogLog).Count } else { 0 }

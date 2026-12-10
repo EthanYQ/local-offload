@@ -5,11 +5,23 @@ BeforeAll {
     $env:USERPROFILE = Join-Path $TestDrive 'profile'
     New-Item -ItemType Directory -Path $env:USERPROFILE -Force | Out-Null
     . (Join-Path $script:WorkingDir 'common.ps1')
+    # State files, launchers and logs go to $TestDrive, never to the checkout's .state\: the
+    # suite may run inside a live install, whose tunnels it must not see or stop.
+    $script:LocalOffloadDir = Join-Path $TestDrive 'working'
+    New-Item -ItemType Directory -Path $script:LocalOffloadDir -Force | Out-Null
     $script:StateDir = Get-StateDirectory
-    # Tests that start real launchers use this checkout's .state: never next to a live bridge.
-    $script:LiveBridge = (Test-Path -LiteralPath (Join-Path $script:StateDir 'ssh-tunnel.json')) -or
-    (Test-Path -LiteralPath (Join-Path $script:StateDir 'ext-tunnel.json'))
-    $script:Pwsh = Join-Path $PSHOME 'pwsh.exe'
+    if (-not $script:StateDir.StartsWith($TestDrive, [StringComparison]::OrdinalIgnoreCase)) {
+        throw "the state directory is not under TestDrive: $script:StateDir"
+    }
+    # The parameters stop-bridge.ps1's functions read from its script scope.
+    $script:ConfigPath = $null; $script:StopChrome = $false; $script:TerminateMutagen = $false
+    # stop-bridge.ps1 runs its main part when dot-sourced: load only the functions under test.
+    $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $script:WorkingDir 'stop-bridge.ps1'), [ref]$null, [ref]$null)
+    foreach ($name in 'Stop-ReverseTunnel', 'Stop-BridgeProcesses', 'Stop-MutagenSync', 'Invoke-StopBridge') {
+        $function = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name }, $true)
+        if (-not $function) { throw "$name not found in working/stop-bridge.ps1 (renamed or moved?)" }
+        . ([scriptblock]::Create($function.Extent.Text))
+    }
 
     # A Win32_Process-like record.
     function New-Proc {
@@ -178,13 +190,13 @@ Describe 'Stop-ExtensionTunnel keeps the state file of a process it could not st
     }
     AfterEach { Remove-StateJson -Name 'ext-tunnel.json' }
 
-    It 'keeps ext-tunnel.json and returns false when the tree survives' -Skip:$script:LiveBridge {
+    It 'keeps ext-tunnel.json and returns false when the tree survives' {
         Mock Stop-ProcessTree { $false }
         Stop-ExtensionTunnel -Config $null 6>$null | Should -BeFalse
         Test-Path -LiteralPath (Join-Path $script:StateDir 'ext-tunnel.json') | Should -BeTrue
     }
 
-    It 'drops ext-tunnel.json once the tree is gone' -Skip:$script:LiveBridge {
+    It 'drops ext-tunnel.json once the tree is gone' {
         Mock Stop-ProcessTree { $true }
         Stop-ExtensionTunnel -Config $null 6>$null | Should -BeTrue
         Test-Path -LiteralPath (Join-Path $script:StateDir 'ext-tunnel.json') | Should -BeFalse
@@ -228,7 +240,7 @@ Describe 'Start-DetachedCommand with a log another process holds' {
 }
 
 Describe 'an extension tunnel launcher without ext-tunnel.json' {
-    It 'is found by command line and stopped by Stop-ExtensionTunnel' -Skip:$script:LiveBridge {
+    It 'is found by command line and stopped by Stop-ExtensionTunnel' {
         $log = Join-Path $TestDrive 'ext-tunnel.log'
         $processId = Start-DetachedCommand -Name 'ext-tunnel' -Command 'Start-Sleep -Seconds 120' -WorkingDirectory $TestDrive -LogPath $log
         try {
@@ -242,5 +254,55 @@ Describe 'an extension tunnel launcher without ext-tunnel.json' {
             if (Get-Process -Id $processId -ErrorAction SilentlyContinue) { [void](Stop-ProcessTree -ProcessId $processId) }
             Remove-Item -LiteralPath (Join-Path $script:StateDir 'ext-tunnel.ps1') -ErrorAction SilentlyContinue
         }
+    }
+}
+
+Describe 'the state directory of this suite' {
+    It 'is under TestDrive' {
+        Get-StateDirectory | Should -BeLike "$TestDrive*"
+    }
+}
+
+Describe 'stop-bridge reports processes it could not stop' {
+    AfterEach { Remove-StateJson -Name 'ssh-tunnel.json' }
+
+    It 'Stop-ReverseTunnel keeps ssh-tunnel.json and returns false when the tunnel survives' {
+        Write-StateJson -Name 'ssh-tunnel.json' -Value ([pscustomobject]@{ pid = $PID; startedAt = (Get-Process -Id $PID).StartTime.ToString('o') }) | Out-Null
+        Mock Find-UntrackedBridgeProcess { @() }
+        Mock Stop-ProcessTree { $false }
+        Stop-ReverseTunnel -Config $null 6>$null | Should -BeFalse
+        Test-Path -LiteralPath (Join-Path $script:StateDir 'ssh-tunnel.json') | Should -BeTrue
+    }
+
+    It 'Stop-BridgeProcesses names every part that survived' {
+        Mock Stop-BridgeWatchdog { [pscustomobject]@{ Stopped = $false; Failed = $true } }
+        Mock Stop-ReverseTunnel { $true }
+        Mock Stop-ExtensionTunnel { $false }
+        $survivors = @(Stop-BridgeProcesses -Config $null 6>$null)
+        $survivors | Should -Be @('空闲看门狗', '扩展隧道')
+    }
+
+    It 'Stop-BridgeProcesses returns nothing when everything stopped' {
+        Mock Stop-BridgeWatchdog { [pscustomobject]@{ Stopped = $true; Failed = $false } }
+        Mock Stop-ReverseTunnel { $true }
+        Mock Stop-ExtensionTunnel { $true }
+        @(Stop-BridgeProcesses -Config $null 6>$null).Count | Should -Be 0
+    }
+
+    It 'Invoke-StopBridge returns 1 and prints no success line when a part survived' {
+        Mock Read-LocalOffloadConfig { $null }
+        Mock Stop-BridgeProcesses { @('扩展隧道') }
+        Mock Stop-MutagenSync { }
+        $output = @(Invoke-StopBridge 6>&1)
+        $output[-1] | Should -Be 1
+        ($output | Out-String) | Should -Match '桥接未完全停止：扩展隧道'
+        ($output | Out-String) | Should -Not -Match '桥接已停止'
+    }
+
+    It 'Invoke-StopBridge returns 0 when everything stopped' {
+        Mock Read-LocalOffloadConfig { $null }
+        Mock Stop-BridgeProcesses { @() }
+        Mock Stop-MutagenSync { }
+        @(Invoke-StopBridge 6>$null)[-1] | Should -Be 0
     }
 }

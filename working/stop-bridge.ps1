@@ -21,7 +21,7 @@ Initialize-Utf8Console
 
 # Stops the main tunnel: the one ssh-tunnel.json tracks and any ssh.exe forwarding this
 # config's ports to reasoningHost that no state file tracks. Drops ssh-tunnel.json only
-# once its process is gone.
+# once its process is gone. Returns $true when no tunnel process is left.
 function Stop-ReverseTunnel {
     param($Config)
 
@@ -43,6 +43,20 @@ function Stop-ReverseTunnel {
         }
     }
     if ($trackedId -notin $alive) { Remove-StateJson -Name 'ssh-tunnel.json' }
+    return ($alive.Count -eq 0)
+}
+
+# Stops the watchdog, the main tunnel and the extension tunnel. Returns the names of the
+# ones with a process left running (empty when everything stopped).
+function Stop-BridgeProcesses {
+    param($Config)
+    $survivors = @()
+    $watchdog = Stop-BridgeWatchdog
+    if ($watchdog.Stopped) { Write-Host '已停止空闲看门狗。' }
+    if ($watchdog.Failed) { $survivors += '空闲看门狗' }
+    if (-not (Stop-ReverseTunnel -Config $Config)) { $survivors += 'SSH 反向隧道' }
+    if (-not (Stop-ExtensionTunnel -Config $Config)) { $survivors += '扩展隧道' }
+    return $survivors
 }
 
 function Stop-MutagenSync {
@@ -97,27 +111,34 @@ function Stop-DebugChrome {
     }
 }
 
-# ---------------------------------------------------------------- main
-try {
-    $config = Read-LocalOffloadConfig -Path $ConfigPath -AllowMissing
-    if ($config) {
-        Write-Host "桥接目标：$($config.reasoningHost)，$($config.projects.Count) 个项目"
-    } else {
-        Write-Host '未找到 config.local.json，仅按运行状态清理。'
+# Stops the bridge and returns the exit code: 0 stopped, 1 a process survived or an error.
+function Invoke-StopBridge {
+    try {
+        $config = Read-LocalOffloadConfig -Path $ConfigPath -AllowMissing
+        if ($config) {
+            Write-Host "桥接目标：$($config.reasoningHost)，$($config.projects.Count) 个项目"
+        } else {
+            Write-Host '未找到 config.local.json，仅按运行状态清理。'
+        }
+
+        Write-Host ''
+        Write-Host '=== LocalOffload 桥接停止 ===' -ForegroundColor Cyan
+        $survivors = @(Stop-BridgeProcesses -Config $config)
+        Stop-MutagenSync -Config $config -Terminate:$TerminateMutagen
+        if ($StopChrome) { Stop-DebugChrome }
+
+        Write-Host ''
+        if ($survivors.Count) {
+            Write-Host "桥接未完全停止：$($survivors -join '、')仍在运行（见上方警告）。" -ForegroundColor Yellow
+            return 1
+        }
+        Write-Host '桥接已停止。' -ForegroundColor Green
+        return 0
+    } catch {
+        Write-Host "错误：$($_.Exception.Message)" -ForegroundColor Red
+        return 1
     }
-
-    Write-Host ''
-    Write-Host '=== LocalOffload 桥接停止 ===' -ForegroundColor Cyan
-    if (Stop-BridgeWatchdog) { Write-Host '已停止空闲看门狗。' }
-    Stop-ReverseTunnel -Config $config
-    [void](Stop-ExtensionTunnel -Config $config)
-    Stop-MutagenSync -Config $config -Terminate:$TerminateMutagen
-    if ($StopChrome) { Stop-DebugChrome }
-
-    Write-Host ''
-    Write-Host '桥接已停止。' -ForegroundColor Green
-    exit 0
-} catch {
-    Write-Host "错误：$($_.Exception.Message)" -ForegroundColor Red
-    exit 1
 }
+
+# ---------------------------------------------------------------- main
+exit (Invoke-StopBridge)

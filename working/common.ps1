@@ -1035,15 +1035,15 @@ function Get-BridgeWatchdog {
 
 # Stops the watchdog watchdog.json tracks and any other watchdog of this checkout (never
 # the one running this process). Drops watchdog.json only once its process is gone.
-# Returns $true when it stopped at least one and none is left.
+# Returns Stopped (it stopped at least one and none is left) and Failed (one survived).
 function Stop-BridgeWatchdog {
     $process = Get-BridgeWatchdog
     $trackedId = if ($process) { $process.Id } else { 0 }
     $ids = @(@($trackedId | Where-Object { $_ }) + @(Find-UntrackedBridgeProcess -Kind watchdog -TrackedId $trackedId | ForEach-Object Id))
     $alive = @(Stop-ProcessTrees -ProcessIds $ids)
     if ($trackedId -notin $alive) { Remove-StateJson -Name 'watchdog.json' }
-    if ($alive.Count) { Write-StopFailure -What '空闲看门狗' -ProcessIds $alive; return $false }
-    return ($ids.Count -gt 0)
+    if ($alive.Count) { Write-StopFailure -What '空闲看门狗' -ProcessIds $alive }
+    return [pscustomobject]@{ Stopped = ($ids.Count -gt 0 -and -not $alive.Count); Failed = [bool]$alive.Count }
 }
 
 # Asks the reasoning side to end its stale sshd sessions that still listen on the ports
@@ -1065,7 +1065,11 @@ function Clear-ReasoningListeners {
     }
     foreach ($line in ($capture.Output -split "`r?`n")) {
         if ($line -match '^MISSING=') {
-            Write-Host '警告：推理端没有 reasoning/clear-stale-listeners.sh（版本较旧），无法清理残留的端口监听；请更新推理端的 skill。' -ForegroundColor Yellow
+            Write-Host "警告：推理端没有 reasoning/clear-stale-listeners.sh（版本较旧），无法清理残留的端口监听。更新推理端：ssh $($Config.reasoningHost) ~/.claude/skills/local-offload/reasoning/self-update.sh" -ForegroundColor Yellow
+            return $result
+        }
+        if ($line -match '^ERROR=(.*)$') {
+            Write-Host "警告：推理端无法检查端口 $($Ports -join ', ') 上残留的监听：$($Matches[1])" -ForegroundColor Yellow
             return $result
         }
         if ($line -match '^CLEARED=(\d+) pid (\d+)') {

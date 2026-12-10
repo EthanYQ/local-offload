@@ -180,8 +180,8 @@ function Start-BridgeWatchdog {
     $enabled = $Config.tunnelIdleHours -gt 0 -or ($dryRun -and [bool]$env:LOCAL_OFFLOAD_IDLE_MINUTES)
     $running = Get-BridgeWatchdog
     if (-not $enabled) {
-        if (Stop-BridgeWatchdog) { Write-Host 'tunnelIdleHours 为 0：已停止空闲看门狗。' }
-        return
+        if ((Stop-BridgeWatchdog).Stopped) { Write-Host 'tunnelIdleHours 为 0：已停止空闲看门狗。' }
+        return $true
     }
     # A watchdog no state file tracks (its settings are unknown) is stopped, never adopted.
     $orphans = @(Find-UntrackedBridgeProcess -Kind watchdog -TrackedId $(if ($running) { $running.Id } else { 0 }) | ForEach-Object Id)
@@ -192,7 +192,7 @@ function Start-BridgeWatchdog {
     }
     if ($running) {
         Write-Host "空闲看门狗已在运行（PID $($running.Id)）。"
-        return
+        return $true
     }
     $watchdogPath = Join-Path (Get-LocalOffloadDir) 'bridge-watchdog.ps1'
     $command = "& '$($watchdogPath.Replace("'", "''"))' -ConfigPath '$($Config.configPath.Replace("'", "''"))'"
@@ -205,7 +205,7 @@ function Start-BridgeWatchdog {
     $processId = Start-DetachedCommand -Name 'watchdog' -Command $command -WorkingDirectory (Get-LocalOffloadDir) -LogPath $logPath
     if (-not $processId) {
         Write-Host '警告：空闲看门狗未能启动；隧道不会自动关闭。' -ForegroundColor Yellow
-        return
+        return $false
     }
     Write-StateJson -Name 'watchdog.json' -Value ([pscustomobject]@{
             pid       = $processId
@@ -213,6 +213,7 @@ function Start-BridgeWatchdog {
         }) | Out-Null
     $limit = if ($env:LOCAL_OFFLOAD_IDLE_MINUTES -and ($Config.tunnelIdleHours -gt 0 -or $dryRun)) { "$($env:LOCAL_OFFLOAD_IDLE_MINUTES) 分钟" } else { "$($Config.tunnelIdleHours) 小时" }
     Write-Host "空闲看门狗已启动（PID $processId）：连续 ${limit}没有推理端 SSH 会话和 CDP 连接时停止桥接。"
+    return $true
 }
 
 function Enable-DebugChrome {
@@ -282,7 +283,7 @@ try {
         [void](Test-RemoteTunnel -Config $config)
         # The watchdog first: a failing extension step must never leave the idle close off.
         try {
-            Start-BridgeWatchdog -Config $config
+            if (-not (Start-BridgeWatchdog -Config $config)) { $warnings += '空闲看门狗未能启动；隧道不会自动关闭。' }
         } catch {
             $warnings += "空闲看门狗未能启动：$($_.Exception.Message)"
         }
@@ -305,7 +306,8 @@ try {
     }
 
     Write-Host ''
-    Write-Host '桥接已就绪。' -ForegroundColor Green
+    if ($warnings.Count) { Write-Host '桥接已就绪，但有警告：' -ForegroundColor Yellow }
+    else { Write-Host '桥接已就绪。' -ForegroundColor Green }
     foreach ($warning in $warnings) { Write-Host "警告：$warning" -ForegroundColor Yellow }
     if ($sessions) { Write-Host "  Mutagen 会话：$($sessions -join ', ')" }
     Write-Host '  推理端首次配置所需的参数与交接消息：'
@@ -314,6 +316,8 @@ try {
         Write-Host '注意：隧道/同步已建立，但调试 Chrome 未就绪。' -ForegroundColor Yellow
         exit 1
     }
+    # 3: up, with warnings above (start-bridge.cmd keeps its window open for them).
+    if ($warnings.Count) { exit 3 }
     exit 0
 } catch {
     Write-Host "错误：$($_.Exception.Message)" -ForegroundColor Red

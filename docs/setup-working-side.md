@@ -107,7 +107,7 @@ pwsh -NoProfile -File .\working\start-bridge.ps1
 2. 启动保活的 SSH 反向隧道：推理端 `127.0.0.1:<sshReversePort>` → 工作端 22，推理端 `127.0.0.1:<cdpPort>` → 工作端 `<cdpPort>`。启动前先请推理端清理这些端口上残留的 sshd 会话（见第 3 节）；推理端仍报告端口被占用（`remote port forwarding failed`）时，再清理一次并重试一次，仍失败则指出端口；
 3. 从推理端确认端口已监听；
 4. `tunnelIdleHours` 大于 0 时启动空闲看门狗；
-5. 有扩展时另起扩展隧道。扩展隧道失败只给出警告，不影响主隧道、看门狗和“桥接已就绪”；
+5. 有扩展时另起扩展隧道。扩展隧道失败只给出警告，不影响主隧道和看门狗；有警告时 `start-bridge.ps1` 以退出码 3 结束，`start-bridge.cmd` 的窗口保持打开；
 6. 指定 `-WithChrome` 时，通过计划任务启动调试 Chrome。
 
 其他参数：`-SkipMutagen`、`-SkipTunnel`、`-ConfigPath`。重复运行不会产生重复进程：隧道、扩展隧道和看门狗以 `working/.state/` 中的状态文件记录。状态文件丢失时，`start-bridge.ps1` 按命令行找到本工具启动的进程：转发端口与当前配置一致的隧道被接管（重新写入状态文件），其他的先停止。`stop-bridge.ps1` 同样停止没有状态文件的这些进程。
@@ -125,7 +125,7 @@ pwsh -NoProfile -File .\working\stop-bridge.ps1 -StopChrome        # 同时停�
 pwsh -NoProfile -File .\working\stop-bridge.ps1 -TerminateMutagen  # 删除 Mutagen 会话而不是暂停
 ```
 
-经 SSH 启动的进程（例如推理端运行 `ext-reload` 启动的扩展隧道）具有管理员权限；未提升的桌面 PowerShell 读不到它们的命令行，也无法结束它们（`Stop-Process` 不报错，进程仍在）。`stop-bridge.ps1` 报告无法结束的进程时，在“以管理员身份运行”的 PowerShell 中再运行一次 `stop-bridge.ps1`。
+桥接账户是管理员时，经 SSH 启动的进程（例如推理端运行 `ext-reload` 启动的扩展隧道）具有管理员权限；未提升的桌面 PowerShell 读不到它们的命令行，也无法结束它们（`Stop-Process` 不报错，进程仍在）。`stop-bridge.ps1` 报告无法结束的进程时（退出码 1，`stop-bridge.cmd` 的窗口保持打开），在“以管理员身份运行”的 PowerShell 中再运行一次 `stop-bridge.ps1`。
 
 隧道、Mutagen 和调试 Chrome 是长期运行的进程；重启或注销后需重新运行 `start-bridge.cmd`。隧道建立后，推理端可自行完成其余操作：`chrome-start` / `chrome-restart`、`dev-start` / `dev-stop`、`sync-status` / `sync-resume` / `sync-create`，以及新项目的配对（`pair.sh`）。
 

@@ -185,3 +185,11 @@ proc() { echo "$*" >>"$PROCS"; }
   [[ "$output" == *"KEPT=9876 pid 705: no SSH connection on port 22"* ]]
   [ ! -s "$KILLED" ]
 }
+
+@test "without a working ss it reports ERROR (exit 2) instead of FREE" {
+  ss() { return 127; }
+  run --separate-stderr main 9876
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"ERROR=ss"* ]]
+  [[ "$output" != *"FREE="* ]]
+}

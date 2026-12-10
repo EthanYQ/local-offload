@@ -7,37 +7,6 @@ side** is the host where Claude Code runs (Linux).
 Entries from v1.0.0 on are headed by the release tag: `## vX.Y.Z — <date>`. A protocol change
 (`PROTOCOL`) raises the minor version while at 1.x and is named in its entry.
 
-## Leftover tunnels and stale reasoning-side listeners — 2026-12-10
-
-### Added
-
-- `reasoning/clear-stale-listeners.sh <port>...`: ends sshd sessions on the reasoning side that still listen on `127.0.0.1:<port>` after their working side went away without closing TCP. It ends a process only when it is an sshd session of the calling user, listens on that port, has the caller's IP as its SSH peer, and is not the caller's own session or one of its ancestors. It prints `KEY=value` lines (`CALLER`, `FREE`, `CLEARED`, `KEPT`, `BUSY`).
-- Before starting the main tunnel or the extension tunnel, the working side runs that script over its own ssh login for the ports it is about to forward. An older reasoning side without the script gets a warning only.
-- The working-side `probe.ps1` warns `untracked` when a tunnel, extension tunnel or idle watchdog of this checkout runs without a state file; the fix is `stop-bridge`.
-
-### Changed
-
-- `start-bridge` adopts a running tunnel or extension tunnel whose state file is missing when its forwards match the configuration, and stops it otherwise. It stops an untracked idle watchdog before starting its own.
-- `start-bridge` starts the idle watchdog before the extension tunnel. A failing extension tunnel is a warning: the watchdog still starts and "桥接已就绪" is still printed.
-- `stop-bridge` also stops tunnels, extension tunnels and watchdogs of this checkout that no state file tracks.
-- A `remote port forwarding failed for listen port <N>` error names the port and how to clear it; when the reasoning side frees the port, the start is retried once.
-- When another process holds `ext-tunnel.log` or `vite.log`, the start writes to `<name>-<yyyyMMdd-HHmmss>.log` and warns, instead of failing.
-- Documentation: shorter sshd keepalive limits for the reasoning side (for example `ClientAliveInterval 30`, `ClientAliveCountMax 3`); a recovery entry for `remote port forwarding failed`.
-
-### Fixed
-
-- `start-bridge` run from a normal (non-elevated) desktop PowerShell deleted the state file of an extension tunnel or main tunnel started over SSH (elevated), which it could neither inspect nor stop, then failed on the log that tunnel still held. The idle watchdog was skipped, and `stop-bridge` could no longer find the tunnel. Processes are now recognised by their start time from the system process list, and a state file is removed only after its process has ended.
-- `stop-bridge`, `dev-stop` and `ext-stop` no longer report success or drop the state file when the process survived; they name the process and, in a non-elevated session, say to run `stop-bridge` from an elevated PowerShell.
-
-### Upgrade
-
-1. Reasoning side: `git -C ~/.claude/skills/local-offload pull --ff-only`. Do this first, so the working side finds `clear-stale-listeners.sh`.
-2. Working side: `$WORK self-update`.
-3. Optional, needs root on the reasoning side: set `ClientAliveInterval 30` and `ClientAliveCountMax 3` in a file under `/etc/ssh/sshd_config.d/`, run `sshd -t`, then reload the ssh service.
-4. If a tunnel was left without a state file, run `working\stop-bridge.cmd` (from a PowerShell opened with "Run as administrator" if it reports a process it could not end), then the start shortcut.
-
-No protocol change (`PROTOCOL` stays 3).
-
 ## v1.0.0 — 2026-12-10
 
 The first tagged release. It contains every change listed below it.
@@ -46,6 +15,9 @@ The first tagged release. It contains every change listed below it.
 
 - Tagged releases: versions follow semver (`vX.Y.Z`). Installs follow the newest release tag instead of the `main` tip.
 - `reasoning/self-update.sh` updates the reasoning-side install the same way as `self-update` on the working side. `--channel main` follows the `main` tip.
+- `reasoning/clear-stale-listeners.sh <port>...`: ends sshd sessions on the reasoning side that still listen on `127.0.0.1:<port>` after their working side went away without closing TCP. It ends a process only when it is an sshd session of the calling user, listens on that port, has the caller's IP as its SSH peer, and is not the caller's own session or one of its ancestors. It prints `KEY=value` lines (`CALLER`, `FREE`, `CLEARED`, `KEPT`, `BUSY`, `ERROR`).
+- Before starting the main tunnel or the extension tunnel, the working side runs that script over its own ssh login for the ports it is about to forward. An older reasoning side without the script gets a warning only.
+- The working-side `probe.ps1` warns `untracked` when a tunnel, extension tunnel or idle watchdog of this checkout runs without a state file; the fix is `stop-bridge`.
 
 ### Changed
 
@@ -58,10 +30,18 @@ The first tagged release. It contains every change listed below it.
 - `pair.sh` refuses `/`, `$HOME`, the reasoning dev root and any folder that contains one of them (exit 2). `project-prepare` refuses `%USERPROFILE%`, `workingDevRoot`, the skill checkout, `%USERPROFILE%\.local-offload` and any folder that contains one of them (`REFUSED=`, exit 2).
 - `reasoning/setup-claude.sh --remove` drops every local-offload hook from `~/.claude/settings.json` (after a backup) and keeps all other hooks; the README uninstall steps use it. They also remove the stop shortcut and warn before deleting `git-backups\` and `<folder>.local-offload-bak-*` folders, which may hold the only copy of some commits.
 - Documentation: the threat model describes the Windows sshd defaults (all interfaces, password login, the installer's own port-22 rule) and the optional `ListenAddress 127.0.0.1` hardening.
+- `start-bridge` adopts a running tunnel or extension tunnel whose state file is missing when its forwards match the configuration, and stops it otherwise. It stops an untracked idle watchdog before starting its own.
+- `start-bridge` starts the idle watchdog before the extension tunnel. A failing extension tunnel is a warning: the watchdog still starts and "桥接已就绪" is still printed. With a warning, `start-bridge` exits 3 and the `.cmd` window stays open.
+- `stop-bridge` also stops tunnels, extension tunnels and watchdogs of this checkout that no state file tracks. When a process survives, it says so and exits 1.
+- A `remote port forwarding failed for listen port <N>` error names the port and how to clear it; when the reasoning side frees the port, the start is retried once.
+- When another process holds `ext-tunnel.log` or `vite.log`, the start writes to `<name>-<yyyyMMdd-HHmmss>.log` and warns, instead of failing.
+- Documentation: shorter sshd keepalive limits for the reasoning side (for example `ClientAliveInterval 30`, `ClientAliveCountMax 3`); a recovery entry for `remote port forwarding failed`.
 
 ### Fixed
 
 - The `guard-chrome` hook no longer outlives its 60 s timeout: `chrome-ready.sh --timeout` now covers `chrome-start` too, and the hook writes the backoff marker before the check, so a killed hook still backs off for 60 s.
+- When the bridge account is an administrator, processes started over SSH run elevated. `start-bridge` run from a normal (non-elevated) desktop PowerShell deleted the state file of such an extension tunnel or main tunnel, which it could neither inspect nor stop, then failed on the log that tunnel still held. The idle watchdog was skipped, and `stop-bridge` could no longer find the tunnel. Processes are now recognised by their start time from the system process list, and a state file is removed only after its process has ended.
+- `stop-bridge`, `dev-stop` and `ext-stop` no longer report success or drop the state file when the process survived; they name the process and, in a non-elevated session, say to run `stop-bridge` from an elevated PowerShell.
 
 ### Upgrade
 
@@ -77,9 +57,11 @@ From any version before the restructuring (commit `59c9b5a` or older), in this o
 5. Optional: `reasoning/setup-ssh-alias.sh --yes --reasoning-dev-root <folder>` records the reasoning-side dev folder for the session-start hook.
 6. Optional, needs a UAC prompt on the working side: authorize the reasoning side's key with `restrict`. Fetch it with `ssh <reasoningHost> "~/.claude/skills/local-offload/reasoning/setup-ssh-alias.sh --print-pubkey" > "$env:TEMP\local-offload-reasoning.pub"`, run `pwsh -NoProfile -File "$env:USERPROFILE\.claude\skills\local-offload\working\setup-host.ps1" -AuthorizedKeyPath "$env:TEMP\local-offload-reasoning.pub" -FixAuthorizedKeysAcl -SkipScheduledTask -Elevate`, then `reasoning/verify-bridge.sh`.
 7. Optional: `working\init-config.ps1 -TunnelIdleHours <hours>`, then restart the bridge with the start shortcut.
-8. `reasoning/probe.sh`: both sides show `v1.0.0`, `[ OK ] protocol` (3), no `working-git` warning.
+8. Optional, needs root on the reasoning side: set `ClientAliveInterval 30` and `ClientAliveCountMax 3` in a file under `/etc/ssh/sshd_config.d/`, run `sshd -t`, then reload the ssh service. A restarted bridge then waits less for the listeners of a working side that vanished.
+9. If a tunnel, extension tunnel or watchdog was left running without a state file (`probe.ps1` warns `untracked`, or `start-bridge` fails on a log "being used by another process"): run `working\stop-bridge.cmd`, then the start shortcut. When the bridge account is an administrator and `stop-bridge` reports a process it could not end, run `stop-bridge.ps1` from a PowerShell opened with "Run as administrator".
+10. `reasoning/probe.sh`: both sides show `v1.0.0`, `[ OK ] protocol` (3), no `working-git` warning.
 
-From a version that already has `reasoning/self-update.sh`: run it, then `$WORK self-update`, then `reasoning/probe.sh`.
+From a version that already has `reasoning/self-update.sh`: run it (the reasoning side first, so the working side finds `clear-stale-listeners.sh`), then `$WORK self-update`, then steps 8 and 9 as needed, then `reasoning/probe.sh`.
 
 ## Documentation: threat model, one source for each fact — 2026-12-10
 

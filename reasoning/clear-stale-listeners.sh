@@ -23,7 +23,8 @@
 #   KEPT=<port> pid <pid>: <reason>  a listener that does not qualify, left alone
 #   BUSY=<port>                      127.0.0.1:<port> still listens afterwards
 #   ERROR=<text>
-# Exit code: 0 every port is free; 1 some port is still BUSY; 2 usage error or no SSH_CLIENT.
+# Exit code: 0 every port is free; 1 some port is still BUSY; 2 usage error, no SSH_CLIENT,
+# or no working `ss`.
 set -uo pipefail
 
 WAIT_STEPS="${WAIT_STEPS:-15}"        # polls after each signal
@@ -147,6 +148,10 @@ main() {
   read -r -a client <<<"${SSH_CLIENT:-}"
   if ((${#client[@]} < 3)); then
     echo 'ERROR=SSH_CLIENT is not set: run this over the working side'"'"'s ssh login'
+    return 2
+  fi
+  if ! ss -Hltnp >/dev/null 2>&1; then
+    echo 'ERROR=ss (iproute2) is missing or failed: cannot see the listeners'
     return 2
   fi
   CALLER_IP="$(bare_ip "${client[0]}:0")"

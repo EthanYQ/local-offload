@@ -130,3 +130,83 @@ b64url_of() { printf '%s' "$1" | base64 -w0 | tr '+/' '-_' | tr -d '='; }
   [ "$status" -eq 1 ]
   [[ "$output" != *"older protocol"* ]]
 }
+
+@test "tasks and --cmd send -WatchCaller; self-update does not" {
+  run "$WORK_TASK" --cmd 'x'
+  [[ "$(last_ssh_cmdline)" == *" -WatchCaller"* ]]
+  run "$WORK_TASK" chrome-status
+  [[ "$(last_ssh_cmdline)" == *" -WatchCaller"* ]]
+  run "$WORK_TASK" self-update
+  [[ "$(last_ssh_cmdline)" != *"-WatchCaller"* ]]
+}
+
+@test "--timeout sends -TimeoutSec, before or after --project" {
+  run "$WORK_TASK" --timeout 30 build
+  [ "$status" -eq 0 ]
+  [[ "$(last_ssh_cmdline)" == *" -TimeoutSec 30"* ]]
+  run "$WORK_TASK" --project p --timeout 5 --cmd 'x'
+  [ "$status" -eq 0 ]
+  [[ "$(last_ssh_cmdline)" == *" -TimeoutSec 5"* ]]
+  [[ "$(last_ssh_cmdline)" == *" -Project p"* ]]
+  run "$WORK_TASK" --timeout 7 --project p build
+  [[ "$(last_ssh_cmdline)" == *" -TimeoutSec 7"* && "$(last_ssh_cmdline)" == *" -Project p"* ]]
+}
+
+@test "--timeout rejects bad values without calling ssh" {
+  for v in 0 -1 abc 604801 1.5; do
+    run "$WORK_TASK" --timeout "$v" build
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"--timeout takes"* ]]
+  done
+  run "$WORK_TASK" --timeout 5
+  [ "$status" -ne 0 ]
+  [ "$(ssh_call_count)" -eq 0 ]
+}
+
+@test "the exit code 124 of a timed-out run is passed through" {
+  fake_ssh_exit 124
+  run "$WORK_TASK" --timeout 1 build
+  [ "$status" -eq 124 ]
+}
+
+@test "an older working side without -WatchCaller gets the call again without it" {
+  cat >"$BATS_TEST_TMPDIR/bin/ssh" <<'SSH'
+#!/usr/bin/env bash
+[[ "${1:-}" == -O ]] && exit 0
+printf '%s\n' "${!#}" >>"$FAKE_SSH_LOG"
+if [[ "${!#}" == *-WatchCaller* ]]; then
+  echo "A parameter cannot be found that matches parameter name 'WatchCaller'." >&2
+  exit 1
+fi
+echo ran
+SSH
+  run "$WORK_TASK" build
+  [ "$status" -eq 0 ]
+  [ "$(ssh_call_count)" -eq 2 ]
+  [[ "$(last_ssh_cmdline)" != *"-WatchCaller"* ]]
+  [[ "$output" == *"no caller watchdog"* ]]
+  [[ "$output" == *"ran"* ]]
+  [[ "$output" != *"run reasoning/probe.sh"* ]]
+}
+
+@test "ssh's standard input stays open while work-task.sh runs and closes when it is killed" {
+  cat >"$BATS_TEST_TMPDIR/bin/ssh" <<'SSH'
+#!/usr/bin/env bash
+[[ "${1:-}" == -O ]] && exit 0
+# No end of file within 1 s: the input is held open.
+read -r -t 1 _; echo "first-read=$?" >"$BATS_TEST_TMPDIR/stdin.state"
+cat >/dev/null
+echo eof >>"$BATS_TEST_TMPDIR/stdin.state"
+sleep 5
+SSH
+  export BATS_TEST_TMPDIR
+  "$WORK_TASK" build >/dev/null 2>&1 &
+  local pid=$!
+  for _ in $(seq 30); do [[ -s "$BATS_TEST_TMPDIR/stdin.state" ]] && break; sleep 0.1; done
+  sleep 0.2
+  [[ "$(cat "$BATS_TEST_TMPDIR/stdin.state")" == "first-read=142" ]]
+  kill -9 "$pid"
+  for _ in $(seq 30); do grep -q eof "$BATS_TEST_TMPDIR/stdin.state" && break; sleep 0.1; done
+  pkill -f "$BATS_TEST_TMPDIR/bin/ssh" || true
+  grep -q eof "$BATS_TEST_TMPDIR/stdin.state"
+}

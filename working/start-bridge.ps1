@@ -110,7 +110,7 @@ function Start-ReverseTunnel {
     $stderrLog = Join-Path (Get-LocalOffloadDir) 'ssh-tunnel.err.log'
 
     $arguments = @(
-        '-N',
+        '-N', '-n',
         '-o', 'ExitOnForwardFailure=yes',
         '-o', 'ServerAliveInterval=30',
         '-o', 'ServerAliveCountMax=3',
@@ -121,9 +121,13 @@ function Start-ReverseTunnel {
 
     for ($attempt = 1; $attempt -le 2; $attempt++) {
         Write-Host "建立 SSH 反向隧道：$($Config.reasoningHost)（推理端 $($Config.sshReversePort)→工作端 22，$($Config.cdpPort)→工作端 $($Config.cdpPort)）"
-        $process = Start-Process -FilePath $ssh -ArgumentList $arguments `
-            -RedirectStandardOutput $stdoutLog -RedirectStandardError $stderrLog `
-            -WindowStyle Hidden -PassThru
+        # Without the caller's handles: run through `$WORK --cmd`, an inherited output pipe
+        # would keep the call open for as long as the tunnel runs.
+        $process = Invoke-WithoutInheritedStdHandles {
+            Start-Process -FilePath $ssh -ArgumentList $arguments `
+                -RedirectStandardOutput $stdoutLog -RedirectStandardError $stderrLog `
+                -WindowStyle Hidden -PassThru
+        }
 
         Start-Sleep -Seconds 2
         if (-not $process.HasExited) {
@@ -159,16 +163,17 @@ function Write-TunnelState {
 function Test-RemoteTunnel {
     param([Parameter(Mandatory)]$Config)
     $pattern = "127\.0\.0\.1:($($Config.sshReversePort)|$($Config.cdpPort))"
-    $remoteCommand = "ss -ltn 2>/dev/null | grep -E '$pattern'"
-    $output = (& ssh -n -o BatchMode=yes -o ConnectTimeout=10 $Config.reasoningHost $remoteCommand 2>&1 | Out-String)
-    $exitCode = $LASTEXITCODE
-    if ($exitCode -eq 0 -and -not [string]::IsNullOrWhiteSpace($output)) {
+    # Bounded: from some sessions ssh.exe does not exit after the remote command.
+    $capture = Invoke-SshCapture -ReasoningHost $Config.reasoningHost -Command "ss -ltn 2>/dev/null | grep -E '$pattern'; echo __LOCAL_OFFLOAD_END__" -Sentinel '__LOCAL_OFFLOAD_END__' -TimeoutSec 20
+    $output = ($capture.Output -replace '(?m)^__LOCAL_OFFLOAD_END__\r?\n?', '').TrimEnd()
+    if ($capture.Ok -and $output) {
         Write-Host '推理端监听检查：'
-        Write-Host $output.TrimEnd()
+        Write-Host $output
         return $true
     }
-    Write-Host "警告：无法通过 SSH 验证推理端口（exit $exitCode）。隧道可能仍在建立，或推理端缺少 ss。" -ForegroundColor Yellow
-    if (-not [string]::IsNullOrWhiteSpace($output) -and $output.Trim()) { Write-Host $output.TrimEnd() }
+    $why = if ($capture.TimedOut) { '超时' } elseif ($capture.Ok) { '未找到监听' } else { "exit $($capture.ExitCode)" }
+    Write-Host "警告：无法通过 SSH 验证推理端口（$why）。隧道可能仍在建立，或推理端缺少 ss。" -ForegroundColor Yellow
+    foreach ($text in @($output, $capture.Error.Trim())) { if ($text) { Write-Host $text } }
     return $false
 }
 

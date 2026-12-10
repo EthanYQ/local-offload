@@ -702,6 +702,158 @@ function Stop-ProcessTrees {
     return $alive.ToArray()
 }
 
+# Stops every process started below $ProcessId, but not $ProcessId itself. A process whose
+# recorded parent PID only matches because the PID was reused (it is older than the parent)
+# is left alone. Returns the PIDs still running afterwards.
+function Stop-DescendantProcesses {
+    param([Parameter(Mandatory)][int]$ProcessId)
+    $parentStart = Get-ProcessStartTime -ProcessId $ProcessId
+    $children = @(Get-CimInstance Win32_Process -Filter "ParentProcessId = $ProcessId" -ErrorAction SilentlyContinue |
+            Where-Object { $_.ProcessId -ne $ProcessId -and (-not $parentStart -or -not $_.CreationDate -or $_.CreationDate -ge $parentStart.AddSeconds(-1)) } |
+            ForEach-Object { [int]$_.ProcessId })
+    return @(Stop-ProcessTrees -ProcessIds $children)
+}
+
+# ---------------------------------------------------------------- caller watchdog
+# reasoning/work-task.sh keeps the standard input of run-task.ps1 open for as long as it
+# waits for the result. When it goes away (killed, timed out, connection lost), the input
+# reaches end of file. The Windows sshd does not end the session's processes itself, so
+# run-task.ps1 -WatchCaller does: it stops everything it started and exits.
+
+# Win32 calls .NET does not expose, defined through Reflection.Emit: Add-Type would start the
+# C# compiler, about 0.8 s on every call.
+function Get-NativeMethods {
+    $cached = Get-Variable -Name NativeMethods -Scope Script -ValueOnly -ErrorAction SilentlyContinue
+    if ($cached) { return $cached }
+    $assembly = [System.Reflection.Emit.AssemblyBuilder]::DefineDynamicAssembly([System.Reflection.AssemblyName]::new('LocalOffloadNative'), 'Run')
+    $type = $assembly.DefineDynamicModule('LocalOffloadNative').DefineType('LocalOffload.Native', 'Public, Abstract, Sealed')
+    foreach ($signature in @(
+            @('GetStdHandle', [IntPtr], @([int])),
+            @('SetStdHandle', [bool], @([int], [IntPtr])),
+            @('GetHandleInformation', [bool], @([IntPtr], [uint32].MakeByRefType())),
+            @('SetHandleInformation', [bool], @([IntPtr], [uint32], [uint32])),
+            @('GetFileType', [uint32], @([IntPtr])),
+            @('PeekNamedPipe', [bool], @([IntPtr], [IntPtr], [uint32], [IntPtr], [uint32].MakeByRefType(), [IntPtr])))) {
+        $method = $type.DefinePInvokeMethod($signature[0], 'kernel32.dll', 'Public, Static, PinvokeImpl', 'Standard', $signature[1], [type[]]$signature[2], 'Winapi', 'Auto')
+        $method.SetImplementationFlags('PreserveSig')
+        if ($signature[0] -eq 'GetHandleInformation') { [void]$method.DefineParameter(2, 'Out', 'flags') }
+        if ($signature[0] -eq 'PeekNamedPipe') { [void]$method.DefineParameter(5, 'Out', 'available') }
+    }
+    $script:NativeMethods = $type.CreateType()
+    return $script:NativeMethods
+}
+
+# Returns the handle of this process's standard input, for the watchdog alone, and gives
+# every process started from now on NUL instead. A command that reads its input (a prompt)
+# then gets end of file at once, as it did when the input was not kept open. Returns
+# [IntPtr]::Zero, and changes nothing, when the input is not a pipe (nothing to watch).
+function Disconnect-StandardInput {
+    $native = Get-NativeMethods
+    $original = $native::GetStdHandle(-10)
+    if ($original -eq [IntPtr]::Zero -or $original -eq [IntPtr]::new(-1) -or $native::GetFileType($original) -ne 3) { return [IntPtr]::Zero }
+    # The pipe stays with this process: children must not inherit it.
+    [void]$native::SetHandleInformation($original, 1, 0)
+    # Kept in a script variable: the handle must outlive this function.
+    $script:NulInput = [System.IO.File]::Open('NUL', 'Open', 'Read', 'ReadWrite')
+    $nul = $script:NulInput.SafeFileHandle.DangerousGetHandle()
+    [void]$native::SetHandleInformation($nul, 1, 1)  # HANDLE_FLAG_INHERIT
+    if (-not $native::SetStdHandle(-10, $nul)) { throw 'SetStdHandle(STD_INPUT_HANDLE) 失败。' }
+    [Console]::SetIn([System.IO.TextReader]::Null)
+    return $original
+}
+
+# Blocks until the pipe $Handle breaks, because its writer has gone ('gone'), or until
+# $TimeoutSec has passed ('timeout'; 0 = no limit). Polls PeekNamedPipe and never reads:
+# a read pending on the input would hold up this process's exit. Without a handle it only
+# waits for the timeout.
+function Wait-CallerGone {
+    param([IntPtr]$Handle = [IntPtr]::Zero, [int]$TimeoutSec = 0, [int]$PollMilliseconds = 500)
+    if ($Handle -eq [IntPtr]::Zero -and $TimeoutSec -le 0) { throw 'Wait-CallerGone 需要 -Handle 或 -TimeoutSec。' }
+    $native = Get-NativeMethods
+    $deadline = (Get-Date).AddSeconds($TimeoutSec)
+    $reader = $null
+    $buffer = [byte[]]::new(4096)
+    while ($true) {
+        if ($Handle -ne [IntPtr]::Zero) {
+            [uint32]$available = 0
+            if (-not $native::PeekNamedPipe($Handle, [IntPtr]::Zero, 0, [IntPtr]::Zero, [ref]$available, [IntPtr]::Zero)) { return 'gone' }
+            # A pipe with unread data does not report its closed writer: drop the data. Reading
+            # no more than is there never blocks.
+            if ($available -gt 0) {
+                if (-not $reader) { $reader = [System.IO.FileStream]::new([Microsoft.Win32.SafeHandles.SafeFileHandle]::new($Handle, $false), 'Read', 1) }
+                [void]$reader.Read($buffer, 0, [int][Math]::Min($available, $buffer.Length))
+                continue
+            }
+        }
+        if ($TimeoutSec -gt 0 -and (Get-Date) -ge $deadline) { return 'timeout' }
+        Start-Sleep -Milliseconds $PollMilliseconds
+    }
+}
+
+# The watchdog's work, run on its own thread by Start-CallerWatchdog: wait, then stop every
+# process $OwnerProcessId started and log it. Returns the exit code for the run: 124 after
+# the timeout, 125 when the caller has gone.
+function Invoke-CallerWatchdog {
+    param(
+        [IntPtr]$Handle = [IntPtr]::Zero,
+        [int]$TimeoutSec = 0,
+        [Parameter(Mandatory)][int]$OwnerProcessId,
+        [string]$What = 'run-task'
+    )
+    $reason = Wait-CallerGone -Handle $Handle -TimeoutSec $TimeoutSec
+    $survivors = @(Stop-DescendantProcesses -ProcessId $OwnerProcessId)
+    $cause = if ($reason -eq 'timeout') { "超过 $TimeoutSec 秒（--timeout）" } else { '调用方已断开' }
+    $line = "$cause：已结束 $What（PID $OwnerProcessId）启动的进程。"
+    if ($survivors.Count) { $line += " 未能结束：PID $($survivors -join ', ')。" }
+    [void](Add-LogText -Path (Join-Path (Get-LocalOffloadDir) 'run-task.log') -Text ('{0:yyyy-MM-dd HH:mm:ss} {1}' -f (Get-Date), $line))
+    if ($reason -eq 'timeout') {
+        try { [Console]::Out.WriteLine("[local-offload] $line"); [Console]::Out.Flush() } catch { }
+        return 124
+    }
+    return 125
+}
+
+# Starts Invoke-CallerWatchdog on a thread of its own; when it returns, this process exits
+# with its code. Returns the PowerShell instance (keep it referenced).
+function Start-CallerWatchdog {
+    param([IntPtr]$Handle = [IntPtr]::Zero, [int]$TimeoutSec = 0, [string]$What = 'run-task')
+    $shell = [powershell]::Create()
+    [void]$shell.AddScript({
+            param($CommonPath, $LocalOffloadDir, $Handle, $TimeoutSec, $OwnerProcessId, $What)
+            . $CommonPath
+            $script:LocalOffloadDir = $LocalOffloadDir
+            # No finally: when the run ends by itself, pwsh stops this pipeline on its way out,
+            # and an Exit() there would replace the run's exit code.
+            $code = Invoke-CallerWatchdog -Handle $Handle -TimeoutSec $TimeoutSec -OwnerProcessId $OwnerProcessId -What $What
+            [Environment]::Exit($code)
+        }).AddArgument((Join-Path $PSScriptRoot 'common.ps1')).AddArgument((Get-LocalOffloadDir)).AddArgument($Handle).AddArgument($TimeoutSec).AddArgument($PID).AddArgument($What)
+    [void]$shell.BeginInvoke()
+    return $shell
+}
+
+# Runs $Action while this process's standard handles cannot be inherited. Start-Process
+# with redirection passes every inheritable handle to the child: a long-lived child (the
+# tunnel's ssh.exe) would then hold the caller's output pipe, and a caller that waits for
+# end of file on it (an SSH session, `$WORK --cmd`) would wait for ever.
+function Invoke-WithoutInheritedStdHandles {
+    param([Parameter(Mandatory)][scriptblock]$Action)
+    $native = Get-NativeMethods
+    $restore = @{}
+    foreach ($id in -10, -11, -12) {
+        $handle = $native::GetStdHandle($id)
+        if ($handle -eq [IntPtr]::Zero -or $handle -eq [IntPtr]::new(-1) -or $restore.ContainsKey($handle)) { continue }
+        [uint32]$flags = 0
+        if ($native::GetHandleInformation($handle, [ref]$flags) -and ($flags -band 1)) {
+            if ($native::SetHandleInformation($handle, 1, 0)) { $restore[$handle] = $true }
+        }
+    }
+    try {
+        & $Action
+    } finally {
+        foreach ($handle in $restore.Keys) { [void]$native::SetHandleInformation($handle, 1, 1) }
+    }
+}
+
 # Says which processes survived a stop and, in a non-elevated session, why: a process
 # started from an elevated session (every SSH session of an administrator) only stops from
 # an elevated one. Stop-Process reports no error in that case.
@@ -868,9 +1020,10 @@ function Ensure-ProjectSync {
         $remotePath = $Project.reasoningPath.Replace("'", "'\''")
         if (-not $SkipRemoteMkdir) {
             Write-Host "确保推理端目录存在：$($Config.reasoningHost):$($Project.reasoningPath)"
-            & ssh -n -o BatchMode=yes -o ConnectTimeout=10 $Config.reasoningHost "mkdir -p -- '$remotePath'" 2>&1 | Out-Host
-            if ($LASTEXITCODE -ne 0) {
+            $capture = Invoke-SshCapture -ReasoningHost $Config.reasoningHost -Command "mkdir -p -- '$remotePath' && echo __LOCAL_OFFLOAD_END__" -Sentinel '__LOCAL_OFFLOAD_END__' -TimeoutSec 20
+            if (-not $capture.Ok) {
                 Write-Host '警告：无法预先创建推理端目录（Mutagen 可能仍会尝试创建）。' -ForegroundColor Yellow
+                if ($capture.Error.Trim()) { Write-Host $capture.Error.Trim() }
             }
         }
 

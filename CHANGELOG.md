@@ -7,6 +7,27 @@ side** is the host where Claude Code runs (Linux).
 Entries from v1.0.0 on are headed by the release tag: `## vX.Y.Z — <date>`. A protocol change
 (`PROTOCOL`) raises the minor version while at 1.x and is named in its entry.
 
+## v1.1.0 — 2026-12-10
+
+Protocol 4: `run-task.ps1` has the new parameters `-TimeoutSec` and `-WatchCaller` and the exit code 124.
+
+### Added
+
+- `work-task.sh --timeout <seconds>`: stops the run and every process it started after that many seconds and exits 124. Without it there is no time limit.
+
+### Fixed
+
+- A `$WORK` call whose caller went away (killed, timed out, connection lost) left its processes running on the working side indefinitely. The working side now stops the run and every process it started, and logs it in `working/run-task.log`. Commands run through `$WORK` get NUL as standard input: a prompt gets end of file at once, as before.
+- `start-bridge` run through `$WORK --cmd` never returned: the tunnel's `ssh.exe` held the call's output open. The check of the reasoning-side listeners and the creation of the reasoning-side project folder no longer wait for ever when the Windows ssh client does not exit.
+
+### Upgrade
+
+1. Working side: `$WORK self-update`.
+2. Reasoning side: `~/.claude/skills/local-offload/reasoning/self-update.sh`.
+3. `reasoning/probe.sh`: both sides at protocol 4.
+
+A reasoning side at v1.1.0 still works with an older working side, without the two guards; `--timeout` then fails with an older-protocol hint.
+
 ## v1.0.0 — 2026-12-10
 
 The first tagged release. It contains every change listed below it.

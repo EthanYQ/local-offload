@@ -9,7 +9,7 @@
 | `probe.sh` | 只读探针（约 5 秒）：skill 安装与版本、工具、Claude Code、`reasoning.env`、`Host working-side`、隧道端口、`ssh working-side` → `run-task.ps1`、两端协议版本（`protocol`）、当前项目是否已配对（`paired`）、工作端项目目录中是否遗留 `.git`（`working-git`）、CDP、浏览器 MCP、hook 是否已注册（`hooks`）。失败项附带修复命令；`--json` 输出机器可读结果 |
 | `chrome-ready.sh` | 按需启动调试 Chrome：CDP 已可用时立即返回；否则运行 `work-task.sh chrome-start` 并等待 `/json/version` 响应，`--timeout`（默认 30 秒）同时涵盖两者（退出码 0 就绪 / 1 超时 / 3 隧道断开）。在首次调用浏览器 MCP 前运行 |
 | `verify-bridge.sh` | 五步检查：隧道端口、`run-task.ps1 chrome-status`（必要时 `chrome-start`）、CDP 版本、Mutagen 双向往返（当前目录所属的已配对项目，否则 `REASONING_PROJECT`）、`chrome-gpu` 确认硬件 GPU。任一步失败即以非零码退出；`--no-gpu` 跳过第 5 步 |
-| `work-task.sh` | 调用工作端的 `run-task.ps1`：`work-task.sh <task> [-Lines N] [-WaitSec N]`、`--cmd '<PowerShell>'` 或 `--cmd -`（从 stdin 读取，以 Base64 传输）、`--list`。项目任务在当前目录（git 顶层）所属的已配对项目中运行，`--project <name>` 指定其他项目；目录未配对时退出码为 4 |
+| `work-task.sh` | 调用工作端的 `run-task.ps1`：`work-task.sh <task> [-Lines N] [-WaitSec N]`、`--cmd '<PowerShell>'` 或 `--cmd -`（从 stdin 读取，以 Base64 传输）、`--list`。项目任务在当前目录（git 顶层）所属的已配对项目中运行，`--project <name>` 指定其他项目；目录未配对时退出码为 4。`--timeout <秒>` 到时结束本次运行及其启动的所有进程，退出码 124；`work-task.sh` 提前退出或被结束时，工作端同样结束这些进程 |
 | `pair.sh` | 将当前项目与工作端目录配对：`--status`（0 已配对 / 10 工作端开发目录下有同名的非空目录 / 11 没有或为空）、`--clone`（配对到工作端开发目录下的同名目录）、`--with <path>`。工作端目录原有内容整体移到同级的 `<path>.local-offload-bak-<yyyyMMdd-HHmmss>`，输出给出该路径，不删除任何内容；随后登记项目并创建 Mutagen 会话，首次同步使用 two-way-safe，有冲突时（退出码 13）只报告不覆盖。git 仓库只在推理端，推理端目录不必是 git 仓库。退出码 2 表示拒绝（目录与其他项目重叠、名称已占用等）。见 `references/projects.md` |
 | `migrate-names.sh` | 一次性迁移：将使用旧名称（local/remote）的安装升级到新名称，见 `CHANGELOG.md` |
 | `hooks/guard-bash.sh` | Claude Code PreToolUse hook（Bash）：拒绝在本机运行 vite、tsc、构建、测试运行器和浏览器等重负载命令，提示改用 `work-task.sh`。误判时，以 `LOCAL_OFFLOAD_ALLOW_HEAVY=1 ` 开头的命令一律放行（agent 须先征得用户同意） |

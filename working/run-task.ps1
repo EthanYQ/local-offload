@@ -51,6 +51,11 @@
     保证工作端看到推理端刚做的修改；-NoFlush 跳过。临时命令默认在本进程内运行，
     -Isolated 改为新开一个 pwsh 进程（命令会改动进程级状态时使用）。
 
+    -TimeoutSec N：N 秒后结束本次运行及其启动的所有进程，退出 124（默认不限时）。
+    -WatchCaller：标准输入到达末尾（推理端 work-task.sh 已退出或被杀、连接断开）时，
+    同样结束本次运行启动的所有进程并退出（125）。work-task.sh 在等待期间一直保持标准输入打开；
+    命令本身的标准输入改为 NUL。两者都记入 working/run-task.log。
+
     其余任务名从 config.local.json 的 tasks 表（全局，加上项目自己的 tasks）读取。
     临时命令用 -CommandBase64。
 
@@ -91,7 +96,12 @@ param(
     # ext-start / ext-stop
     [ValidatePattern('^[A-Za-z0-9._-]*$')][string]$Extension = '',
     # self-update: release (the newest vX.Y.Z tag) or main (the main tip, for testing)
-    [ValidateSet('release', 'main')][string]$Channel = 'release'
+    [ValidateSet('release', 'main')][string]$Channel = 'release',
+    # Stop this run and everything it started after N seconds; exit 124. 0: no limit.
+    [ValidateRange(0, 604800)][int]$TimeoutSec = 0,
+    # Stop this run and everything it started when standard input reaches end of file:
+    # reasoning/work-task.sh keeps it open while it waits.
+    [switch]$WatchCaller
 )
 
 $ErrorActionPreference = 'Stop'
@@ -1039,6 +1049,13 @@ function Invoke-NamedTask {
 try {
     # The reasoning side's probe asks this first: it needs no project and no config.
     if ($PSCmdlet.ParameterSetName -eq 'Task' -and $Task -eq '__version__') { exit (Show-ProtocolVersion) }
+    if ($WatchCaller -or $TimeoutSec -gt 0) {
+        $callerInput = if ($WatchCaller) { Disconnect-StandardInput } else { [IntPtr]::Zero }
+        if ($callerInput -ne [IntPtr]::Zero -or $TimeoutSec -gt 0) {
+            $what = if ($PSCmdlet.ParameterSetName -eq 'Base64') { '临时命令' } else { "任务 $Task" }
+            $script:CallerWatchdog = Start-CallerWatchdog -Handle $callerInput -TimeoutSec $TimeoutSec -What $what
+        }
+    }
     # self-update needs no config either: it must work while the config is broken.
     if ($PSCmdlet.ParameterSetName -eq 'Task' -and $Task -eq 'self-update') { exit (Update-SelfCheckout) }
     if ($ConfigPath) { $ConfigPath = (Resolve-Path -LiteralPath $ConfigPath).Path }

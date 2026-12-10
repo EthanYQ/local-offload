@@ -141,8 +141,27 @@ Notes:
   (`<<PS`) also interpolates, but then escape every PowerShell `$` as `\$`; prefer `<<'PS'`.
 - Never call `ssh` directly in a loop that reads stdin without `ssh -n`: ssh swallows
   the rest of the input. `work-task.sh` is safe except with `--cmd -`, which reads stdin.
-- Long-running processes started with `--cmd` die when SSH disconnects. Use `dev-start`
-  for anything that must keep running, or add a config task.
+- When `work-task.sh` goes away before the call returns (killed, a Bash timeout, the
+  connection lost), the working side stops the run and every process it started, and logs
+  that in `working/run-task.log`. Use `dev-start` for anything that must keep running, or
+  add a config task.
+- Never run `ssh <reasoningHost>` (or anything else that connects back to the reasoning
+  side) inside `--cmd`: from the SSH session the Windows ssh client may never exit.
+  `probe.ps1 -Reasoning` and `start-bridge` run from the working side's desktop.
+
+## Time limits: `--timeout`
+
+`work-task.sh --timeout <s> <task|--cmd …>` (1-604800 seconds) stops the run and every
+process it started after that many seconds and exits **124**, with a
+`[local-offload] 超过 N 秒（--timeout）…` line. Without it there is no limit, so long builds
+are not cut short. Use it for a command that may hang, such as a test runner that waits
+for input or a network call. `--timeout` and `--project` may come in either order before
+the task.
+
+`work-task.sh` keeps the call's standard input open for as long as it waits (passing
+`-WatchCaller`); commands on the working side get NUL as input instead, so a prompt gets
+end of file at once. A working side before protocol 4 is called again without
+`-WatchCaller` and has neither guard.
 
 ## Timing
 

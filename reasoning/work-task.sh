@@ -8,9 +8,12 @@
 #                                                 same, script read from stdin (no bash quoting)
 #   work-task.sh --list                            print the task names the working side knows
 #   work-task.sh --project <name> <task|--cmd ...> run in that paired project, not the current one
+#   work-task.sh --timeout <s> <task|--cmd ...>   stop it and everything it started after s seconds
 #
 # The exit code is run-task.ps1's exit code (255 = SSH itself failed; 4 = the current
-# directory is in no paired project: run reasoning/pair.sh there, or pass --project).
+# directory is in no paired project: run reasoning/pair.sh there, or pass --project;
+# 124 = --timeout ran out). When this script goes away before the call returns (killed,
+# timed out by its caller), the working side stops everything the call started.
 # Project tasks (config tasks, --cmd, dev-*, sync-*) run in the paired project that
 # contains the current directory (its git top level), or in $LOCAL_OFFLOAD_PROJECT /
 # --project. Ad-hoc commands run in that project's working-side folder (in the user's home
@@ -22,14 +25,26 @@ source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/common.sh"
 load_env
 require_env WORK_ALIAS WORK_PWSH WORK_RUN_TASK
 
-usage() { sed -n '2,20s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"; exit "${1:-2}"; }
+usage() { sed -n '2,23s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"; exit "${1:-2}"; }
 
 project="${LOCAL_OFFLOAD_PROJECT:-}"
-if [[ "${1:-}" == --project ]]; then
-  (($# >= 3)) || die "--project takes a project name, then the task."
-  project="$2"
-  shift 2
-fi
+timeout_sec=""
+while (($#)); do
+  case "$1" in
+    --project)
+      (($# >= 3)) || die "--project takes a project name, then the task."
+      project="$2"
+      shift 2
+      ;;
+    --timeout)
+      (($# >= 3)) || die "--timeout takes a number of seconds, then the task."
+      [[ "$2" =~ ^[1-9][0-9]{0,5}$ ]] && (($2 <= 604800)) || die "--timeout takes 1-604800 seconds, not '$2'."
+      timeout_sec="$2"
+      shift 2
+      ;;
+    *) break ;;
+  esac
+done
 [[ -z "$project" || "$project" =~ ^[A-Za-z0-9._-]+$ ]] || die "Bad project name: $project"
 (($#)) || usage
 args=()
@@ -86,17 +101,44 @@ elif [[ "$mode" == project-* && -n "$project" && " ${args[*]} " != *" -Project "
   args+=(-Project "$project")
 fi
 
+[[ -z "$timeout_sec" ]] || args+=(-TimeoutSec "$timeout_sec")
+# self-update must keep working against an older run-task.ps1 (protocol < 4).
+watch=0
+if [[ "$mode" != self-update ]]; then
+  watch=1
+fi
+
 ssh_mux_ensure
 mapfile -t mux_opts < <(work_ssh_opts)
 # stderr passes through tee, so it can be checked afterwards without delaying it or
 # mixing it into stdout.
 errlog="$(mktemp)"
-trap 'rm -f "$errlog"' EXIT
-set +e
-{ ssh "${mux_opts[@]}" "$WORK_ALIAS" "$(work_run_task_cmdline "${args[@]}")" 2>&1 1>&3 | tee "$errlog" >&2; code=${PIPESTATUS[0]}; } 3>&1
-set -e
+# ssh's standard input: a FIFO whose only writer is this shell, so it stays open while this
+# script waits and reaches end of file when it is gone. -WatchCaller on the working side then
+# stops what the call started (the Windows sshd leaves it running otherwise).
+hold_dir="$(mktemp -d)"
+trap 'rm -f "$errlog"; rm -rf "$hold_dir"' EXIT
+mkfifo "$hold_dir/in"
+# The read-write open never blocks; the read end handed to ssh then has a writer already.
+# shellcheck disable=SC2094
+exec {hold_w}<>"$hold_dir/in" {hold_r}<"$hold_dir/in"
+rm -rf "$hold_dir"
+
+run_ssh() {
+  set +e
+  { ssh "${mux_opts[@]}" "$WORK_ALIAS" "$(work_run_task_cmdline "$@")" <&"$hold_r" {hold_r}<&- {hold_w}>&- 2>&1 1>&3 | tee "$errlog" {hold_r}<&- {hold_w}>&- >&2; code=${PIPESTATUS[0]}; } 3>&1
+  set -e
+}
+if ((watch)); then run_ssh "${args[@]}" -WatchCaller; else run_ssh "${args[@]}"; fi
+param_error() { [[ $code -eq 4 || $code -eq 1 ]] && grep -qE "ParameterBindingException|A parameter cannot be found${1:+.*$1}" "$errlog"; }
+# A working side before protocol 4 does not know -WatchCaller: run again without it (the
+# parameter check fails before anything runs).
+if ((watch)) && param_error WatchCaller; then
+  echo "[local-offload] the working side runs an older protocol (no caller watchdog): \$WORK self-update" >&2
+  run_ssh "${args[@]}"
+fi
 # An older run-task.ps1 rejects parameters it does not know. Say so; no extra round trip.
-if [[ $code -eq 4 || $code -eq 1 ]] && grep -qE 'ParameterBindingException|A parameter cannot be found' "$errlog"; then
+if param_error; then
   echo "[local-offload] the working side may run an older protocol: run reasoning/probe.sh" >&2
 fi
 # --list works by asking for an unknown task, which exits 1 by design.

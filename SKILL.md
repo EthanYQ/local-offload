@@ -73,7 +73,8 @@ $WORK --cmd 'npm run lint -- --fix'   # ad hoc PowerShell, runs in the project r
 
 Config tasks (`typecheck`, `build`, ...) and `--cmd` flush Mutagen first; `--cmd '…' -NoFlush`
 skips that (~0.2 s) when the command does not read project files. `-Isolated` runs `--cmd`
-in its own pwsh process. Full contract and exit codes: [references/quoting-and-tasks.md](references/quoting-and-tasks.md).
+in its own pwsh process. `$WORK --timeout <s> …` stops the run and everything it started
+after s seconds (exit 124); killing `$WORK` stops them too. Full contract and exit codes: [references/quoting-and-tasks.md](references/quoting-and-tasks.md).
 
 ## Projects: pair before you work
 

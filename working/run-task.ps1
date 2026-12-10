@@ -260,7 +260,10 @@ function Start-DevServer {
         $other = Assert-TrackedProcess -State $previous -Config $config
         if ($other) {
             Write-Host "停止项目 $($previous.project) 的 dev server（PID $($other.Id)；一次只运行一个项目的）..."
-            [void](Stop-ProcessTree -ProcessId $other.Id)
+            if (-not (Stop-ProcessTree -ProcessId $other.Id)) {
+                Write-StopFailure -What "项目 $($previous.project) 的 dev server" -ProcessIds @($other.Id)
+                return 1
+            }
             $deadline = (Get-Date).AddSeconds(10)
             while ((Test-TcpPort -Port ([int]$previous.port)) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 300 }
         }
@@ -298,7 +301,7 @@ function Start-DevServer {
     }
 
     $logPath = Join-Path (Get-LocalOffloadDir) 'vite.log'
-    $processId = Start-DetachedCommand -Name 'dev-start' -Command $command -WorkingDirectory $workingDirectory -LogPath $logPath
+    $processId = Start-DetachedCommand -Name 'dev-start' -Command $command -WorkingDirectory $workingDirectory -LogPath $logPath -LogPathUsed ([ref]$logPath)
     if (-not $processId) { return 1 }
 
     Write-StateJson -Name 'vite.json' -Value ([pscustomobject]@{
@@ -344,7 +347,10 @@ function Stop-DevServer {
     if ($tracked) {
         $label = if ($state.project) { "，项目 $($state.project)" } else { '' }
         Write-Host "停止 dev 进程树（PID $($tracked.Id)$label）..."
-        [void](Stop-ProcessTree -ProcessId $tracked.Id)
+        if (-not (Stop-ProcessTree -ProcessId $tracked.Id)) {
+            Write-StopFailure -What 'dev server' -ProcessIds @($tracked.Id)
+            return 1
+        }
         $stopped = $true
     } elseif ($state) {
         Write-Host "记录的 dev 进程已不存在（PID $($state.pid)），清理状态。"
@@ -382,6 +388,9 @@ function Stop-DevServer {
 
 function Show-DevLogs {
     $logPath = Join-Path (Get-LocalOffloadDir) 'vite.log'
+    # dev-start writes to a log of its own when vite.log was held by another process.
+    $state = Read-StateJson -Name 'vite.json'
+    if ($state -and $state.PSObject.Properties['log'] -and $state.log -and (Test-Path -LiteralPath $state.log)) { $logPath = $state.log }
     if (-not (Test-Path -LiteralPath $logPath)) {
         Write-Host "暂无日志：$logPath"
         return 0
@@ -755,7 +764,10 @@ function Stop-DevServerIn {
     $process = Get-TrackedProcess -State $state
     if ($process) {
         Write-Host "停止在该目录运行的 dev server（PID $($process.Id)）..."
-        [void](Stop-ProcessTree -ProcessId $process.Id)
+        if (-not (Stop-ProcessTree -ProcessId $process.Id)) {
+            Write-StopFailure -What 'dev server' -ProcessIds @($process.Id)
+            return
+        }
     }
     Remove-StateJson -Name 'vite.json'
 }
@@ -972,8 +984,13 @@ function Invoke-ExtStop {
     $stateName = "ext-$($ext.name).json"
     $state = Read-StateJson -Name $stateName
     $process = Get-TrackedProcess -State $state
-    if ($process) { [void](Stop-ProcessTree -ProcessId $process.Id); Write-Host "已停止 $($ext.name)（PID $($process.Id)）。" }
-    elseif (-not $ext.stop) { Write-Host "没有由 ext-start 启动的 $($ext.name) 进程。" }
+    if ($process) {
+        if (-not (Stop-ProcessTree -ProcessId $process.Id)) {
+            Write-StopFailure -What $ext.name -ProcessIds @($process.Id)
+            return 1
+        }
+        Write-Host "已停止 $($ext.name)（PID $($process.Id)）。"
+    } elseif (-not $ext.stop) { Write-Host "没有由 ext-start 启动的 $($ext.name) 进程。" }
     if ($state) { Remove-StateJson -Name $stateName }
     return $code
 }

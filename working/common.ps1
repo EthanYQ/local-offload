@@ -579,6 +579,24 @@ function Get-PwshWmiExecutable {
     return (Get-PwshExecutable)
 }
 
+# Appends a line to a log, sharing it with other readers and writers. False when the file
+# cannot be opened (another process holds it without sharing write access).
+function Add-LogText {
+    param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][AllowEmptyString()][string]$Text)
+    try {
+        $stream = [System.IO.File]::Open($Path, [System.IO.FileMode]::Append, [System.IO.FileAccess]::Write, [System.IO.FileShare]::ReadWrite)
+        try {
+            $bytes = [System.Text.UTF8Encoding]::new($false).GetBytes($Text + [Environment]::NewLine)
+            $stream.Write($bytes, 0, $bytes.Length)
+        } finally {
+            $stream.Dispose()
+        }
+        return $true
+    } catch {
+        return $false
+    }
+}
+
 # Start a PowerShell command detached from the caller: through WMI (Win32_Process.Create),
 # so it survives the SSH session (or the start-bridge.cmd window) that started it, with the
 # user's PATH and profile variables (a WMI process inherits WmiPrvSE's environment). Output
@@ -594,8 +612,20 @@ function Start-DetachedCommand {
         [Parameter(Mandatory)][string]$Name,
         [Parameter(Mandatory)][string]$Command,
         [Parameter(Mandatory)][string]$WorkingDirectory,
-        [Parameter(Mandatory)][string]$LogPath
+        [Parameter(Mandatory)][string]$LogPath,
+        # Receives the log the output goes to: $LogPath, or the per-start fallback.
+        [ref]$LogPathUsed
     )
+    # The header goes in first. When another process holds the log (an earlier launcher
+    # that still runs, for example), the output goes to a log of its own for this start.
+    $header = "`n===== $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') ${Name}: $Command ====="
+    if (-not (Add-LogText -Path $LogPath -Text $header)) {
+        $fallback = Join-Path (Split-Path -Parent $LogPath) ("{0}-{1:yyyyMMdd-HHmmss}{2}" -f [System.IO.Path]::GetFileNameWithoutExtension($LogPath), (Get-Date), [System.IO.Path]::GetExtension($LogPath))
+        Write-Host "警告：$LogPath 被其他进程占用，本次输出写入 $fallback。" -ForegroundColor Yellow
+        $LogPath = $fallback
+        [void](Add-LogText -Path $LogPath -Text $header)
+    }
+    if ($LogPathUsed) { $LogPathUsed.Value = $LogPath }
     $launcherPath = Join-Path (Get-StateDirectory) "$Name.ps1"
     $machinePath = [Environment]::GetEnvironmentVariable('Path', 'Machine')
     $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
@@ -625,7 +655,6 @@ if (-not `$ok) { exit 1 }
 exit 0
 "@
     [System.IO.File]::WriteAllText($launcherPath, $launcher, [System.Text.UTF8Encoding]::new($false))
-    Add-Content -LiteralPath $LogPath -Encoding utf8 -Value "`n===== $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') ${Name}: $Command ====="
     $result = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{
         CommandLine      = "`"$(Join-Path $env:SystemRoot 'System32\conhost.exe')`" --headless `"$(Get-PwshWmiExecutable)`" -NoProfile -NonInteractive -File `"$launcherPath`""
         CurrentDirectory = $WorkingDirectory
@@ -637,20 +666,153 @@ exit 0
     return [int]$result.ProcessId
 }
 
+# When a process started. Win32_Process.CreationDate comes from the system's process list,
+# so it is readable for every process; Process.StartTime needs a handle, which a
+# non-elevated session does not get for a process started over SSH (an elevated session).
+function Get-ProcessStartTime {
+    param([Parameter(Mandatory)][int]$ProcessId)
+    try {
+        $created = (Get-CimInstance Win32_Process -Filter "ProcessId = $ProcessId" -ErrorAction Stop).CreationDate
+        if ($created) { return [datetime]$created }
+    } catch { }
+    try { return (Get-Process -Id $ProcessId -ErrorAction Stop).StartTime } catch { return $null }
+}
+
 # A process recorded in a state file, if it is still the same process (PID reuse after a
-# reboot is caught by comparing start times).
+# reboot is caught by comparing start times). A process whose start time cannot be read
+# counts as the recorded one: a state file must never be dropped while its process runs.
 function Get-TrackedProcess {
     param($State)
     if (-not $State -or -not $State.pid) { return $null }
     $process = Get-Process -Id ([int]$State.pid) -ErrorAction SilentlyContinue
     if (-not $process) { return $null }
-    try {
-        $recorded = [datetime]::Parse([string]$State.startedAt)
-        if ([Math]::Abs(($process.StartTime - $recorded).TotalSeconds) -gt 10) { return $null }
-    } catch {
-        return $null
-    }
+    try { $recorded = [datetime]::Parse([string]$State.startedAt) } catch { return $null }
+    $started = Get-ProcessStartTime -ProcessId $process.Id
+    if ($started -and [Math]::Abs(($started - $recorded).TotalSeconds) -gt 10) { return $null }
     return $process
+}
+
+# Stops each process tree. Returns the root PIDs that are still running afterwards.
+function Stop-ProcessTrees {
+    param([int[]]$ProcessIds)
+    $alive = New-Object System.Collections.Generic.List[int]
+    foreach ($processId in @($ProcessIds | Where-Object { $_ } | Select-Object -Unique)) {
+        if (-not (Stop-ProcessTree -ProcessId $processId)) { $alive.Add($processId) }
+    }
+    return $alive.ToArray()
+}
+
+# Says which processes survived a stop and, in a non-elevated session, why: a process
+# started from an elevated session (every SSH session of an administrator) only stops from
+# an elevated one. Stop-Process reports no error in that case.
+function Write-StopFailure {
+    param([Parameter(Mandatory)][string]$What, [Parameter(Mandatory)][int[]]$ProcessIds)
+    Write-Host "警告：$What（PID $($ProcessIds -join ', ')）未能结束。" -ForegroundColor Yellow
+    if (-not (Test-IsElevated)) {
+        Write-Host '  它可能由提升权限的会话（例如推理端经 SSH）启动，当前会话无权结束它：请在"以管理员身份运行"的 PowerShell 中运行 stop-bridge.ps1。' -ForegroundColor Yellow
+    }
+}
+
+# Win32_Process records of every process: ProcessId, ParentProcessId, Name, CreationDate,
+# CommandLine. CommandLine is empty for a process this session may not open, such as one
+# started over SSH (elevated) seen from a non-elevated desktop session.
+function Get-ProcessTable {
+    return @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
+            Select-Object ProcessId, ParentProcessId, Name, CreationDate, CommandLine)
+}
+
+# The -R specs and the destination (the last argument) of an ssh.exe command line.
+function Get-SshForwardInfo {
+    param([string]$CommandLine)
+    if (-not $CommandLine) { return [pscustomobject]@{ Specs = @(); Host = '' } }
+    $specs = @([regex]::Matches($CommandLine, '(?:^|\s)-R\s+"?([^\s"]+)"?') | ForEach-Object { $_.Groups[1].Value })
+    $tokens = @([regex]::Matches($CommandLine.Trim(), '"[^"]*"|\S+') | ForEach-Object { $_.Value.Trim('"') })
+    return [pscustomobject]@{ Specs = $specs; Host = $(if ($tokens.Count -gt 1) { $tokens[-1] } else { '' }) }
+}
+
+# The reasoning-side port of an ssh -R spec (127.0.0.1:<port>:<host>:<port>).
+function Get-ForwardReasoningPort {
+    param([string]$Spec)
+    $parts = $Spec.Split(':')
+    if ($parts.Count -eq 4) { return [int]$parts[1] }
+    if ($parts.Count -eq 3) { return [int]$parts[0] }
+    return 0
+}
+
+# Bridge processes of this checkout that no state file tracks, found by command line:
+#   main      ssh.exe forwarding sshReversePort or cdpPort to reasoningHost;
+#   ext       this checkout's .state\ext-tunnel.ps1 launcher, or ssh.exe forwarding an
+#             extension's reasoning-side port to reasoningHost;
+#   watchdog  this checkout's .state\watchdog.ps1 launcher.
+# Returns one record per process tree: Id (its root: the launcher's conhost, else the
+# ssh.exe), CreationDate, Specs and Host (of its ssh.exe; empty when none is visible).
+# Skips the tree of -TrackedId and any tree that runs this process (the watchdog runs
+# stop-bridge). Command lines a session may not read (see Get-ProcessTable) are not found.
+function Find-UntrackedBridgeProcess {
+    param(
+        [Parameter(Mandatory)][ValidateSet('main', 'ext', 'watchdog')][string]$Kind,
+        $Config,
+        [int]$TrackedId = 0,
+        [object[]]$Processes
+    )
+    if (-not $Processes) { $Processes = Get-ProcessTable }
+    $byId = @{}
+    foreach ($process in $Processes) { $byId[[int]$process.ProcessId] = $process }
+    $ancestors = New-Object 'System.Collections.Generic.HashSet[int]'
+    $current = $PID
+    while ($current -and $byId.ContainsKey($current) -and $ancestors.Add($current)) { $current = [int]$byId[$current].ParentProcessId }
+
+    $launcher = switch ($Kind) { 'ext' { 'ext-tunnel.ps1' } 'watchdog' { 'watchdog.ps1' } default { '' } }
+    $launcherPath = if ($launcher) { Join-Path (Get-StateDirectory) $launcher } else { '' }
+    $isLauncher = {
+        param($Process)
+        $launcherPath -and $Process -and $Process.CommandLine -and $Process.Name -in 'conhost.exe', 'pwsh.exe' -and
+        $Process.CommandLine.IndexOf($launcherPath, [StringComparison]::OrdinalIgnoreCase) -ge 0
+    }
+    $rootOf = {
+        param($Process)
+        $root = $Process
+        $seen = New-Object 'System.Collections.Generic.HashSet[int]'
+        while ($seen.Add([int]$root.ProcessId)) {
+            $parent = $byId[[int]$root.ParentProcessId]
+            if (-not (& $isLauncher $parent)) { break }
+            $root = $parent
+        }
+        return $root
+    }
+
+    $found = [ordered]@{}
+    if ($Kind -ne 'watchdog' -and $Config -and $Config.reasoningHost) {
+        $ports = if ($Kind -eq 'main') { @([int]$Config.sshReversePort, [int]$Config.cdpPort) }
+        else { @(Get-ExtensionForwardSpecs -Config $Config | ForEach-Object { Get-ForwardReasoningPort $_ }) }
+        foreach ($process in $Processes) {
+            if ($process.Name -ne 'ssh.exe' -or -not $process.CommandLine) { continue }
+            $info = Get-SshForwardInfo -CommandLine $process.CommandLine
+            if ($info.Host -ne $Config.reasoningHost) { continue }
+            if (-not @($info.Specs | Where-Object { (Get-ForwardReasoningPort $_) -in $ports }).Count) { continue }
+            $root = & $rootOf $process
+            $found[[string]$root.ProcessId] = [pscustomobject]@{
+                Id = [int]$root.ProcessId; CreationDate = $root.CreationDate; Specs = $info.Specs; Host = $info.Host
+            }
+        }
+    }
+    foreach ($process in $Processes) {
+        if (-not (& $isLauncher $process)) { continue }
+        $root = & $rootOf $process
+        if ($found.Contains([string]$root.ProcessId)) { continue }
+        $found[[string]$root.ProcessId] = [pscustomobject]@{
+            Id = [int]$root.ProcessId; CreationDate = $root.CreationDate; Specs = @(); Host = ''
+        }
+    }
+    return @($found.Values | Where-Object { $_.Id -ne $TrackedId -and -not $ancestors.Contains($_.Id) })
+}
+
+# True when two lists of ssh -R specs hold the same specs, in any order.
+function Test-SameForwards {
+    param([string[]]$First, [string[]]$Second)
+    $one = @($First | Where-Object { $_ } | Sort-Object -Unique)
+    $two = @($Second | Where-Object { $_ } | Sort-Object -Unique)
+    return ($one.Count -gt 0 -and ($one -join ' ') -eq ($two -join ' '))
 }
 
 function Show-LogTail {
@@ -849,10 +1011,21 @@ function Get-ExtensionTunnel {
     return [pscustomobject]@{ State = $state; Process = $process }
 }
 
+# Stops the extension tunnel: the one ext-tunnel.json tracks and any this checkout started
+# that no state file tracks (Find-UntrackedBridgeProcess; needs -Config for the ssh.exe
+# ones). Drops ext-tunnel.json only once its process is gone. Returns $true when nothing is
+# left running.
 function Stop-ExtensionTunnel {
+    param($Config)
     $tunnel = Get-ExtensionTunnel
-    if ($tunnel.Process) { [void](Stop-ProcessTree -ProcessId $tunnel.Process.Id) }
-    if ($tunnel.State) { Remove-StateJson -Name 'ext-tunnel.json' }
+    $trackedId = if ($tunnel.Process) { $tunnel.Process.Id } else { 0 }
+    $untracked = @(Find-UntrackedBridgeProcess -Kind ext -Config $Config -TrackedId $trackedId | ForEach-Object Id)
+    if ($trackedId) { Write-Host "停止扩展隧道（PID $trackedId）。" }
+    if ($untracked.Count) { Write-Host "停止未记录在状态文件中的扩展隧道（PID $($untracked -join ', ')）。" }
+    $alive = @(Stop-ProcessTrees -ProcessIds @(@($trackedId | Where-Object { $_ }) + $untracked))
+    if ($tunnel.State -and $trackedId -notin $alive) { Remove-StateJson -Name 'ext-tunnel.json' }
+    if ($alive.Count) { Write-StopFailure -What '扩展隧道' -ProcessIds $alive; return $false }
+    return $true
 }
 
 # The idle watchdog (bridge-watchdog.ps1) that start-bridge.ps1 started, if it still runs.
@@ -860,15 +1033,79 @@ function Get-BridgeWatchdog {
     return (Get-TrackedProcess -State (Read-StateJson -Name 'watchdog.json'))
 }
 
+# Stops the watchdog watchdog.json tracks and any other watchdog of this checkout (never
+# the one running this process). Drops watchdog.json only once its process is gone.
+# Returns $true when it stopped at least one and none is left.
 function Stop-BridgeWatchdog {
     $process = Get-BridgeWatchdog
-    if ($process) { [void](Stop-ProcessTree -ProcessId $process.Id) }
-    Remove-StateJson -Name 'watchdog.json'
-    return [bool]$process
+    $trackedId = if ($process) { $process.Id } else { 0 }
+    $ids = @(@($trackedId | Where-Object { $_ }) + @(Find-UntrackedBridgeProcess -Kind watchdog -TrackedId $trackedId | ForEach-Object Id))
+    $alive = @(Stop-ProcessTrees -ProcessIds $ids)
+    if ($trackedId -notin $alive) { Remove-StateJson -Name 'watchdog.json' }
+    if ($alive.Count) { Write-StopFailure -What '空闲看门狗' -ProcessIds $alive; return $false }
+    return ($ids.Count -gt 0)
 }
 
-# (Re)start the extensions' tunnel when its forwards changed or it is not running.
-# Returns 0 running (or nothing to forward), 1 failed.
+# Asks the reasoning side to end its stale sshd sessions that still listen on the ports
+# this side is about to forward (reasoning/clear-stale-listeners.sh, run over the same
+# ssh login as the tunnels; the reasoning side's skill lives at
+# ~/.claude/skills/local-offload). Never fails the caller: an older reasoning side without
+# the script, or a failed ssh, is a warning. Returns Cleared (ports freed now), Busy (ports
+# still held) and Kept (the reasons, one line per listener left alone).
+function Clear-ReasoningListeners {
+    param([Parameter(Mandatory)]$Config, [Parameter(Mandatory)][int[]]$Ports)
+    $result = [pscustomobject]@{ Ok = $false; Cleared = @(); Busy = @(); Kept = @() }
+    $script = '$HOME/.claude/skills/local-offload/reasoning/clear-stale-listeners.sh'
+    $command = "s=`"$script`"; if [ -x `"`$s`" ]; then `"`$s`" $($Ports -join ' '); else echo MISSING=1; fi; echo __LOCAL_OFFLOAD_END__"
+    $capture = Invoke-SshCapture -ReasoningHost $Config.reasoningHost -Command $command -Sentinel '__LOCAL_OFFLOAD_END__' -TimeoutSec 20
+    if (-not $capture.Ok) {
+        $reason = if ($capture.TimedOut) { 'timed out' } else { (($capture.Error + $capture.Output) -split "`n" | Where-Object { $_.Trim() } | Select-Object -Last 1) }
+        Write-Host "警告：无法检查推理端端口 $($Ports -join ', ') 上残留的监听（ssh：$reason）。" -ForegroundColor Yellow
+        return $result
+    }
+    foreach ($line in ($capture.Output -split "`r?`n")) {
+        if ($line -match '^MISSING=') {
+            Write-Host '警告：推理端没有 reasoning/clear-stale-listeners.sh（版本较旧），无法清理残留的端口监听；请更新推理端的 skill。' -ForegroundColor Yellow
+            return $result
+        }
+        if ($line -match '^CLEARED=(\d+) pid (\d+)') {
+            $result.Cleared += [int]$Matches[1]
+            Write-Host "已结束推理端残留的 sshd 会话（PID $($Matches[2])），释放 127.0.0.1:$($Matches[1])。"
+        } elseif ($line -match '^BUSY=(\d+)') {
+            $result.Busy += [int]$Matches[1]
+        } elseif ($line -match '^KEPT=(.*)$') {
+            $result.Kept += $Matches[1]
+        }
+    }
+    foreach ($port in $result.Busy) {
+        $why = @($result.Kept | Where-Object { $_ -like "$port *" })
+        Write-Host "警告：推理端 127.0.0.1:$port 仍被占用，未自动清理：$($why -join '; ')" -ForegroundColor Yellow
+    }
+    $result.Ok = $true
+    return $result
+}
+
+# The reasoning-side port an ssh -R refused ("remote port forwarding failed for listen
+# port N"), from the last lines of a log; 0 when there is none.
+function Get-ForwardFailurePort {
+    param([string]$LogPath, [int]$Lines = 20)
+    if (-not $LogPath -or -not (Test-Path -LiteralPath $LogPath)) { return 0 }
+    $text = (Get-Content -LiteralPath $LogPath -Tail $Lines -Encoding utf8 -ErrorAction SilentlyContinue) -join "`n"
+    $match = [regex]::Matches($text, 'remote port forwarding failed for listen port (\d+)')
+    if ($match.Count) { return [int]$match[$match.Count - 1].Groups[1].Value }
+    return 0
+}
+
+# What to tell the user when the reasoning side refuses a forward.
+function Write-ForwardFailureHint {
+    param([Parameter(Mandatory)][int]$Port, [Parameter(Mandatory)]$Config)
+    Write-Host "推理端 127.0.0.1:$Port 已被占用（多为上次连接断开后残留的 sshd 会话，推理端 sshd 要到 ClientAliveInterval × ClientAliveCountMax 之后才结束它）。" -ForegroundColor Yellow
+    Write-Host "  查看与清理：ssh $($Config.reasoningHost) ~/.claude/skills/local-offload/reasoning/clear-stale-listeners.sh $Port ；或等推理端超时后重新运行 start-bridge。" -ForegroundColor Yellow
+}
+
+# (Re)start the extensions' tunnel when its forwards changed or it is not running. An
+# untracked tunnel of this checkout with exactly the wanted forwards is adopted; any other
+# is stopped. Returns 0 running (or nothing to forward), 1 failed.
 function Start-ExtensionTunnel {
     param([Parameter(Mandatory)]$Config, [switch]$Force)
     $specs = @(Get-ExtensionForwardSpecs -Config $Config)
@@ -878,31 +1115,58 @@ function Start-ExtensionTunnel {
         Write-Host "扩展隧道已在运行（PID $($tunnel.Process.Id)）：$wanted"
         return 0
     }
-    Stop-ExtensionTunnel
+    if (-not $Force -and -not $tunnel.Process -and $specs.Count) {
+        $orphans = @(Find-UntrackedBridgeProcess -Kind ext -Config $Config)
+        if ($orphans.Count -eq 1 -and $orphans[0].Host -eq $Config.reasoningHost -and (Test-SameForwards $orphans[0].Specs $specs) -and $orphans[0].CreationDate) {
+            Write-StateJson -Name 'ext-tunnel.json' -Value ([pscustomobject]@{
+                    pid           = $orphans[0].Id
+                    startedAt     = ([datetime]$orphans[0].CreationDate).ToString('o')
+                    reasoningHost = $Config.reasoningHost
+                    forwards      = $wanted
+                }) | Out-Null
+            Write-Host "扩展隧道已在运行，但没有状态文件：已接管（PID $($orphans[0].Id)）：$wanted"
+            return 0
+        }
+    }
+    if (-not (Stop-ExtensionTunnel -Config $Config)) {
+        Write-Host '旧的扩展隧道仍在运行，未启动新的扩展隧道。' -ForegroundColor Yellow
+        return 1
+    }
     if (-not $specs.Count) { Write-Host '没有需要转发的扩展端口。'; return 0 }
+    $ports = @($specs | ForEach-Object { Get-ForwardReasoningPort $_ })
+    [void](Clear-ReasoningListeners -Config $Config -Ports $ports)
     $ssh = (Get-Command ssh -ErrorAction Stop).Source
     $arguments = @('-N', '-o', 'ExitOnForwardFailure=yes', '-o', 'ServerAliveInterval=30', '-o', 'ServerAliveCountMax=3', '-o', 'BatchMode=yes')
     foreach ($spec in $specs) { $arguments += @('-R', $spec) }
     $arguments += $Config.reasoningHost
     $command = "& '$($ssh.Replace("'", "''"))' $(($arguments | ForEach-Object { "'$($_.Replace("'", "''"))'" }) -join ' ')"
-    $logPath = Join-Path (Get-LocalOffloadDir) 'ext-tunnel.log'
-    $processId = Start-DetachedCommand -Name 'ext-tunnel' -Command $command -WorkingDirectory $env:USERPROFILE -LogPath $logPath
-    if (-not $processId) { return 1 }
-    Write-StateJson -Name 'ext-tunnel.json' -Value ([pscustomobject]@{
-            pid           = $processId
-            startedAt     = (Get-Date).ToString('o')
-            reasoningHost = $Config.reasoningHost
-            forwards      = $wanted
-        }) | Out-Null
-    Start-Sleep -Seconds 3
-    if (-not (Get-Process -Id $processId -ErrorAction SilentlyContinue)) {
+    for ($attempt = 1; $attempt -le 2; $attempt++) {
+        $logPath = Join-Path (Get-LocalOffloadDir) 'ext-tunnel.log'
+        $processId = Start-DetachedCommand -Name 'ext-tunnel' -Command $command -WorkingDirectory $env:USERPROFILE -LogPath $logPath -LogPathUsed ([ref]$logPath)
+        if (-not $processId) { return 1 }
+        Write-StateJson -Name 'ext-tunnel.json' -Value ([pscustomobject]@{
+                pid           = $processId
+                startedAt     = (Get-Date).ToString('o')
+                reasoningHost = $Config.reasoningHost
+                forwards      = $wanted
+            }) | Out-Null
+        Start-Sleep -Seconds 3
+        if (Get-Process -Id $processId -ErrorAction SilentlyContinue) {
+            Write-Host "扩展隧道已启动（PID $processId）：$wanted"
+            return 0
+        }
         Remove-StateJson -Name 'ext-tunnel.json'
-        Write-Host "扩展隧道启动后退出（端口被占用？）。最近日志（$logPath）："
+        $failedPort = Get-ForwardFailurePort -LogPath $logPath
+        if ($failedPort -and $attempt -eq 1 -and (Clear-ReasoningListeners -Config $Config -Ports @($failedPort)).Cleared -contains $failedPort) {
+            Write-Host "推理端端口 $failedPort 已释放，重试一次扩展隧道。"
+            continue
+        }
+        Write-Host "扩展隧道启动后退出。最近日志（$logPath）："
         Show-LogTail -Path $logPath -Lines 15
+        if ($failedPort) { Write-ForwardFailureHint -Port $failedPort -Config $Config }
         return 1
     }
-    Write-Host "扩展隧道已启动（PID $processId）：$wanted"
-    return 0
+    return 1
 }
 
 # Register (or re-register) the scheduled task that starts the debug Chrome in the user's

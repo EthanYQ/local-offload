@@ -9,6 +9,8 @@
 | 现象 | 处理 |
 | --- | --- |
 | 推理端 `127.0.0.1:2222` / `9222` 未监听 | 在工作端运行 `working\start-bridge.cmd`（桌面 “local-offload bridge”）。查看 `working/ssh-tunnel.err.log`：推理端端口被占用时，`ExitOnForwardFailure` 会使 ssh 立即退出 |
+| `remote port forwarding failed for listen port <N>` | 推理端仍有旧的 sshd 会话监听 `127.0.0.1:<N>`（工作端断开时未关闭 TCP 连接）。`start-bridge` 启动隧道前会请推理端清理，失败时再清理一次并重试一次。仍失败时在推理端运行 `~/.claude/skills/local-offload/reasoning/clear-stale-listeners.sh <N>` 查看占用者（`KEPT=` 行），或等推理端 sshd 的保活时限过后重新运行 `start-bridge`；缩短该时限见 [setup-working-side.md 第 3 节](setup-working-side.md#3-工作端到推理端的免密登录) |
+| `start-bridge` 报 `ext-tunnel.log` “being used by another process”，或 `probe.ps1` 警告 `untracked` | 有本工具启动的隧道、扩展隧道或看门狗没有状态文件。运行 `working\stop-bridge.cmd`，再运行 `start-bridge.cmd`。`stop-bridge` 报告无法结束的进程时，在“以管理员身份运行”的 PowerShell 中运行 `stop-bridge.ps1`；不要手动 `Stop-Process`，未提升的会话无法结束经 SSH 启动的进程 |
 | `work-task.sh` 退出码 255 | SSH 失败：隧道断开或公钥未授权。运行 `reasoning/verify-bridge.sh` |
 | `setup-ssh-alias.sh` 提示公钥未授权 | 在工作端管理员 PowerShell 中执行它输出的命令（调用 `setup-host.ps1 -AuthorizedKeyPath … -FixAuthorizedKeysAcl`） |
 | 执行 `pwsh.exe` 报 `Access is denied` 或 `The system cannot execute the specified program` | 工作端安装的是 Store 版 PowerShell，Session 0 无法执行。安装 MSI 版或便携版，将目录加到机器级 PATH 前部，重启 `sshd`，并用 `setup-ssh-alias.sh --pwsh` 指定其绝对路径 |

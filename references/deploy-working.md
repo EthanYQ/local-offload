@@ -176,8 +176,12 @@ fine: projects are paired later), starts the reverse tunnel and wakes the GPU Ch
 safe to re-run. `chrome-gpu` must print `GPU : hardware`
 (exit 0); exit 2 means SwiftShader: the user must be at an unlocked desktop session.
 Tunnel errors are in `$SKILL/working/ssh-tunnel.err.log`; a `remote port forwarding failed`
-there means something else already holds 2222/9222 on the reasoning side (often a stale tunnel:
-`ssh <reasoningHost> "ss -ltnp | grep -E ':(2222|9222) '"`).
+there means something else still holds 2222/9222 on the reasoning side. Before each start,
+`start-bridge` runs `reasoning/clear-stale-listeners.sh` on the reasoning side over the same
+login, which ends stale sshd sessions of this workstation that hold those ports (an older
+reasoning side without the script only gets a warning). When the port stays busy, the error
+names it: `ssh <reasoningHost> ~/.claude/skills/local-offload/reasoning/clear-stale-listeners.sh <port>`
+shows what holds it (`KEPT=`); see references/recovery.md.
 
 ## 6. Reasoning-side config
 

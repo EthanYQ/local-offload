@@ -55,7 +55,7 @@
 
 - 推理端端口不能与主隧道的 `sshReversePort`（2222）或 `cdpPort`（9222）相同。
 - 两个扩展不能使用同一个推理端端口：按文件夹名排序，后出现的扩展报错。
-- 推理端端口须在 1024 以上，且未被推理端的其他程序占用；否则扩展隧道启动失败（`ExitOnForwardFailure`），原因见 `working/ext-tunnel.log`，主隧道不受影响。
+- 推理端端口须在 1024 以上，且未被推理端的其他程序占用；否则扩展隧道启动失败（`ExitOnForwardFailure`），原因见 `working/ext-tunnel.log`，主隧道不受影响。之前的扩展隧道断开后残留在推理端的 sshd 监听，在启动前自动清理（见 [setup-working-side.md 第 3 节](setup-working-side.md#3-工作端到推理端的免密登录)）。
 - 工作端端口通常只需监听 `127.0.0.1`，无需在 Windows 防火墙中开放：隧道在工作端本机连接该端口。
 
 `start` 仅适用于**无界面**程序（服务、CLI、`node` 脚本）。有界面的工具（Blender、Unity）由用户手动打开：后台启动的窗口会出现在错误的会话中，或抢占用户焦点。此类扩展不定义 `start`，`ext-start` 会提示 agent 请用户启动。

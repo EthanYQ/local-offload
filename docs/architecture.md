@@ -141,6 +141,7 @@ Windows 服务（包括 OpenSSH Server 的 `sshd`）运行在 Session 0。Sessio
 **保护推理端。** 推理端是这套环境中最需要保护的机器：
 
 - SSH 只允许密钥登录，及时安装系统更新；
+- sshd 使用较短的保活时限（例如 `ClientAliveInterval 30`、`ClientAliveCountMax 3`），断开的工作端留下的隧道监听很快关闭；
 - 不与他人共用推理端账户，也不在推理端运行不受信任的多用户服务。
 
 **降低影响。**
@@ -157,4 +158,5 @@ Windows 服务（包括 OpenSSH Server 的 `sshd`）运行在 Session 0。Sessio
 
 - 不为隧道开放入站端口：隧道由工作端向外建立，只监听推理端的 `127.0.0.1`；`setup-host.ps1` 仅在 `-OpenFirewall` 时创建 22 端口入站规则。OpenSSH 安装程序自己添加的入站规则和 sshd 的默认监听不受桥接控制，见上文“可选加固”。
 - 只转发列出的端口：`sshReversePort` → 工作端 22、`cdpPort`，以及扩展在 `extension.json` 中声明的端口。
+- 只结束自己的残留会话：建立隧道前，工作端经自己的 SSH 登录运行 `reasoning/clear-stale-listeners.sh`，它只结束同时满足以下条件的进程：属于同一用户的 sshd 会话进程、监听 `127.0.0.1:<待转发端口>`、其 SSH 连接的对端 IP 与调用方相同、不是调用方自己的会话或其上级进程。其他监听者保持不变并被报告。
 - 不绕过或隐藏于安全软件。需要放行时，由用户和 IT 管理员按 [setup-working-side.md 第 7 节](setup-working-side.md#7-安全软件) 加入允许列表。

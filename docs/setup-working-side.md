@@ -87,6 +87,10 @@ ssh <reasoningHost> echo ok               # 不应再要求输入密码
 
 反方向（推理端到工作端）的密钥由推理端的 `reasoning/setup-ssh-alias.sh` 配置。
 
+建立隧道前，`start-bridge.ps1` 和 `ext-reload` 经同一登录在推理端运行 `~/.claude/skills/local-offload/reasoning/clear-stale-listeners.sh`（推理端 skill 的固定安装位置），结束推理端残留的、仍占用待转发端口的 sshd 会话。该登录因此不能使用强制命令（`command=`）。推理端没有该脚本（旧版本）时只给出警告。
+
+推理端 sshd 建议设置较短的保活时限，例如在 `/etc/ssh/sshd_config.d/` 下的文件中写入 `ClientAliveInterval 30` 和 `ClientAliveCountMax 3`，再 `sshd -t` 检查并重新加载 ssh 服务。工作端未关闭 TCP 连接就断开（睡眠、断网）时，推理端在 `ClientAliveInterval` × `ClientAliveCountMax` 秒内保留旧隧道的监听，期间新隧道无法转发这些端口。
+
 ## 4. 启动与停止
 
 日常使用 `working\start-bridge.cmd`（或桌面快捷方式 “local-offload bridge”，由 `setup-host.ps1 -DesktopShortcut` 创建）。它查找 PowerShell 7 并运行 `start-bridge.ps1`（不带 `-WithChrome`：调试 Chrome 由推理端的 `chrome-ready.sh` 按需启动）；成功后 5 秒自动关闭，失败时保留窗口并指出日志位置。`working\stop-bridge.cmd`（桌面快捷方式 “local-offload bridge (stop)”）同理，停止隧道、扩展隧道和调试 Chrome，暂停同步。两个 `.cmd` 都将额外参数原样传给对应的 `.ps1`。
@@ -100,11 +104,13 @@ pwsh -NoProfile -File .\working\start-bridge.ps1
 `start-bridge.ps1` 依次：
 
 1. 为每个项目创建或恢复 Mutagen 会话（`two-way-resolved`，排除 `node_modules`、`.git`、`dist`、`.claude`），等待进入 watching；
-2. 启动保活的 SSH 反向隧道：推理端 `127.0.0.1:<sshReversePort>` → 工作端 22，推理端 `127.0.0.1:<cdpPort>` → 工作端 `<cdpPort>`；有扩展时另起扩展隧道；
-3. 指定 `-WithChrome` 时，通过计划任务启动调试 Chrome；
-4. 从推理端确认端口已监听。
+2. 启动保活的 SSH 反向隧道：推理端 `127.0.0.1:<sshReversePort>` → 工作端 22，推理端 `127.0.0.1:<cdpPort>` → 工作端 `<cdpPort>`。启动前先请推理端清理这些端口上残留的 sshd 会话（见第 3 节）；推理端仍报告端口被占用（`remote port forwarding failed`）时，再清理一次并重试一次，仍失败则指出端口；
+3. 从推理端确认端口已监听；
+4. `tunnelIdleHours` 大于 0 时启动空闲看门狗；
+5. 有扩展时另起扩展隧道。扩展隧道失败只给出警告，不影响主隧道、看门狗和“桥接已就绪”；
+6. 指定 `-WithChrome` 时，通过计划任务启动调试 Chrome。
 
-其他参数：`-SkipMutagen`、`-SkipTunnel`、`-ConfigPath`。重复运行不会产生重复进程。
+其他参数：`-SkipMutagen`、`-SkipTunnel`、`-ConfigPath`。重复运行不会产生重复进程：隧道、扩展隧道和看门狗以 `working/.state/` 中的状态文件记录。状态文件丢失时，`start-bridge.ps1` 按命令行找到本工具启动的进程：转发端口与当前配置一致的隧道被接管（重新写入状态文件），其他的先停止。`stop-bridge.ps1` 同样停止没有状态文件的这些进程。
 
 `tunnelIdleHours` 大于 0 时，`start-bridge.ps1` 另在后台启动空闲看门狗 `bridge-watchdog.ps1`（无窗口）。它每 5 分钟检查一次：
 
@@ -118,6 +124,8 @@ pwsh -NoProfile -File .\working\stop-bridge.ps1                    # 停止隧�
 pwsh -NoProfile -File .\working\stop-bridge.ps1 -StopChrome        # 同时停止调试 Chrome（不影响日常使用的 Chrome）
 pwsh -NoProfile -File .\working\stop-bridge.ps1 -TerminateMutagen  # 删除 Mutagen 会话而不是暂停
 ```
+
+经 SSH 启动的进程（例如推理端运行 `ext-reload` 启动的扩展隧道）具有管理员权限；未提升的桌面 PowerShell 读不到它们的命令行，也无法结束它们（`Stop-Process` 不报错，进程仍在）。`stop-bridge.ps1` 报告无法结束的进程时，在“以管理员身份运行”的 PowerShell 中再运行一次 `stop-bridge.ps1`。
 
 隧道、Mutagen 和调试 Chrome 是长期运行的进程；重启或注销后需重新运行 `start-bridge.cmd`。隧道建立后，推理端可自行完成其余操作：`chrome-start` / `chrome-restart`、`dev-start` / `dev-stop`、`sync-status` / `sync-resume` / `sync-create`，以及新项目的配对（`pair.sh`）。
 
@@ -168,7 +176,7 @@ pwsh -NoProfile -File .\working\handoff.ps1 -Format args        # reasoning/setu
 | 文件 | 内容 |
 | --- | --- |
 | `working/ssh-tunnel.log`、`working/ssh-tunnel.err.log` | 反向隧道输出 |
-| `working/ext-tunnel.log` | 扩展隧道输出 |
+| `working/ext-tunnel.log` | 扩展隧道输出。该文件被其他进程占用时，本次启动改写 `working/ext-tunnel-<yyyyMMdd-HHmmss>.log` 并给出警告（`vite.log` 同理） |
 | `working/chrome-cdp.log` | 调试 Chrome 的启停 |
 | `working/vite.log` | `dev-start` 启动的 Vite（推理端用 `work-task.sh dev-logs` 查看） |
 | `working/ext-<name>.log` | 扩展 `start` 命令的输出 |

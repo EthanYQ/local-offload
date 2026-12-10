@@ -61,26 +61,49 @@ function New-ConfigFromPrompt {
     Write-Host '如需调整端口、Chrome 路径或任务表，请编辑该文件后重新运行。'
 }
 
+# Starts the main tunnel unless it runs: the one ssh-tunnel.json tracks, or an untracked one
+# with exactly this config's forwards (adopted: the state file is written again). Other
+# untracked tunnels of this config are stopped first. Returns the ssh.exe PID, 0 on failure.
 function Start-ReverseTunnel {
     param([Parameter(Mandatory)]$Config)
 
     $state = Read-StateJson -Name 'ssh-tunnel.json'
-    if ($state -and $state.pid) {
-        $running = Get-Process -Id ([int]$state.pid) -ErrorAction SilentlyContinue
-        $commandLine = if ($running) { Get-ProcessCommandLine -ProcessId ([int]$state.pid) } else { $null }
-        if ($running -and $commandLine -and $commandLine -match '\bssh(\.exe)?\b' -and $commandLine -match '\-R') {
-            if ($state.reasoningHost -eq $Config.reasoningHost) {
-                Write-Host "SSH 反向隧道已在运行（PID $($state.pid)）。"
-                return [int]$state.pid
-            }
-            throw "已有指向 $($state.reasoningHost) 的隧道（PID $($state.pid)）。请先运行 working/stop-bridge.ps1。"
+    $tracked = Get-TrackedProcess -State $state
+    if ($tracked) {
+        if ($state.reasoningHost -eq $Config.reasoningHost) {
+            Write-Host "SSH 反向隧道已在运行（PID $($tracked.Id)）。"
+            return [int]$tracked.Id
         }
-        Remove-StateJson -Name 'ssh-tunnel.json'
+        throw "已有指向 $($state.reasoningHost) 的隧道（PID $($tracked.Id)）。请先运行 working/stop-bridge.ps1。"
+    }
+    # The recorded process is gone (or the PID now belongs to another process).
+    if ($state) { Remove-StateJson -Name 'ssh-tunnel.json' }
+
+    $forwards = @(
+        "127.0.0.1:$($Config.sshReversePort):127.0.0.1:22",
+        "127.0.0.1:$($Config.cdpPort):127.0.0.1:$($Config.cdpPort)"
+    )
+    $orphans = @(Find-UntrackedBridgeProcess -Kind main -Config $Config)
+    if ($orphans.Count -eq 1 -and (Test-SameForwards $orphans[0].Specs $forwards) -and $orphans[0].CreationDate) {
+        $orphan = $orphans[0]
+        Write-TunnelState -ProcessId $orphan.Id -StartedAt ([datetime]$orphan.CreationDate) -Config $Config -Command "(adopted) $($orphan.Specs -join ' ') $($orphan.Host)"
+        Write-Host "SSH 反向隧道已在运行，但没有状态文件：已接管（PID $($orphan.Id)）。"
+        return $orphan.Id
+    }
+    if ($orphans.Count) {
+        Write-Host "停止未记录在状态文件中的 SSH 隧道（PID $(($orphans | ForEach-Object Id) -join ', ')）..."
+        $alive = @(Stop-ProcessTrees -ProcessIds @($orphans | ForEach-Object Id))
+        if ($alive.Count) {
+            Write-StopFailure -What '旧的 SSH 反向隧道' -ProcessIds $alive
+            throw '旧的 SSH 反向隧道仍占用端口，未启动新的隧道。'
+        }
     }
 
     if (-not (Test-TcpPort -Port 22)) {
         Write-Host '警告：本机 127.0.0.1:22 未监听，请确认 OpenSSH Server 已启动。' -ForegroundColor Yellow
     }
+
+    [void](Clear-ReasoningListeners -Config $Config -Ports @([int]$Config.sshReversePort, [int]$Config.cdpPort))
 
     $ssh = (Get-Command ssh -ErrorAction Stop).Source
     $stdoutLog = Join-Path (Get-LocalOffloadDir) 'ssh-tunnel.log'
@@ -91,34 +114,46 @@ function Start-ReverseTunnel {
         '-o', 'ExitOnForwardFailure=yes',
         '-o', 'ServerAliveInterval=30',
         '-o', 'ServerAliveCountMax=3',
-        '-R', "127.0.0.1:$($Config.sshReversePort):127.0.0.1:22",
-        '-R', "127.0.0.1:$($Config.cdpPort):127.0.0.1:$($Config.cdpPort)",
+        '-R', $forwards[0],
+        '-R', $forwards[1],
         $Config.reasoningHost
     )
 
-    Write-Host "建立 SSH 反向隧道：$($Config.reasoningHost)（推理端 $($Config.sshReversePort)→工作端 22，$($Config.cdpPort)→工作端 $($Config.cdpPort)）"
-    $process = Start-Process -FilePath $ssh -ArgumentList $arguments `
-        -RedirectStandardOutput $stdoutLog -RedirectStandardError $stderrLog `
-        -WindowStyle Hidden -PassThru
+    for ($attempt = 1; $attempt -le 2; $attempt++) {
+        Write-Host "建立 SSH 反向隧道：$($Config.reasoningHost)（推理端 $($Config.sshReversePort)→工作端 22，$($Config.cdpPort)→工作端 $($Config.cdpPort)）"
+        $process = Start-Process -FilePath $ssh -ArgumentList $arguments `
+            -RedirectStandardOutput $stdoutLog -RedirectStandardError $stderrLog `
+            -WindowStyle Hidden -PassThru
 
-    Start-Sleep -Seconds 2
-    if ($process.HasExited) {
+        Start-Sleep -Seconds 2
+        if (-not $process.HasExited) {
+            Write-TunnelState -ProcessId $process.Id -StartedAt $process.StartTime -Config $Config -Command ($arguments -join ' ')
+            Write-Host "SSH 反向隧道已启动（PID $($process.Id)）。"
+            return [int]$process.Id
+        }
+        $failedPort = Get-ForwardFailurePort -LogPath $stderrLog
+        if ($failedPort -and $attempt -eq 1 -and (Clear-ReasoningListeners -Config $Config -Ports @($failedPort)).Cleared -contains $failedPort) {
+            Write-Host "推理端端口 $failedPort 已释放，重试一次。"
+            continue
+        }
         Write-Host "SSH 隧道启动后立即退出（exit $($process.ExitCode)）。错误输出：" -ForegroundColor Red
         Show-LogTail -Path $stderrLog -Lines 30
+        if ($failedPort) { Write-ForwardFailureHint -Port $failedPort -Config $Config }
         return 0
     }
+    return 0
+}
 
+function Write-TunnelState {
+    param([int]$ProcessId, [datetime]$StartedAt, $Config, [string]$Command)
     Write-StateJson -Name 'ssh-tunnel.json' -Value ([pscustomobject]@{
-            pid        = $process.Id
+            pid           = $ProcessId
             reasoningHost = $Config.reasoningHost
-            sshPort    = $Config.sshReversePort
-            cdpPort    = $Config.cdpPort
-            startedAt  = (Get-Date).ToString('o')
-            command    = ($arguments -join ' ')
+            sshPort       = $Config.sshReversePort
+            cdpPort       = $Config.cdpPort
+            startedAt     = $StartedAt.ToString('o')
+            command       = $Command
         }) | Out-Null
-
-    Write-Host "SSH 反向隧道已启动（PID $($process.Id)）。"
-    return [int]$process.Id
 }
 
 function Test-RemoteTunnel {
@@ -145,8 +180,15 @@ function Start-BridgeWatchdog {
     $enabled = $Config.tunnelIdleHours -gt 0 -or ($dryRun -and [bool]$env:LOCAL_OFFLOAD_IDLE_MINUTES)
     $running = Get-BridgeWatchdog
     if (-not $enabled) {
-        if ($running -and (Stop-BridgeWatchdog)) { Write-Host 'tunnelIdleHours 为 0：已停止空闲看门狗。' }
+        if (Stop-BridgeWatchdog) { Write-Host 'tunnelIdleHours 为 0：已停止空闲看门狗。' }
         return
+    }
+    # A watchdog no state file tracks (its settings are unknown) is stopped, never adopted.
+    $orphans = @(Find-UntrackedBridgeProcess -Kind watchdog -TrackedId $(if ($running) { $running.Id } else { 0 }) | ForEach-Object Id)
+    if ($orphans.Count) {
+        Write-Host "停止未记录在状态文件中的空闲看门狗（PID $($orphans -join ', ')）。"
+        $alive = @(Stop-ProcessTrees -ProcessIds $orphans)
+        if ($alive.Count) { Write-StopFailure -What '空闲看门狗' -ProcessIds $alive }
     }
     if ($running) {
         Write-Host "空闲看门狗已在运行（PID $($running.Id)）。"
@@ -232,18 +274,29 @@ try {
         }
     }
 
+    $warnings = @()
     if (-not $SkipTunnel) {
         $tunnelPid = Start-ReverseTunnel -Config $config
         if ($tunnelPid -eq 0) { throw 'SSH 反向隧道未能启动。' }
         Start-Sleep -Milliseconds 800
         [void](Test-RemoteTunnel -Config $config)
-        # Ports of user extensions (docs/extending.md) ride a second tunnel.
-        if (@(Get-ExtensionForwardSpecs -Config $config).Count) {
-            if ((Start-ExtensionTunnel -Config $config) -ne 0) {
-                Write-Host '警告：扩展隧道未能启动（见 working/ext-tunnel.log）；主隧道不受影响。' -ForegroundColor Yellow
-            }
+        # The watchdog first: a failing extension step must never leave the idle close off.
+        try {
+            Start-BridgeWatchdog -Config $config
+        } catch {
+            $warnings += "空闲看门狗未能启动：$($_.Exception.Message)"
         }
-        Start-BridgeWatchdog -Config $config
+        # Ports of user extensions (docs/extending.md) ride a second tunnel; the main tunnel
+        # does not depend on it.
+        try {
+            if (@(Get-ExtensionForwardSpecs -Config $config).Count -or (Get-ExtensionTunnel).State) {
+                if ((Start-ExtensionTunnel -Config $config) -ne 0) {
+                    $warnings += '扩展隧道未能启动（见上方输出与 working/ext-tunnel.log）；主隧道不受影响。'
+                }
+            }
+        } catch {
+            $warnings += "扩展隧道未能启动：$($_.Exception.Message)；主隧道不受影响。"
+        }
     }
 
     $chromeReady = $true
@@ -253,6 +306,7 @@ try {
 
     Write-Host ''
     Write-Host '桥接已就绪。' -ForegroundColor Green
+    foreach ($warning in $warnings) { Write-Host "警告：$warning" -ForegroundColor Yellow }
     if ($sessions) { Write-Host "  Mutagen 会话：$($sessions -join ', ')" }
     Write-Host '  推理端首次配置所需的参数与交接消息：'
     Write-Host "    pwsh -NoProfile -File `"$(Join-Path (Get-LocalOffloadDir) 'handoff.ps1')`""

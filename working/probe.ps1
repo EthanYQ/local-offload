@@ -155,6 +155,29 @@ if ($state -and $state.pid -and (Get-Process -Id ([int]$state.pid) -ErrorAction 
     Add-Result 'tunnel' 'fail' 'reverse tunnel not running' "double-click $(Join-Path $here 'start-bridge.cmd')  (an agent runs: pwsh -NoProfile -File `"$(Join-Path $here 'start-bridge.ps1')`")"
 }
 
+# Bridge processes that no state file tracks (left over by an interrupted start or stop):
+# they hold ports and logs, so start-bridge cannot replace them. stop-bridge stops them;
+# Stop-Process from a desktop PowerShell often cannot (see references/recovery.md).
+$untracked = @()
+$processTable = Get-ProcessTable
+$trackedMain = Get-TrackedProcess -State $state
+$trackedExt = (Get-ExtensionTunnel).Process
+$trackedWatchdog = Get-BridgeWatchdog
+foreach ($kind in 'main', 'ext', 'watchdog') {
+    $trackedId = switch ($kind) {
+        'main' { if ($trackedMain) { $trackedMain.Id } else { 0 } }
+        'ext' { if ($trackedExt) { $trackedExt.Id } else { 0 } }
+        default { if ($trackedWatchdog) { $trackedWatchdog.Id } else { 0 } }
+    }
+    $label = @{ main = 'tunnel'; ext = 'extension tunnel'; watchdog = 'watchdog' }[$kind]
+    foreach ($process in @(Find-UntrackedBridgeProcess -Kind $kind -Config $config -TrackedId $trackedId -Processes $processTable)) {
+        $untracked += "$label PID $($process.Id)$(if ($process.Specs.Count) { " ($($process.Specs -join ' '))" })"
+    }
+}
+$stopBridge = "double-click $(Join-Path $here 'stop-bridge.cmd'), then the start shortcut  (an agent runs: pwsh -NoProfile -File `"$(Join-Path $here 'stop-bridge.ps1')`")"
+if ($untracked.Count) { Add-Result 'untracked' 'warn' "running without a state file: $($untracked -join '; ')" $stopBridge }
+else { Add-Result 'untracked' 'ok' 'no bridge process runs untracked' }
+
 if ($mutagen -and $config -and $config.projects.Count) {
     foreach ($project in $config.projects) {
         $id = "sync:$($project.name)"

@@ -7,6 +7,37 @@ side** is the host where Claude Code runs (Linux).
 Entries from v1.0.0 on are headed by the release tag: `## vX.Y.Z — <date>`. A protocol change
 (`PROTOCOL`) raises the minor version while at 1.x and is named in its entry.
 
+## Leftover tunnels and stale reasoning-side listeners — 2026-12-10
+
+### Added
+
+- `reasoning/clear-stale-listeners.sh <port>...`: ends sshd sessions on the reasoning side that still listen on `127.0.0.1:<port>` after their working side went away without closing TCP. It ends a process only when it is an sshd session of the calling user, listens on that port, has the caller's IP as its SSH peer, and is not the caller's own session or one of its ancestors. It prints `KEY=value` lines (`CALLER`, `FREE`, `CLEARED`, `KEPT`, `BUSY`).
+- Before starting the main tunnel or the extension tunnel, the working side runs that script over its own ssh login for the ports it is about to forward. An older reasoning side without the script gets a warning only.
+- The working-side `probe.ps1` warns `untracked` when a tunnel, extension tunnel or idle watchdog of this checkout runs without a state file; the fix is `stop-bridge`.
+
+### Changed
+
+- `start-bridge` adopts a running tunnel or extension tunnel whose state file is missing when its forwards match the configuration, and stops it otherwise. It stops an untracked idle watchdog before starting its own.
+- `start-bridge` starts the idle watchdog before the extension tunnel. A failing extension tunnel is a warning: the watchdog still starts and "桥接已就绪" is still printed.
+- `stop-bridge` also stops tunnels, extension tunnels and watchdogs of this checkout that no state file tracks.
+- A `remote port forwarding failed for listen port <N>` error names the port and how to clear it; when the reasoning side frees the port, the start is retried once.
+- When another process holds `ext-tunnel.log` or `vite.log`, the start writes to `<name>-<yyyyMMdd-HHmmss>.log` and warns, instead of failing.
+- Documentation: shorter sshd keepalive limits for the reasoning side (for example `ClientAliveInterval 30`, `ClientAliveCountMax 3`); a recovery entry for `remote port forwarding failed`.
+
+### Fixed
+
+- `start-bridge` run from a normal (non-elevated) desktop PowerShell deleted the state file of an extension tunnel or main tunnel started over SSH (elevated), which it could neither inspect nor stop, then failed on the log that tunnel still held. The idle watchdog was skipped, and `stop-bridge` could no longer find the tunnel. Processes are now recognised by their start time from the system process list, and a state file is removed only after its process has ended.
+- `stop-bridge`, `dev-stop` and `ext-stop` no longer report success or drop the state file when the process survived; they name the process and, in a non-elevated session, say to run `stop-bridge` from an elevated PowerShell.
+
+### Upgrade
+
+1. Reasoning side: `git -C ~/.claude/skills/local-offload pull --ff-only`. Do this first, so the working side finds `clear-stale-listeners.sh`.
+2. Working side: `$WORK self-update`.
+3. Optional, needs root on the reasoning side: set `ClientAliveInterval 30` and `ClientAliveCountMax 3` in a file under `/etc/ssh/sshd_config.d/`, run `sshd -t`, then reload the ssh service.
+4. If a tunnel was left without a state file, run `working\stop-bridge.cmd` (from a PowerShell opened with "Run as administrator" if it reports a process it could not end), then the start shortcut.
+
+No protocol change (`PROTOCOL` stays 3).
+
 ## v1.0.0 — 2026-12-10
 
 The first tagged release. It contains every change listed below it.

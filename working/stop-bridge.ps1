@@ -19,48 +19,30 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'common.ps1')
 Initialize-Utf8Console
 
+# Stops the main tunnel: the one ssh-tunnel.json tracks and any ssh.exe forwarding this
+# config's ports to reasoningHost that no state file tracks. Drops ssh-tunnel.json only
+# once its process is gone.
 function Stop-ReverseTunnel {
     param($Config)
 
     $state = Read-StateJson -Name 'ssh-tunnel.json'
-    $targets = New-Object System.Collections.Generic.List[int]
+    $tracked = Get-TrackedProcess -State $state
+    $trackedId = if ($tracked) { $tracked.Id } else { 0 }
+    $targets = @(@($trackedId | Where-Object { $_ }) + @(Find-UntrackedBridgeProcess -Kind main -Config $Config -TrackedId $trackedId | ForEach-Object Id))
+    $alive = @()
 
-    if ($state -and $state.pid) {
-        $processId = [int]$state.pid
-        $commandLine = Get-ProcessCommandLine -ProcessId $processId
-        if ($commandLine -and $commandLine -match '\bssh(\.exe)?\b' -and $commandLine -match '\-R') {
-            $targets.Add($processId)
-        }
-    }
-
-    if ($targets.Count -eq 0 -and $Config) {
-        $marker = "127.0.0.1:$($Config.sshReversePort):127.0.0.1:22"
-        $processes = Get-CimInstance Win32_Process -Filter "Name='ssh.exe'" -ErrorAction SilentlyContinue
-        foreach ($process in $processes) {
-            if ($process.CommandLine -and
-                $process.CommandLine.IndexOf($marker, [StringComparison]::OrdinalIgnoreCase) -ge 0 -and
-                $process.CommandLine.IndexOf($Config.reasoningHost, [StringComparison]::OrdinalIgnoreCase) -ge 0) {
-                $targets.Add([int]$process.ProcessId)
-            }
-        }
-    }
-
-    $targets = @($targets | Select-Object -Unique)
     if ($targets.Count -eq 0) {
         Write-Host '没有发现本工具启动的 SSH 反向隧道。'
     } else {
-        foreach ($processId in $targets) {
-            Write-Host "停止 SSH 反向隧道进程 PID $processId ..."
-            [void](Stop-ProcessTree -ProcessId $processId)
-        }
-        $alive = @($targets | Where-Object { Get-Process -Id $_ -ErrorAction SilentlyContinue })
+        foreach ($processId in $targets) { Write-Host "停止 SSH 反向隧道进程 PID $processId ..." }
+        $alive = @(Stop-ProcessTrees -ProcessIds $targets)
         if ($alive.Count -gt 0) {
-            Write-Host "警告：仍有 ssh 进程未退出：$($alive -join ', ')" -ForegroundColor Yellow
+            Write-StopFailure -What 'SSH 反向隧道' -ProcessIds $alive
         } else {
             Write-Host 'SSH 反向隧道已停止。'
         }
     }
-    Remove-StateJson -Name 'ssh-tunnel.json'
+    if ($trackedId -notin $alive) { Remove-StateJson -Name 'ssh-tunnel.json' }
 }
 
 function Stop-MutagenSync {
@@ -128,7 +110,7 @@ try {
     Write-Host '=== LocalOffload 桥接停止 ===' -ForegroundColor Cyan
     if (Stop-BridgeWatchdog) { Write-Host '已停止空闲看门狗。' }
     Stop-ReverseTunnel -Config $config
-    if ((Get-ExtensionTunnel).Process) { Write-Host '停止扩展隧道。'; Stop-ExtensionTunnel }
+    [void](Stop-ExtensionTunnel -Config $config)
     Stop-MutagenSync -Config $config -Terminate:$TerminateMutagen
     if ($StopChrome) { Stop-DebugChrome }
 

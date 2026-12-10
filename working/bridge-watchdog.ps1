@@ -75,10 +75,8 @@ function Get-BridgeActivity {
 }
 
 function Get-TunnelPid {
-    $state = Read-StateJson -Name 'ssh-tunnel.json'
-    if (-not $state -or -not $state.pid) { return 0 }
-    $commandLine = Get-ProcessCommandLine -ProcessId ([int]$state.pid)
-    if ($commandLine -and $commandLine -match '\bssh(\.exe)?\b' -and $commandLine -match '\-R') { return [int]$state.pid }
+    $process = Get-TrackedProcess -State (Read-StateJson -Name 'ssh-tunnel.json')
+    if ($process) { return [int]$process.Id }
     return 0
 }
 

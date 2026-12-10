@@ -58,6 +58,15 @@ $SKILL/reasoning/setup-claude.sh             # chrome-devtools-mcp (user scope, 
   against heavy commands, a browser guard (starts Chrome, refuses `bringToFront`) and a
   session-start status line. Other hooks there are kept. Ask the user to restart Claude Code
   afterwards.
+- Recommend shorter keepalive limits for this host's sshd, for example
+  `ClientAliveInterval 30` and `ClientAliveCountMax 3` in a file under
+  `/etc/ssh/sshd_config.d/`, then `sshd -t` and a reload of the ssh service. When the
+  working side vanishes without closing TCP (sleep, network change), sshd keeps its tunnel
+  listeners for `ClientAliveInterval` × `ClientAliveCountMax` seconds, and a restarted
+  bridge cannot forward those ports until then. The working side clears such listeners
+  itself before each start (`reasoning/clear-stale-listeners.sh`, run over its own ssh
+  login); shorter limits also cover the time in between. Editing sshd needs root: ask the
+  user first, and never do it in a session that would lose its only way in.
 
 ## R2. Verify the bridge
 

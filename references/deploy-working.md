@@ -127,9 +127,10 @@ All over `ssh -o BatchMode=yes <reasoningHost> "<command>"`. Only what the probe
     If the reasoning side cannot reach the Git host, copy this checkout instead (no `.git`, so
     later updates repeat this):
     `git -C "$SKILL" archive --format=tar HEAD | ssh <reasoningHost> "mkdir -p ~/.claude/skills/local-offload && tar -x -C ~/.claude/skills/local-offload"`
-  - revision differs: `git -C ~/.claude/skills/local-offload pull --ff-only` on the side
-    that is behind (here: `git -C "$SKILL" pull --ff-only`). Both sides must run the same
-    revision: the reasoning-side scripts call this machine's `run-task.ps1`.
+  - `protocol` fails: update the side that is behind. Reasoning side:
+    `~/.claude/skills/local-offload/reasoning/self-update.sh`; here:
+    `pwsh -NoProfile -File "$SKILL/working/run-task.ps1" -Task self-update`. Both sides must
+    run the same protocol: the reasoning-side scripts call this machine's `run-task.ps1`.
 
 Then fetch the key the reasoning side will use to log in here (creates one if it has none):
 

@@ -65,7 +65,7 @@ $WORK sync-create              # (re)create this project's Mutagen session; sync
 $WORK projects                 # the paired projects and both dev folders
 $WORK --project <name> <task>  # run in that project instead of the current folder's
 $WORK host-repair              # re-point the Chrome scheduled task (headless, takes no focus) and the desktop shortcuts (start, stop) at this checkout
-$WORK self-update              # git pull --ff-only the working side's skill checkout (refuses if it has uncommitted changes)
+$WORK self-update              # move the working side's skill checkout to the newest release (refuses if it has uncommitted changes)
 $WORK typecheck                # project tasks from config.local.json (also: build)
 $WORK --list                   # every task name the working side knows
 $WORK --cmd 'npm run lint -- --fix'   # ad hoc PowerShell, runs in the project root

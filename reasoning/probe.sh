@@ -24,15 +24,25 @@ REPO="$(dirname "$HERE")"
 SKILL_DIR="$HOME/.claude/skills/local-offload"
 ids=() statuses=() details=() fixes=()
 add() { ids+=("$1"); statuses+=("$2"); details+=("${3:-}"); fixes+=("${4:-}"); }
+# A checkout's version for display, from `git describe`: the release tag (v1.0.0), commits
+# past it (v1.0.0-2-gabc1234), or before the first release the short commit, marked.
+release_label() {
+  case "$1" in
+    v[0-9]*) printf '%s' "$1" ;;
+    '' | '?') printf '?' ;;
+    *) printf '%s (no release tag)' "$1" ;;
+  esac
+}
+release_of() { release_label "$(git -C "$1" describe --tags --always --match 'v[0-9]*' 2>/dev/null)"; }
 
 # ------------------------------------------------------------------ this host
 add role info "reasoning side ($(uname -sm), user $(id -un), repo $REPO)"
 
 if [[ -f "$SKILL_DIR/SKILL.md" ]]; then
   if [[ "$(readlink -f "$SKILL_DIR")" == "$REPO" ]]; then
-    add skill ok "$SKILL_DIR at $(git -C "$REPO" rev-parse --short HEAD 2>/dev/null || echo '?')"
+    add skill ok "$SKILL_DIR at $(release_of "$REPO")"
   else
-    add skill info "running from $REPO; the installed copy is $SKILL_DIR at $(git -C "$SKILL_DIR" rev-parse --short HEAD 2>/dev/null || echo '?')"
+    add skill info "running from $REPO; the installed copy is $SKILL_DIR at $(release_of "$SKILL_DIR")"
   fi
 else
   add skill fail "not installed at $SKILL_DIR" "git clone <repo-url> $SKILL_DIR"
@@ -116,18 +126,19 @@ PS
   if grep -q '^run-task-ok$' <<<"$out"; then
     add working-ssh ok "ssh $WORK_ALIAS -> run-task.ps1"
     # The two sides must speak the same protocol (the PROTOCOL file); commits may differ.
-    my_rev="$(git -C "$REPO" rev-parse --short HEAD 2>/dev/null || echo '?')"
+    my_rev="$(release_of "$REPO")"
     my_protocol="$(local_protocol)"
     vout="$(timeout 30 ssh "${ssh_opts[@]}" -n "$WORK_ALIAS" "$(work_run_task_cmdline -Task __version__)" 2>&1)"
     vcode=$?
     vout="$(tr -d '\r' <<<"$vout")"
     work_protocol="$(sed -n 's/^PROTOCOL=\([0-9][0-9]*\)$/\1/p' <<<"$vout" | head -1)"
-    work_rev="$(sed -n 's/^REV=//p' <<<"$vout" | head -1)"
+    # REV= is the working side's `git describe` (only the short commit on versions before releases).
+    work_rev="$(release_label "$(sed -n 's/^REV=//p' <<<"$vout" | head -1)")"
     if [[ -n "$work_protocol" ]]; then
-      detail="reasoning side $my_protocol ($my_rev), working side $work_protocol (${work_rev:-?})"
-      if ((work_protocol == my_protocol)); then add protocol ok "$my_protocol; reasoning side at $my_rev, working side at ${work_rev:-?}"
+      detail="reasoning side $my_protocol ($my_rev), working side $work_protocol ($work_rev)"
+      if ((work_protocol == my_protocol)); then add protocol ok "$my_protocol; reasoning side at $my_rev, working side at $work_rev"
       elif ((work_protocol < my_protocol)); then add protocol fail "$detail" "\$WORK self-update"
-      else add protocol fail "$detail" "git -C ~/.claude/skills/local-offload pull --ff-only"; fi
+      else add protocol fail "$detail" "$SKILL_DIR/reasoning/self-update.sh"; fi
     elif ((vcode == 1)) && grep -qE '未知任务|[Uu]nknown' <<<"$vout"; then
       add protocol warn "the working side does not know __version__: protocol 0, this side is $my_protocol" "\$WORK self-update"
     else

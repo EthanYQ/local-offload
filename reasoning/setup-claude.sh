@@ -163,6 +163,6 @@ else
   ok "Registered the local-offload hooks in $SETTINGS (guard-bash, guard-chrome, session-start)."
 fi
 for script in guard-bash.sh guard-chrome.sh session-start.sh; do
-  [[ -x "$HOOKS_DIR/$script" ]] || warn "$HOOKS_DIR/$script is missing: update the installed skill (git -C ~/.claude/skills/local-offload pull --ff-only)."
+  [[ -x "$HOOKS_DIR/$script" ]] || warn "$HOOKS_DIR/$script is missing: update the installed skill (~/.claude/skills/local-offload/reasoning/self-update.sh)."
 done
 echo "Restart Claude Code to load '$NAME' and the hooks."

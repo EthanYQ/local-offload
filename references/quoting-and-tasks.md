@@ -26,6 +26,7 @@ ssh working-side "<WORK_PWSH>" -NoProfile -NonInteractive -File "<WORK_RUN_TASK>
 | `-WorkingPathB64` | `project-*` tasks (pairing, driven by `reasoning/pair.sh`) |
 | `-SyncMode two-way-resolved\|two-way-safe` | `sync-create`. Default `two-way-resolved` |
 | `-Extension <name>` | `ext-start`, `ext-stop` |
+| `-Channel release\|main` | `self-update`: the newest release tag, or the `main` tip (for testing). Default `release` |
 
 Paths travel as base64url without padding (`b64url` in `reasoning/common.sh`),
 because `cmd.exe` passes `[-A-Za-z0-9_]` through untouched. `work-task.sh <task> [args…]`
@@ -64,8 +65,8 @@ user's home folder, after the same `UNPAIRED=` line. The other tasks (`chrome-*`
 | `sync-pause` | `mutagen sync pause` for that session. | 0 / 1 |
 | `sync-flush` | `mutagen sync flush` for that session (20 s timeout): edits made on the reasoning side reach the working side now instead of at Mutagen's next 10 s rescan. | 0 synced / 1 paused, missing session, or timeout |
 | `host-repair` | Re-registers `LocalOffload-ChromeCDP` for this checkout, started through `conhost --headless` so no console flashes or takes focus; re-creates the desktop shortcuts (start and stop); rewrites config keys from before the working/reasoning rename. Old name: `chrome-task-repair`. Needs no admin rights over SSH. | 0 / 1 registration failed |
-| `self-update` | `git pull --ff-only` of the working-side checkout that holds `run-task.ps1`. | 0 updated or already current / 2 uncommitted changes there (lists them, touches nothing) / 1 git failed |
-| `__version__` | Prints `PROTOCOL=<n>` (the `PROTOCOL` file) and `REV=<short sha or unknown>`. Needs no project and no config. `probe.sh` calls it. | 0 |
+| `self-update` | Updates the working-side checkout that holds `run-task.ps1` to the newest release: fetches the tags and fast-forwards the branch `release` to the newest `vX.Y.Z` tag, creating the branch or switching to it from `main`. Before the first tag exists, and with `-Channel main` (for testing), `git pull --ff-only` of `main`. Needs no config. `reasoning/self-update.sh` does the same for the reasoning-side install. | 0 updated or already current / 2 uncommitted changes there (lists them, touches nothing) / 1 git failed, or the checkout is on another branch |
+| `__version__` | Prints `PROTOCOL=<n>` (the `PROTOCOL` file) and `REV=<git describe: v1.0.0, v1.0.0-2-gabc1234, or a short sha before the first release; unknown>`. Needs no project and no config. `probe.sh` calls it. | 0 |
 | `projects` | Prints `WORKING_DEV_ROOT=`, `REASONING_DEV_ROOT=` and one `PROJECT=<name>⇥<reasoning path>⇥<working path>⇥<port>` line per project. | 0 |
 | `project-lookup` | `-ReasoningPathB64 [-WorkingPathB64]`: `PAIRED=` (project containing that folder), the candidate working-side folder (`-WorkingPathB64`, else `workingDevRoot\<folder name>`) and what it holds: `EXISTS`, `EMPTY`, `IS_GIT`, `ORIGIN`, `HEAD`, `BRANCH`, `DIRTY`, `USED_BY`, `NAME_TAKEN`; `PAIRED_HAS_GIT=1\|0` says whether the paired project's working-side folder contains `.git`. | 0 |
 | `project-prepare` | `-WorkingPathB64 -ReasoningPathB64`: makes the folder an empty one. A missing folder is created; a non-empty one is moved whole to `<path>.local-offload-bak-<yyyyMMdd-HHmmss>` (a Vite from `dev-start` in it is stopped first). Prints `PREPARED=<path>`, `MOVED_TO=<backup or empty>`; refusals print `REFUSED=<reason>`, failures `ERROR=<message>`. | 0 / 2 refused (a file, overlaps a paired project's folder, or the reasoning-side folder is already paired) / 1 error (nothing half-moved) |

@@ -52,12 +52,26 @@ protocol_line() { grep -A1 'protocol' <<<"$output"; }
   [[ "$(protocol_line)" == *"self-update"* ]]
 }
 
-@test "a higher working-side protocol fails and says to pull here" {
+@test "a higher working-side protocol fails and says to self-update here" {
   export FAKE_VERSION_OUT=$'PROTOCOL=99\nREV=abc1234'
   run "$PROBE"
   [ "$status" -eq 1 ]
   [[ "$output" == *"[FAIL] protocol"* ]]
-  [[ "$(protocol_line)" == *"pull --ff-only"* ]]
+  [[ "$(protocol_line)" == *"reasoning/self-update.sh"* ]]
+}
+
+@test "the protocol line shows the working side's release tag" {
+  export FAKE_VERSION_OUT=$'PROTOCOL='"$LOCAL_PROTOCOL"$'\nREV=v1.2.0'
+  run "$PROBE"
+  [[ "$output" == *"[ OK ] protocol"* ]]
+  [[ "$output" == *"working side at v1.2.0"* ]]
+  [[ "$output" != *"v1.2.0 (no release tag)"* ]]
+}
+
+@test "the protocol line marks a working side without a release tag" {
+  export FAKE_VERSION_OUT=$'PROTOCOL='"$LOCAL_PROTOCOL"$'\nREV=abc1234'
+  run "$PROBE"
+  [[ "$output" == *"working side at abc1234 (no release tag)"* ]]
 }
 
 @test "a working side that does not know __version__ warns, with self-update" {

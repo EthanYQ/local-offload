@@ -4,6 +4,31 @@ Notable changes, newest first. Each entry lists what changed and the steps an ex
 install needs. The **working side** is the user's workstation (Windows); the **reasoning
 side** is the host where Claude Code runs (Linux).
 
+Entries from v1.0.0 on are headed by the release tag: `## vX.Y.Z — <date>`. A protocol change
+(`PROTOCOL`) raises the minor version while at 1.x and is named in its entry.
+
+## v1.0.0 — 2026-12-10
+
+The first tagged release. It contains every change listed below it.
+
+### Added
+
+- Tagged releases: versions follow semver (`vX.Y.Z`). Installs follow the newest release tag instead of the `main` tip.
+- `reasoning/self-update.sh` updates the reasoning-side install the same way as `self-update` on the working side. `--channel main` follows the `main` tip.
+
+### Changed
+
+- `self-update` fetches the tags and fast-forwards the branch `release` to the newest `vX.Y.Z` tag. The branch is created from the tag if missing; a checkout on `main` is switched to it. Commits on `main` reach an install only once they are tagged.
+- `self-update -Channel main` keeps the previous behaviour (`git pull --ff-only` of `main`), for testing. Before the first tag exists, `self-update` also keeps it and says so.
+- `self-update` refuses a checkout on another branch (exit 1) and no longer needs `config.local.json`.
+- Both probes show each side's release next to the protocol: the tag (`v1.0.0`), commits past it (`v1.0.0-2-g<sha>`), or a commit marked "no release tag". `__version__` reports this as `REV=`.
+
+### Upgrade
+
+1. Reasoning side: `git -C ~/.claude/skills/local-offload pull --ff-only` once (the install has no `self-update.sh` yet), then `~/.claude/skills/local-offload/reasoning/self-update.sh`.
+2. Working side: run `$WORK self-update` twice. The first run updates with the previous logic; the second moves the checkout to the branch `release`.
+3. `reasoning/probe.sh`: both sides show `v1.0.0`. The protocol stays 3.
+
 ## Documentation: threat model, one source for each fact — 2026-12-10
 
 ### Changed

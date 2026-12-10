@@ -210,7 +210,7 @@ echo "user=`$(id -un) home=`$HOME"
 for c in git jq curl ss node npm claude chrome-devtools-mcp; do echo "cmd.`$c=`$(command -v `$c 2>/dev/null)"; done
 echo "node=`$(node --version 2>/dev/null)"
 echo "claude=`$(claude --version 2>/dev/null | head -1)"
-if [ -d "`$s/.git" ]; then echo "skill=`$(git -C "`$s" rev-parse --short HEAD 2>/dev/null)"; elif [ -e "`$s" ]; then echo "skill=not-a-git-checkout"; else echo "skill="; fi
+if [ -d "`$s/.git" ]; then echo "skill=`$(git -C "`$s" describe --tags --always --match 'v[0-9]*' 2>/dev/null)"; elif [ -e "`$s" ]; then echo "skill=not-a-git-checkout"; else echo "skill="; fi
 echo "protocol=`$(tr -d '[:space:]' < "`$s/PROTOCOL" 2>/dev/null)"
 [ -f "`$HOME/.config/local-offload/reasoning.env" ] && echo "env=present" || echo "env="
 l=`$(ss -Hltn 2>/dev/null | awk '{print `$4}')
@@ -244,9 +244,12 @@ echo __LOCAL_OFFLOAD_END__
         if ($claudeVersion) { Add-Result 'reasoning-claude' 'ok' $claudeVersion }
         else { Add-Result 'reasoning-claude' 'fail' 'Claude Code not installed on the reasoning side' 'ask the user, then: ssh <reasoningHost> "curl -fsSL https://claude.ai/install.sh | bash"; the user logs in once by running claude there' }
 
-        $skillRev = & $get 'skill'
-        $localRev = (& git -C $repo rev-parse --short HEAD 2>$null)
-        if (-not $localRev) { $localRev = 'unknown' }
+        # Versions for display, from git describe: the release tag (v1.0.0), commits past it
+        # (v1.0.0-2-gabc1234), or before the first release the short commit, marked.
+        $releaseLabel = { param($rev) if ($rev -match '^v\d') { $rev } elseif ($rev -and $rev -ne 'not-a-git-checkout') { "$rev (no release tag)" } else { $rev } }
+        $skillRev = & $releaseLabel (& $get 'skill')
+        $localRev = (& git -C $repo describe --tags --always --match 'v[0-9]*' 2>$null)
+        $localRev = if ($localRev) { & $releaseLabel $localRev } else { 'unknown' }
         if (-not $skillRev) { Add-Result 'reasoning-skill' 'fail' 'not installed at ~/.claude/skills/local-offload' "ssh <reasoningHost> `"git clone $((& git -C $repo remote get-url origin 2>$null)) ~/.claude/skills/local-offload`"" }
         else {
             Add-Result 'reasoning-skill' 'ok' "installed at $skillRev"
@@ -258,8 +261,8 @@ echo __LOCAL_OFFLOAD_END__
             if (-not ($localProtocol -match '^\d+$')) { $localProtocol = '0' }
             $detail = "reasoning side $reasoningProtocol ($skillRev), working side $localProtocol ($localRev)"
             if ([int]$reasoningProtocol -eq [int]$localProtocol) { Add-Result 'protocol' 'ok' "$localProtocol; reasoning side at $skillRev, working side at $localRev" }
-            elseif ([int]$reasoningProtocol -lt [int]$localProtocol) { Add-Result 'protocol' 'fail' $detail 'git -C ~/.claude/skills/local-offload pull --ff-only (on the reasoning side)' }
-            else { Add-Result 'protocol' 'fail' $detail 'git pull --ff-only in the working-side checkout (run-task.ps1 -Task self-update)' }
+            elseif ([int]$reasoningProtocol -lt [int]$localProtocol) { Add-Result 'protocol' 'fail' $detail 'on the reasoning side: ~/.claude/skills/local-offload/reasoning/self-update.sh (an install without it: git -C ~/.claude/skills/local-offload pull --ff-only)' }
+            else { Add-Result 'protocol' 'fail' $detail 'update the working-side checkout: run-task.ps1 -Task self-update' }
         }
 
         if (& $get 'env') { Add-Result 'reasoning-env' 'ok' '~/.config/local-offload/reasoning.env present' }

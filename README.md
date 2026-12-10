@@ -141,11 +141,18 @@ Mutagen 双向同步每个项目目录，排除 `node_modules`、`.git`、`dist`
 ### 更新
 
 ```bash
-git -C ~/.claude/skills/local-offload pull --ff-only   # 推理端
-reasoning/work-task.sh self-update                     # 工作端副本（有未提交改动时拒绝执行）
+~/.claude/skills/local-offload/reasoning/self-update.sh   # 推理端
+reasoning/work-task.sh self-update                         # 工作端副本
 ```
 
-两端必须使用相同的协议版本，即 `PROTOCOL` 文件中的整数；推理端脚本与 `run-task.ps1` 之间的接口变化时递增。两端的探针都会比对协议版本，提交可以不同。不一致时探针会给出修复命令（通常是 `self-update`）。重要变化和升级步骤见 [CHANGELOG.md](CHANGELOG.md)。
+- 两端都更新到最新的发布版本：取回标签，把分支 `release` 快进到最新的 `vX.Y.Z` 标签。分支不存在时从标签创建；副本在 `main` 上时切换到 `release`。
+- `main` 上尚未打标签的提交不会进入安装。
+- 还没有发布标签时，按分支 `main` 快进（`git pull --ff-only`），并给出提示。
+- 有未提交的改动时拒绝执行，退出 2。副本在其他分支上时不更新，退出 1。
+- 跟踪 `main` 的最新提交（用于测试）：推理端 `self-update.sh --channel main`，工作端 `work-task.sh self-update -Channel main`。
+- 没有 `self-update.sh` 的旧安装，先在推理端运行一次 `git -C ~/.claude/skills/local-offload pull --ff-only`。
+
+两端必须使用相同的协议版本，即 `PROTOCOL` 文件中的整数；推理端脚本与 `run-task.ps1` 之间的接口变化时递增。协议变化在 1.x 中递增次版本号（如 `v1.1.0`），并在 CHANGELOG 中注明。两端的探针都会比对协议版本，并显示两端的发布版本（`git describe`，如 `v1.0.0`）；版本可以不同。不一致时探针会给出修复命令（通常是 `self-update`）。重要变化和升级步骤见 [CHANGELOG.md](CHANGELOG.md)。
 
 ### 移动工作副本
 

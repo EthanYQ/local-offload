@@ -19,7 +19,8 @@
       sync-pause      暂停本项目的 Mutagen 会话
       host-repair     把计划任务（conhost --headless，不抢焦点）和桌面快捷方式（启动、停止）重新指向本仓库；
                       改名前的配置键一并改写。chrome-task-repair 是它的旧名
-      self-update     git pull --ff-only 本仓库；有未提交的改动时不动，退出 2
+      self-update     把本仓库快进到最新的发布标签 vX.Y.Z（分支 release）；还没有标签时，或 -Channel main，
+                      git pull --ff-only 分支 main。有未提交的改动时不动，退出 2
 
     项目（多项目与配对，见 references/projects.md；参数里的路径用 base64url 传递）：
       projects        列出已配对的项目和两端的开发目录
@@ -88,7 +89,9 @@ param(
     [ValidatePattern('^[A-Za-z0-9_-]*$')][string]$WorkingPathB64 = '',
     [ValidateSet('two-way-resolved', 'two-way-safe')][string]$SyncMode = 'two-way-resolved',
     # ext-start / ext-stop
-    [ValidatePattern('^[A-Za-z0-9._-]*$')][string]$Extension = ''
+    [ValidatePattern('^[A-Za-z0-9._-]*$')][string]$Extension = '',
+    # self-update: release (the newest vX.Y.Z tag) or main (the main tip, for testing)
+    [ValidateSet('release', 'main')][string]$Channel = 'release'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -447,6 +450,9 @@ function Invoke-SyncFlush {
     return 0
 }
 
+# self-update. Default: fast-forward the branch release to the newest vX.Y.Z tag, creating it
+# from the tag or switching to it from main (or a detached HEAD). -Channel main, or no such
+# tag yet: git pull --ff-only of the current branch (main), the behaviour before releases.
 function Update-SelfCheckout {
     $repo = Split-Path -Parent $PSScriptRoot
     $dirty = @(& git -C $repo status --porcelain 2>&1)
@@ -455,6 +461,34 @@ function Update-SelfCheckout {
         Write-Host "$repo 有未提交的改动，未更新："
         $dirty | Out-Host
         return 2
+    }
+    $branch = "$(& git -C $repo symbolic-ref --short -q HEAD 2>$null)"
+    if ($Channel -eq 'release') {
+        & git -C $repo fetch --tags --quiet 2>&1 | Out-Host
+        if ($LASTEXITCODE -ne 0) { return 1 }
+        $tag = & git -C $repo tag --list 'v*' --sort=-v:refname 2>$null | Where-Object { $_ -match '^v\d+\.\d+\.\d+$' } | Select-Object -First 1
+        if ($tag) {
+            if ($branch -ne 'release') {
+                if ($branch -and $branch -ne 'main') {
+                    Write-Host "$repo 在分支 $branch 上（不是 main 或 release），未更新。切换到 main 后重试，或用 -Channel main。"
+                    return 1
+                }
+                & git -C $repo show-ref --verify --quiet refs/heads/release
+                if ($LASTEXITCODE -eq 0) { & git -C $repo switch --quiet release 2>&1 | Out-Host }
+                else { & git -C $repo switch --quiet --no-track -c release $tag 2>&1 | Out-Host }
+                if ($LASTEXITCODE -ne 0) { return 1 }
+                Write-Host "已从 $(if ($branch) { $branch } else { '游离 HEAD' }) 切换到分支 release。"
+            }
+            & git -C $repo merge --ff-only --quiet "$tag^{commit}" 2>&1 | Out-Host
+            if ($LASTEXITCODE -ne 0) { Write-Host "分支 release 无法快进到 $tag。"; return 1 }
+            Write-Host "发布版本：$tag（分支 release）"
+            & git -C $repo log --oneline -1 2>&1 | Out-Host
+            return 0
+        }
+        Write-Host "还没有发布标签（vX.Y.Z），按当前分支 $branch 快进更新。"
+    } elseif ($branch -ne 'main') {
+        & git -C $repo switch --quiet main 2>&1 | Out-Host
+        if ($LASTEXITCODE -ne 0) { return 1 }
     }
     & git -C $repo pull --ff-only 2>&1 | Out-Host
     if ($LASTEXITCODE -ne 0) { return 1 }
@@ -918,12 +952,14 @@ function Invoke-ExtStop {
 }
 
 # PROTOCOL= is the integer in the PROTOCOL file at the repository root (bumped when what the
-# reasoning side relies on in this script changes); REV= is the checkout's short commit.
+# reasoning side relies on in this script changes). REV= describes the checkout for display:
+# the release tag (v1.0.0), commits past it (v1.0.0-2-gabc1234), or the short commit before
+# the first release.
 function Show-ProtocolVersion {
     $repo = Split-Path -Parent $PSScriptRoot
     $file = Join-Path $repo 'PROTOCOL'
     $protocol = if (Test-Path -LiteralPath $file) { (Get-Content -LiteralPath $file -Raw).Trim() } else { '0' }
-    $rev = (& git -C $repo rev-parse --short HEAD 2>$null)
+    $rev = (& git -C $repo describe --tags --always --match 'v[0-9]*' 2>$null)
     if (-not $rev) { $rev = 'unknown' }
     Write-Host "PROTOCOL=$protocol"
     Write-Host "REV=$rev"
@@ -959,6 +995,8 @@ function Invoke-NamedTask {
 try {
     # The reasoning side's probe asks this first: it needs no project and no config.
     if ($PSCmdlet.ParameterSetName -eq 'Task' -and $Task -eq '__version__') { exit (Show-ProtocolVersion) }
+    # self-update needs no config either: it must work while the config is broken.
+    if ($PSCmdlet.ParameterSetName -eq 'Task' -and $Task -eq 'self-update') { exit (Update-SelfCheckout) }
     if ($ConfigPath) { $ConfigPath = (Resolve-Path -LiteralPath $ConfigPath).Path }
     $config = Get-RequiredConfig
 
@@ -989,7 +1027,6 @@ try {
         'chrome-restart' { exit (Restart-Chrome) }
         'chrome-status' { exit (Invoke-ChromeCdpScript -Action status) }
         'chrome-gpu' { exit (Invoke-ChromeCdpScript -Action gpu) }
-        'self-update' { exit (Update-SelfCheckout) }
         { $_ -in 'host-repair', 'chrome-task-repair' } { exit (Invoke-HostRepair) }
         'projects' { exit (Show-Projects) }
         'project-lookup' { exit (Invoke-ProjectLookup) }

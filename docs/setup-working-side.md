@@ -143,7 +143,7 @@ pwsh -NoProfile -File .\working\handoff.ps1 -Format args        # reasoning/setu
 
 桥接的行为与远程管理工具相似：sshd 启动无窗口的 PowerShell，经 WMI 和计划任务创建进程，命令以 Base64 传入，并对外建立 SSH 反向隧道。安全软件可能因此拦截或告警，表现为 `work-task.sh` 返回 255 或无输出，或 `dev-start`、`ext-start`、`chrome-start` 报告进程启动后立即退出且日志中没有错误。
 
-不要关闭安全软件。可能需要将以下项目加入其允许列表（白名单、信任区等，名称因产品而异）：
+不要关闭或绕过安全软件。需要放行时，由用户和 IT 管理员将以下项目加入其允许列表（白名单、信任区等，名称因产品而异）：
 
 | 项目 | 原因 | 查询路径 |
 | --- | --- | --- |
@@ -157,8 +157,8 @@ pwsh -NoProfile -File .\working\handoff.ps1 -Format args        # reasoning/setu
 
 - 产品按行为（例如“无窗口启动 PowerShell”）而不是按程序拦截时，在其提示或日志中对上述程序选择允许。
 - 不要将 `conhost.exe`、`cmd.exe`、`svchost.exe`、`WmiPrvSE.exe` 等系统程序加入允许列表，否则它们启动的所有程序都会被信任。
-- 信任 PowerShell 和 sshd 后，安全软件不再检查推理端在本机运行的命令（见 README 的“安全”一节）。
-- 安全软件的产品、已允许的项目和日志查看方法记录在本机笔记 `%USERPROFILE%\.local-offload\notes.md` 中（见 README 的“用户文件”）。
+- 信任 PowerShell 和 sshd 后，安全软件不再检查推理端在本机运行的命令（见 [architecture.md 的“威胁模型”](architecture.md#威胁模型)）。
+- 安全软件的产品、已允许的项目和日志查看方法记录在工作端的本机笔记中（见 README 的[用户文件](../README.md#用户文件)）。
 
 ## 日志与状态
 

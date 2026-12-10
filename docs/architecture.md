@@ -114,8 +114,8 @@ Windows 服务（包括 OpenSSH Server 的 `sshd`）运行在 Session 0。Sessio
 
 | 内容 | 位置 | 原因 |
 | --- | --- | --- |
-| 输入（主机、路径、端口） | 工作端 `working/config.local.json`；推理端 `~/.config/local-offload/reasoning.env` | 无法通过探测获得 |
-| 本机笔记（工具位置、安全软件、已知问题、用户的决定） | 工作端 `%USERPROFILE%\.local-offload\notes.md`；推理端 `~/.config/local-offload/notes.md` | 仅对该机器成立，不纳入仓库；由用户和 agent 维护 |
+| 输入（主机、路径、端口） | 两端的配置文件（见 README 的[用户文件](../README.md#用户文件)） | 无法通过探测获得 |
+| 本机笔记（工具位置、安全软件、已知问题、用户的决定） | 两端的本机笔记（同上） | 仅对该机器成立，不纳入仓库；由用户和 agent 维护 |
 | 进程身份（隧道、Vite 的 PID 与启动时间） | `working/.state/*.json` | 用于安全地结束自己启动的进程 |
 | 健康状况（隧道、MCP、同步是否正常） | **不保存** | 隧道随时可能断开，缓存的结论会误导 agent；探针只需数秒，每次实时检查 |
 | 本机角色 | **不保存** | 由操作系统决定（Windows 为工作端，Linux 为推理端），在 SKILL.md 开头判断 |
@@ -123,13 +123,37 @@ Windows 服务（包括 OpenSSH Server 的 `sshd`）运行在 Session 0。Sessio
 
 ## 配置的两处来源
 
-端口与路径分别保存在两台机器上，修改时需保持一致：
+端口与路径分别保存在两台机器上，修改时需保持一致。各字段的默认值见 [setup-working-side.md 第 2 节](setup-working-side.md#2-配置workingconfiglocaljson)。
 
 | 值 | 工作端 `working/config.local.json` | 推理端 `~/.config/local-offload/reasoning.env` |
 | --- | --- | --- |
-| 回连 SSH 端口 | `sshReversePort`（默认 2222） | `WORK_SSH_PORT`（`setup-ssh-alias.sh --port`） |
-| CDP 端口 | `cdpPort`（默认 9222） | `CDP_PORT`（直接编辑 `reasoning.env`） |
-| Vite 端口 | `devServerPort`（默认 5173） | `DEV_SERVER_PORT`（同上） |
+| 回连 SSH 端口 | `sshReversePort` | `WORK_SSH_PORT`（`setup-ssh-alias.sh --port`） |
+| CDP 端口 | `cdpPort` | `CDP_PORT`（直接编辑 `reasoning.env`） |
+| Vite 端口 | `devServerPort` | `DEV_SERVER_PORT`（同上） |
 | 开发目录 | `workingDevRoot`、`reasoningDevRoot` | 不需要 |
 | 已配对的项目 | `projects[]`（`name`、`workingPath`、`reasoningPath`，可选 `devServerPort`、`tasks`），由 `pair.sh` 维护 | 不需要：按调用方所在目录选择项目 |
 | 默认项目（在项目目录外运行脚本时） | 第一个项目 | `REASONING_PROJECT`、`WORK_PROJECT`（`--reasoning-project`、`--working-project`） |
+
+## 威胁模型
+
+**信任边界。** 控制推理端的人（推理端账户、其连接工作端的 SSH 私钥、在推理端运行的 Claude Code）可以在工作端以桥接用户（推理端登录工作端所用的 Windows 账户）的身份运行任意命令；该账户是管理员时，命令同样具有管理员权限。这包括写入项目文件（经 Mutagen 同步，之后由 `npm` 脚本在工作端执行），以及通过 CDP 操作调试 Chrome。推理端 `127.0.0.1` 上的 CDP 端口和扩展端口没有认证，推理端的任何本机用户都能连接。反方向上，工作端保存着登录推理端的密钥（隧道和 Mutagen 使用）。
+
+**保护推理端。** 推理端是这套环境中最需要保护的机器：
+
+- SSH 只允许密钥登录，及时安装系统更新；
+- 不与他人共用推理端账户，也不在推理端运行不受信任的多用户服务。
+
+**降低影响。**
+
+- 尽可能让桥接使用标准（非管理员）Windows 账户。
+- `setup-host.ps1 -AuthorizedKeyPath` 以 `restrict` 授权推理端公钥：该密钥不能转发端口、agent 或 X11，也不能分配 pty；命令、`scp` 和 `sftp` 不受影响。`restrict` 不限制可运行的命令。之前版本授权的公钥需按 [CHANGELOG](../CHANGELOG.md) 的升级步骤重新授权。
+- 不使用时关闭隧道：运行 `stop-bridge.cmd`（桌面 “local-offload bridge (stop)”），或设置 `tunnelIdleHours`，让桥接在空闲后自动停止（默认 `0`，关闭）。空闲判断只统计推理端的 SSH 会话和 CDP 客户端：推理端的 SSH 连接复用（`ControlPersist`，30 分钟）在最后一次调用后仍保持会话，保持连接的 CDP 客户端（例如仍在运行、已连接过调试 Chrome 的浏览器 MCP）也算作活动，因此空闲计时可能晚于预期开始；仅经扩展隧道的流量不算作活动。见 [setup-working-side.md 第 4 节](setup-working-side.md#4-启动与停止)。
+- 调试 Chrome 使用独立的 profile（`chromeProfileDir`），不要在其中登录个人账户。
+
+**数据流。** 项目文件、命令输出、截图和控制台消息会到达推理端，并经 Claude Code 发送给模型提供方。只对允许离开工作站的代码使用桥接。
+
+**桥接不做的事。**
+
+- 不在工作端开放入站端口：隧道由工作端向外建立，只监听推理端的 `127.0.0.1`；22 端口入站规则仅在 `-OpenFirewall` 时创建。
+- 只转发列出的端口：`sshReversePort` → 工作端 22、`cdpPort`，以及扩展在 `extension.json` 中声明的端口。
+- 不绕过或隐藏于安全软件。需要放行时，由用户和 IT 管理员按 [setup-working-side.md 第 7 节](setup-working-side.md#7-安全软件) 加入允许列表。

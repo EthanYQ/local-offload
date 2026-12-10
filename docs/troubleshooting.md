@@ -2,7 +2,7 @@
 
 1. 运行只读探针，查看失败项及其 `fix:` 提示：工作端 `working/probe.ps1 -Reasoning`，推理端 `reasoning/probe.sh`。
 2. 需要确认同步和 GPU 时，在推理端运行 `reasoning/verify-bridge.sh`。它按“隧道端口 → ssh + run-task → CDP → Mutagen 往返 → 硬件 GPU”的顺序检查，并在第一个失败处停止。
-3. 查看该机器的本机笔记（工作端 `%USERPROFILE%\.local-offload\notes.md`，推理端 `~/.config/local-offload/notes.md`，见 README 的“用户文件”），其中记录了已知问题和解决方法。问题解决后补充记录。
+3. 查看该机器的本机笔记（位置见 README 的[用户文件](../README.md#用户文件)），其中记录了已知问题和解决方法。问题解决后补充记录。
 
 ## 隧道与 SSH
 

@@ -7,7 +7,7 @@ description: Offload heavy frontend work from this small Linux host (the reasoni
 
 ## Names
 
-- **working side**: the user's workstation (Windows; `working/`, `$WORK`). It runs builds, the dev server, GPU Chrome and other tools, and opens the tunnel. The user's "local" means this.
+- **working side**: the user's workstation (Windows only; `working/`, `$WORK`). It runs builds, the dev server, GPU Chrome and other tools, and opens the tunnel. The user's "local" means this.
 - **reasoning side**: this host, where Claude Code runs and edits code (Linux; `reasoning/`). The user's "remote" or "server" means this.
 - Never call the machines "local" or "remote", in replies too. Name the platform only for platform facts (PowerShell, the Windows desktop, `cmd.exe`).
 

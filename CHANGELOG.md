@@ -4,6 +4,18 @@ Notable changes, newest first. Each entry lists what changed and the steps an ex
 install needs. The **working side** is the user's workstation (Windows); the **reasoning
 side** is the host where Claude Code runs (Linux).
 
+## Documentation: threat model, one source for each fact — 2026-12-10
+
+### Changed
+
+- Documentation: `docs/architecture.md` has a threat model ("威胁模型"): the trust boundary, how to protect the reasoning side, how to reduce the impact (standard Windows account, the restricted key, closing the tunnel, the separate Chrome profile), the data flow, and what the bridge does not do. The README security section links to it.
+- Documentation: the working side supports Windows only, and the docs say so.
+- Documentation: `README.en.md` is a short English overview; the full user documentation is the Chinese `README.md` and `docs/`. Facts written in several user docs (the task list, the idle close, the skill's install location, default ports, the user files) are kept in one file and linked from the others.
+
+### Upgrade
+
+1. `git -C ~/.claude/skills/local-offload pull --ff-only` on the reasoning side, then `$WORK self-update`. Behaviour is unchanged.
+
 ## Restricted key and idle tunnel close — 2026-12-10
 
 ### Added

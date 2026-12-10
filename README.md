@@ -2,7 +2,7 @@
 
 [English](README.en.md) | 简体中文
 
-让运行在小内存 Linux 服务器上的 Claude Code（**推理端**）使用 Windows 工作站（**工作端**）的 GPU 与内存：Vite、`tsc` 和构建在工作端执行，页面与 WebGL 在工作端的 GPU Chrome 中验证，推理端只负责推理和编辑代码。
+让运行在小内存 Linux 服务器上的 Claude Code（**推理端**）使用 Windows 工作站（**工作端**）的 GPU 与内存：Vite、`tsc` 和构建在工作端执行，页面与 WebGL 在工作端的 GPU Chrome 中验证，推理端只负责推理和编辑代码。工作端仅支持 Windows。
 
 本仓库同时是：
 
@@ -15,10 +15,10 @@
 
 “本地”和“远程”对用户和对 Claude 指向相反的机器，因此本项目按角色命名两台机器：
 
-| 名称 | 说明 | 当前平台 | 仓库目录 | 脚本中的名称 |
+| 名称 | 说明 | 平台 | 仓库目录 | 脚本中的名称 |
 | --- | --- | --- | --- | --- |
-| **工作端**（working side） | 用户的工作站：运行构建、开发服务器、GPU Chrome 等工具，并建立隧道 | Windows | `working/` | `$WORK`、`WORK_*`、`workingDevRoot`、`workingPath` |
-| **推理端**（reasoning side） | Claude Code 运行、编辑代码并决定执行什么的主机 | 小内存 Linux 服务器 | `reasoning/` | `REASONING_*`、`reasoningHost`、`reasoningDevRoot`、`reasoningPath` |
+| **工作端**（working side） | 用户的工作站：运行构建、开发服务器、GPU Chrome 等工具，并建立隧道 | 仅 Windows | `working/` | `$WORK`、`WORK_*`、`workingDevRoot`、`workingPath` |
+| **推理端**（reasoning side） | Claude Code 运行、编辑代码并决定执行什么的主机 | Linux（小内存服务器） | `reasoning/` | `REASONING_*`、`reasoningHost`、`reasoningDevRoot`、`reasoningPath` |
 
 仅在描述平台本身（PowerShell、Windows 桌面、cmd.exe）时使用 Windows / Linux。旧名称的迁移见 [CHANGELOG.md](CHANGELOG.md)。
 
@@ -53,7 +53,7 @@ git clone git@github.com:EthanYQ/local-offload.git $env:USERPROFILE\.claude\skil
 
 需要用户完成的操作：确认 UAC；没有密钥时输入一次推理端密码；首次在推理端登录 Claude Code。
 
-工作端的 skill 必须安装在 `%USERPROFILE%\.claude\skills\local-offload`，桥接从该目录运行：计划任务、桌面快捷方式和推理端 `reasoning.env` 中的 `WORK_RUN_TASK` 都指向它。其他位置的克隆（如用于开发本 skill 的副本）不运行桥接。桥接不是从该目录运行时，`probe.ps1`（`skill`）和 `probe.sh`（`working-skill`）给出警告；迁移步骤见“移动工作副本”。
+工作端的 skill 必须安装在 `%USERPROFILE%\.claude\skills\local-offload`，原因与检查方法见 [docs/setup-working-side.md](docs/setup-working-side.md#6-skill-的安装位置)。
 
 ### 方式二：手动部署
 
@@ -100,7 +100,7 @@ reasoning/probe.sh                                       # 推理端
 
 开机或重新登录后，在工作端双击桌面上的 **local-offload bridge** 启动器（指向 `working\start-bridge.cmd`，部署时创建，也可用 `setup-host.ps1 -DesktopShortcut` 创建）。它启动同步和隧道；成功后窗口自动关闭，失败时保留窗口并显示原因。重复运行是安全的。停止桥接时双击 **local-offload bridge (stop)**（指向 `working\stop-bridge.cmd`，与启动器一同创建）。
 
-桥接也可以在空闲时自动停止：在 `config.local.json` 中设置 `tunnelIdleHours`（或 `init-config.ps1 -TunnelIdleHours <小时>`），连续该时长没有推理端 SSH 会话和 CDP 连接时，隧道关闭、同步暂停。默认 `0` 表示不自动停止。原因记录在 `working/.state/watchdog.log`；双击启动器即可重新打开。详见 [docs/setup-working-side.md](docs/setup-working-side.md#4-启动与停止)。
+设置 `tunnelIdleHours` 后，桥接在空闲该时长后自动停止（默认关闭），判断方法与限制见 [docs/setup-working-side.md](docs/setup-working-side.md#4-启动与停止)。
 
 只有工作端能建立隧道，隧道是推理端访问工作端的唯一通道。隧道建立后，其余维护（Chrome 启动与重启、Vite 启停、Mutagen 恢复）由推理端的 Claude Code 完成；隧道断开时，它会提示用户重新运行快捷方式。这些操作都在后台执行，不打开窗口、不抢占焦点；调试 Chrome 被其他窗口遮挡时仍正常渲染。
 
@@ -132,22 +132,7 @@ Mutagen 双向同步每个项目目录，排除 `node_modules`、`.git`、`dist`
 
 ### 常用命令（推理端）
 
-```bash
-reasoning/verify-bridge.sh                   # 出现问题时首先运行
-reasoning/work-task.sh dev-start             # 后台启动 Vite（脱离 SSH 会话）
-reasoning/work-task.sh typecheck             # config.local.json 中定义的任务
-reasoning/work-task.sh --cmd 'npm install'   # 临时 PowerShell 命令，以 Base64 传输
-reasoning/work-task.sh --cmd - <<'PS'        # 含单引号或多行的命令从 stdin 传入
-Get-Content 'a b.txt' | Select-String "x"
-PS
-reasoning/work-task.sh sync-flush            # 立即同步最新改动（typecheck、build、--cmd 会自动执行）
-reasoning/work-task.sh chrome-restart        # WebGL 上下文丢失后恢复
-reasoning/work-task.sh chrome-gpu            # WebGL 使用硬件 GPU 时退出码为 0
-reasoning/pair.sh --status                   # 当前项目是否已配对（--clone / --with <路径> 进行配对）
-reasoning/work-task.sh projects              # 列出已配对项目；--project <name> 在指定项目中运行任务
-```
-
-全部任务与退出码见 [references/quoting-and-tasks.md](references/quoting-and-tasks.md)。
+推理端通过 `reasoning/work-task.sh <任务>` 调用工作端，临时 PowerShell 命令用 `--cmd`；出现问题时先运行 `reasoning/verify-bridge.sh`。全部任务、参数和退出码见 [references/quoting-and-tasks.md](references/quoting-and-tasks.md)（英文）。
 
 ### 扩展
 
@@ -198,7 +183,8 @@ skill 仓库只包含对所有安装都成立的内容：行为、默认值和�
 
 | 文件 | 读者 | 内容 |
 | --- | --- | --- |
-| `README.md` / `README.en.md` | 用户 | 概述、安装、日常使用（中文 / 英文） |
+| `README.md` | 用户 | 概述、安装、日常使用 |
+| `README.en.md` | 用户 | 英文简介 |
 | `docs/setup-working-side.md` | 用户 | 工作端各步骤的细节与参数 |
 | `docs/troubleshooting.md` | 用户 | 故障排查 |
 | `docs/architecture.md` | 用户 | 设计说明 |
@@ -217,11 +203,9 @@ skill 仓库只包含对所有安装都成立的内容：行为、默认值和�
 
 ## 安全
 
-- 隧道只绑定推理端的 `127.0.0.1`，不暴露公网端口；工作端默认不开放 22 端口入站。
-- 调试 Chrome 使用独立的 `--user-data-dir`；`chrome-restart` 和 `-StopChrome` 只结束该 profile 的进程。
+能控制推理端的人即可控制工作端。信任边界、数据流、降低影响的方法以及桥接不做的事见 [docs/architecture.md 的“威胁模型”](docs/architecture.md#威胁模型)。
+
 - 机器相关信息不纳入仓库：配置、扩展和笔记见[用户文件](#用户文件)；运行状态和日志（`working/.state/`、`working/*.log`）已被 git 忽略。
-- 推理端通过 SSH 以用户的 Windows 账户执行命令；该账户是管理员时，会话同样具有管理员权限。能登录推理端并读取其 SSH 私钥的人即可控制工作端。请保护推理端账户，不使用时运行 `stop-bridge.cmd` 断开隧道，或设置 `tunnelIdleHours` 让桥接在空闲时自动停止。
-- 工作端授权推理端公钥时加上 `restrict`：该密钥不能转发端口或 agent，也不能分配 pty。
 
 ## 卸载
 

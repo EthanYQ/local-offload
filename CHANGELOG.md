@@ -9,11 +9,12 @@ Entries from v1.0.0 on are headed by the release tag: `## vX.Y.Z — <date>`. A 
 
 ## v1.1.0 — 2026-12-10
 
-Protocol 4: `run-task.ps1` has the new parameters `-TimeoutSec` and `-WatchCaller` and the exit code 124; `project-prepare` has `-CopyFromB64`.
+Protocol 4: `run-task.ps1` has the new parameters `-TimeoutSec` and `-WatchCaller` and the exit code 124; `project-prepare` has `-CopyFromB64` and `-CopyLimitBytes` and the exit code 3.
 
 ### Added
 
-- `pair.sh --copy` pairs with a new working-side folder `<workingDevRoot>\<name>-mirror` (or `--with '<path>'`) and leaves the existing checkout of the same name as it is, `.git` included. The new folder gets that checkout's `node_modules` and `dist` folders (copied with `robocopy`; Mutagen never syncs them, so no fresh `npm install` is needed); the first sync fills the rest from the reasoning side. `--copy-from '<path>'` copies from another checkout. `pair.sh --status` offers it first when it exits 10.
+- `pair.sh --copy` pairs with a new working-side folder `<workingDevRoot>\<name>-mirror` (or `--with '<path>'`) and leaves the existing checkout of the same name as it is, `.git` included. The new folder gets that checkout's `node_modules` and `dist` folders (copied with `robocopy`; Mutagen never syncs them, so no fresh `npm install` is needed); the first sync fills the rest from the reasoning side. `--copy-from '<path>'` copies from another checkout. `pair.sh --status` offers it first when it exits 10. It is the default way to pair then.
+- `pair.sh --copy` adds up the size of `node_modules` and `dist` first. Over 1 GiB it stops before creating anything and exits 14 with the size; `--large-ok` copies anyway.
 - `project-prepare -CopyFromB64 <checkout>` on the working side does that copy. It never moves anything: the target must be missing or empty.
 - `setup-host.ps1` reports `key restrict` when a local-offload key in authorized_keys can still forward ports (no `restrict`), and prints the fix. Before, a run without `-AuthorizedKeyPath` showed all green.
 - `verify-bridge.sh` warns when the working side lets this host's key forward ports.

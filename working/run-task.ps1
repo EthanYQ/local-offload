@@ -32,7 +32,9 @@
                       先停止在该目录运行的 dev-start 进程。是文件或已属于某个项目时 REFUSED=，退出 2；
                       移动失败（文件被占用）时 ERROR=，退出 1，什么也没有移动。
                       加 -CopyFromB64 <现有检出>：目标须不存在或为空（不移动任何东西），再把该检出里的
-                      node_modules、dist 目录复制进来（COPIED=，失败时 COPY_WARNING=）；该检出本身不变
+                      node_modules、dist 目录复制进来（COPIED=，失败时 COPY_WARNING=）；该检出本身不变。
+                      先统计要复制的大小（COPY_BYTES=）；加 -CopyLimitBytes <n> 且超过时 COPY_TOO_LARGE=，
+                      退出 3，什么也没有创建
       project-detach-git -Project <name>：把项目工作端目录里的 .git（目录，或 worktree 的 .git 文件）
                       移到 %USERPROFILE%\.local-offload\git-backups\<name>-<时间>\.git（MOVED_TO=）
       project-add     -Project <name> -WorkingPathB64 -ReasoningPathB64：登记到 config.local.json
@@ -97,6 +99,9 @@ param(
     # project-prepare: an existing checkout whose node_modules and dist folders are copied
     # into the new folder (Mutagen never syncs those). The checkout itself is not changed.
     [ValidatePattern('^[A-Za-z0-9_-]*$')][string]$CopyFromB64 = '',
+    # project-prepare -CopyFromB64: refuse (exit 3, nothing created) when the folders to copy
+    # hold more than this many bytes. 0: no limit.
+    [ValidateRange(0, [long]::MaxValue)][long]$CopyLimitBytes = 0,
     [ValidateSet('two-way-resolved', 'two-way-safe')][string]$SyncMode = 'two-way-resolved',
     # ext-start / ext-stop
     [ValidatePattern('^[A-Za-z0-9._-]*$')][string]$Extension = '',
@@ -825,6 +830,20 @@ function Invoke-ProjectPrepare {
     }
     if ($refused) { Write-Host "REFUSED=$refused"; return 2 }
 
+    $toCopy = @()
+    if ($source) {
+        # Measure before anything is created, so a copy over the limit leaves no trace.
+        $toCopy = @(Get-UnsyncedFolders $source)
+        $copyBytes = [long]0
+        foreach ($folder in $toCopy) { $copyBytes += Get-FolderBytes $folder.FullName }
+        Write-Host "COPY_BYTES=$copyBytes"
+        if ($CopyLimitBytes -gt 0 -and $copyBytes -gt $CopyLimitBytes) {
+            $names = ($toCopy | ForEach-Object { $_.FullName.Substring($source.Length).TrimStart('\') }) -join ';'
+            Write-Host "COPY_TOO_LARGE=$names"
+            return 3
+        }
+    }
+
     $movedTo = ''
     if (Test-Path -LiteralPath $path -PathType Container) {
         if (Get-ChildItem -LiteralPath $path -Force | Select-Object -First 1) {
@@ -848,21 +867,16 @@ function Invoke-ProjectPrepare {
         Write-Host "ERROR=cannot create ${path}: $($_.Exception.Message)$where"
         return 1
     }
-    if ($source) { Copy-UnsyncedFolders -Source $source -Destination $path }
+    if ($source) { Copy-UnsyncedFolders -Source $source -Destination $path -Folders $toCopy }
     Write-Host "PREPARED=$path"
     Write-Host "MOVED_TO=$movedTo"
     return 0
 }
 
-# Copies every node_modules and dist folder of an existing checkout to the same place in a new
-# folder: the folders Mutagen never syncs, so the copy builds without a fresh install. .git is
-# skipped (git lives on the reasoning side). Links (junctions, symlinks: pnpm, workspaces) are
-# copied as links, so they point where the originals point. Never fails the pairing: a copy
-# that stopped short prints COPY_WARNING= and the reasoning side suggests an install.
-function Copy-UnsyncedFolders {
-    param([string]$Source, [string]$Destination)
-    $copied = New-Object System.Collections.Generic.List[string]
-    $warnings = New-Object System.Collections.Generic.List[string]
+# Every node_modules and dist folder of an existing checkout, at any depth: the folders Mutagen
+# never syncs. .git and links (junctions, symlinks) are not searched.
+function Get-UnsyncedFolders {
+    param([string]$Source)
     $pending = New-Object System.Collections.Generic.Queue[string]
     $pending.Enqueue($Source)
     while ($pending.Count) {
@@ -870,16 +884,47 @@ function Copy-UnsyncedFolders {
         foreach ($child in @(Get-ChildItem -LiteralPath $folder -Directory -Force -ErrorAction SilentlyContinue)) {
             if ($child.Name -ieq '.git') { continue }
             if ($child.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
-            if ($child.Name -ieq 'node_modules' -or $child.Name -ieq 'dist') {
-                $relative = $child.FullName.Substring($Source.Length).TrimStart('\')
-                $target = Join-Path $Destination $relative
-                Write-Host "[local-offload] 复制 $relative ..."
-                & robocopy.exe $child.FullName $target /E /SJ /SL /COPY:DAT /DCOPY:DAT /R:1 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null
-                if ($LASTEXITCODE -ge 8) { $warnings.Add("$relative (robocopy $LASTEXITCODE)") } else { $copied.Add($relative) }
-                continue
-            }
+            if ($child.Name -ieq 'node_modules' -or $child.Name -ieq 'dist') { $child; continue }
             $pending.Enqueue($child.FullName)
         }
+    }
+}
+
+# Total size in bytes of the files under a folder, as robocopy /SJ /SL copies them: links
+# (pnpm, workspaces) are not followed, so their targets are not counted.
+function Get-FolderBytes {
+    param([string]$Path)
+    $bytes = [long]0
+    $pending = New-Object System.Collections.Generic.Stack[System.IO.DirectoryInfo]
+    $pending.Push([System.IO.DirectoryInfo]::new($Path))
+    while ($pending.Count) {
+        $dir = $pending.Pop()
+        try { $entries = @($dir.EnumerateFileSystemInfos()) } catch { continue }
+        foreach ($entry in $entries) {
+            if ($entry -is [System.IO.DirectoryInfo]) {
+                if (-not ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint)) { $pending.Push($entry) }
+            } elseif (-not ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+                $bytes += $entry.Length
+            }
+        }
+    }
+    return $bytes
+}
+
+# Copies the given node_modules and dist folders (Get-UnsyncedFolders) of an existing checkout
+# to the same place in a new folder, so the copy builds without a fresh install. Links are
+# copied as links, so they point where the originals point. Never fails the pairing: a copy
+# that stopped short prints COPY_WARNING= and the reasoning side suggests an install.
+function Copy-UnsyncedFolders {
+    param([string]$Source, [string]$Destination, [object[]]$Folders)
+    $copied = New-Object System.Collections.Generic.List[string]
+    $warnings = New-Object System.Collections.Generic.List[string]
+    foreach ($child in $Folders) {
+        $relative = $child.FullName.Substring($Source.Length).TrimStart('\')
+        $target = Join-Path $Destination $relative
+        Write-Host "[local-offload] 复制 $relative ..."
+        & robocopy.exe $child.FullName $target /E /SJ /SL /COPY:DAT /DCOPY:DAT /R:1 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null
+        if ($LASTEXITCODE -ge 8) { $warnings.Add("$relative (robocopy $LASTEXITCODE)") } else { $copied.Add($relative) }
     }
     $global:LASTEXITCODE = 0
     Write-Host "COPIED_FROM=$Source"

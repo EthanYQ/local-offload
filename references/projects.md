@@ -48,16 +48,17 @@ Run it in the project folder on the reasoning side.
 
 | Command | Does |
 | --- | --- |
-| `pair.sh --status` | exit 0 paired / 10 not paired, a non-empty folder of the same name exists under `workingDevRoot` / 11 not paired, no such folder or an empty one. Prints what the working-side folder holds (a git repository? uncommitted changes?). When paired and the working-side folder still has a `.git`, prints the `project-detach-git` command |
+| `pair.sh --status` | exit 0 paired / 10 not paired, a non-empty folder of the same name exists under `workingDevRoot` (`pair.sh --copy` is the default then) / 11 not paired, no such folder or an empty one. Prints what the working-side folder holds (a git repository? uncommitted changes?). When paired and the working-side folder still has a `.git`, prints the `project-detach-git` command |
 | `pair.sh --clone` | pair with `workingDevRoot\<name>` |
 | `pair.sh --with '<path>'` | pair with that working-side folder |
+| `pair.sh --copy` | pair with a new folder `<name>-mirror`, copying `node_modules` and `dist` (below); `--large-ok` copies more than 1 GiB |
 | `--name <name>` | project name when the folder name is taken or has characters other than `A-Z a-z 0-9 . _ -` |
 
 `--keep` is gone and exits 2. The reasoning-side folder need not be a git repository or have
 commits.
 
 What the agent does with the result is in SKILL.md ("Projects: pair before you work"):
-exit 10 is the user's decision, exit 11 is a pairing the agent announces and runs.
+exit 10 and exit 11 are pairings the agent announces and runs (`--copy`, `--clone`); exit 14 is the user's decision.
 
 ### What pairing does
 
@@ -82,12 +83,18 @@ the new folder must be missing or empty (`REFUSED=` otherwise). `project-prepare
 depth, never inside `.git`) to the same places with `robocopy`; links (pnpm, workspaces) stay
 links and still point where the originals point. It prints `COPIED=` (the folders, `;`
 between them) and `COPY_WARNING=` (folders copied only in part; pairing goes on and
-`pair.sh` suggests `npm install`). Everything else, the sources included, comes from this
+`pair.sh` suggests `npm install`).
+
+Before anything is created, `project-prepare` adds up the size of those folders
+(`COPY_BYTES=`; links are not followed). `pair.sh` passes `-CopyLimitBytes` 1 GiB: over
+it, `project-prepare` prints `COPY_TOO_LARGE=` (the folders) and exits 3, and `pair.sh`
+prints the size and exits 14 with nothing created. `pair.sh --copy --large-ok` copies anyway. Everything else, the sources included, comes from this
 side in the first sync, so a stale checkout never syncs files back here. The checkout
 itself is read only: it stays a normal git repository.
 
 Exit codes: 0 paired; 2 refused (the folder is a file, overlaps a paired project's folder,
-this reasoning-side folder is already paired, or the name is taken); 13 first-sync
+this reasoning-side folder is already paired, or the name is taken); 14 the copy is over
+1 GiB (`--large-ok`); 13 first-sync
 conflicts; 1 an error, for example a file in the old folder held open by an editor or a dev
 server (`project-prepare` prints `ERROR=…`; close that program and rerun).
 

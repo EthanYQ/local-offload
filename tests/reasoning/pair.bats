@@ -82,7 +82,8 @@ prepare_moved() {
   [ "$status" -eq 10 ]
   [[ "$output" == *"git repository"*"uncommitted changes"* ]]
   [[ "$output" == *"local-offload-bak-"* ]]
-  [[ "$output" == *"pair.sh --copy"*"D:\\dev\\my-app-mirror"* ]]
+  [[ "$output" == *"pair.sh --copy (the default)"*"D:\\dev\\my-app-mirror"* ]]
+  [[ "$output" == *"exit 14"*"1.0 GB"* ]]
 }
 
 @test "--status: no such folder, or an empty one, gives exit 11" {
@@ -352,16 +353,16 @@ lookup_mirror() {
 @test "--copy pairs with <name>-mirror and copies from the folder of the same name" {
   lookup_not_empty
   lookup_mirror
-  answer project-prepare $'COPIED_FROM=D:\\dev\\my-app\r\nCOPIED=node_modules;dist\r\nCOPY_WARNING=\r\nPREPARED=D:\\dev\\my-app-mirror\r\nMOVED_TO=\r'
+  answer project-prepare $'COPY_BYTES=314572800\r\nCOPIED_FROM=D:\\dev\\my-app\r\nCOPIED=node_modules;dist\r\nCOPY_WARNING=\r\nPREPARED=D:\\dev\\my-app-mirror\r\nMOVED_TO=\r'
   echo '{}' >"$PROJECT/package.json"
   cd "$PROJECT"
   run "$PAIR" --copy
   [ "$status" -eq 0 ]
   [ "$(tasks_called | tr '\n' ' ')" = "project-lookup project-lookup project-prepare project-add sync-create sync-create " ]
-  grep -qx "project-prepare -WorkingPathB64 $(b64url_of 'D:\dev\my-app-mirror') -ReasoningPathB64 $(b64url_of "$PROJECT") -CopyFromB64 $(b64url_of 'D:\dev\my-app')" "$WORK_LOG"
+  grep -qx "project-prepare -WorkingPathB64 $(b64url_of 'D:\dev\my-app-mirror') -ReasoningPathB64 $(b64url_of "$PROJECT") -CopyFromB64 $(b64url_of 'D:\dev\my-app') -CopyLimitBytes 1073741824" "$WORK_LOG"
   grep -q "^project-add -Project my-app -WorkingPathB64 $(b64url_of 'D:\dev\my-app-mirror') " "$WORK_LOG"
   [[ "$output" == *"D:\\dev\\my-app is unchanged"* ]]
-  [[ "$output" == *"copied from D:\\dev\\my-app: node_modules, dist"* ]]
+  [[ "$output" == *"copied from D:\\dev\\my-app: node_modules, dist (300 MB)"* ]]
   [[ "$output" == *"node_modules came with the copy"* ]]
   [[ "$output" != *"moved"* ]]
 }
@@ -373,7 +374,7 @@ lookup_mirror() {
   cd "$PROJECT"
   run "$PAIR" --copy-from 'D:\src\app' --with 'E:\build\app'
   [ "$status" -eq 0 ]
-  grep -qx "project-prepare -WorkingPathB64 $(b64url_of 'E:\build\app') -ReasoningPathB64 $(b64url_of "$PROJECT") -CopyFromB64 $(b64url_of 'D:\src\app')" "$WORK_LOG"
+  grep -qx "project-prepare -WorkingPathB64 $(b64url_of 'E:\build\app') -ReasoningPathB64 $(b64url_of "$PROJECT") -CopyFromB64 $(b64url_of 'D:\src\app') -CopyLimitBytes 1073741824" "$WORK_LOG"
   [[ "$output" == *"no node_modules or dist folder to copy"* ]]
 }
 
@@ -407,6 +408,37 @@ lookup_mirror() {
   [ "$status" -eq 2 ]
   [[ "$output" == *"not empty"* ]]
   [ "$(grep -c project-add "$WORK_LOG")" -eq 0 ]
+}
+
+@test "--copy over 1 GiB stops before anything is created, exits 14 and offers --large-ok" {
+  lookup_not_empty
+  lookup_mirror
+  answer project-prepare $'COPY_BYTES=2684354560\r\nCOPY_TOO_LARGE=node_modules;dist\r' 3
+  cd "$PROJECT"
+  run "$PAIR" --copy
+  [ "$status" -eq 14 ]
+  [[ "$output" == *"would be 2.5 GB (node_modules, dist), over 1.0 GB"* ]]
+  [[ "$output" == *"pair.sh --copy --large-ok: copy it anyway"* ]]
+  [ "$(grep -c project-add "$WORK_LOG")" -eq 0 ]
+  [ "$(grep -c sync-create "$WORK_LOG")" -eq 0 ]
+}
+
+@test "--copy --large-ok sends no limit" {
+  lookup_not_empty
+  lookup_mirror
+  answer project-prepare $'COPY_BYTES=2684354560\r\nCOPIED=node_modules\r\nCOPY_WARNING=\r\nPREPARED=D:\\dev\\my-app-mirror\r\nMOVED_TO=\r'
+  cd "$PROJECT"
+  run "$PAIR" --copy --large-ok
+  [ "$status" -eq 0 ]
+  grep -qx "project-prepare -WorkingPathB64 $(b64url_of 'D:\dev\my-app-mirror') -ReasoningPathB64 $(b64url_of "$PROJECT") -CopyFromB64 $(b64url_of 'D:\dev\my-app')" "$WORK_LOG"
+  [[ "$output" == *"(2.5 GB)"* ]]
+}
+
+@test "--large-ok without --copy is an error" {
+  cd "$PROJECT"
+  run "$PAIR" --clone --large-ok
+  [ "$status" -eq 1 ]
+  [ -z "$(tasks_called)" ]
 }
 
 @test "--copy with --status or --clone is an error" {

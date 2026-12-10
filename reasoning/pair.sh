@@ -5,9 +5,9 @@
 # See references/projects.md.
 #
 #   pair.sh --status              exit 0 paired; 10 a non-empty folder of the same name exists
-#                                 under the working side's dev folder (ask the user: --copy
-#                                 leaves it alone, --with moves it aside); 11 there is none,
-#                                 or it is empty (pair.sh --clone creates it)
+#                                 under the working side's dev folder (pair.sh --copy, the
+#                                 default, leaves it alone; --with moves it aside); 11 there is
+#                                 none, or it is empty (pair.sh --clone creates it)
 #   pair.sh --clone               pair with <workingDevRoot>\<name>
 #   pair.sh --with '<path>'       pair with that working-side folder
 #   pair.sh --copy                pair with a new folder <workingDevRoot>\<name>-mirror (or
@@ -15,13 +15,16 @@
 #                                 and dist folders copied from <workingDevRoot>\<name>, which
 #                                 stays as it is (its .git included)
 #   --copy-from '<path>'          like --copy, from that working-side checkout
+#   --large-ok                    with --copy: copy even when node_modules and dist hold more
+#                                 than 1 GiB (without it pair.sh stops first and exits 14)
 #   --name <name>                 project name (default: the folder name)
 #
 # --with and --clone move the working-side folder's old contents, if any, to
 # <path>.local-offload-bak-<yyyyMMdd-HHmmss> and fill the empty folder from this side.
 # --copy moves nothing: the new folder must be missing or empty.
 # Exit codes: 0 paired; 10, 11 see --status; 13 the first sync found conflicts (listed;
-# the session stays in two-way-safe mode); 2 refused (folder overlaps another project,
+# the session stays in two-way-safe mode); 14 --copy would copy more than 1 GiB (nothing
+# created; ask the user, then --large-ok); 2 refused (folder overlaps another project,
 # name taken, this folder paired elsewhere...); 1 error.
 set -euo pipefail
 HERE="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
@@ -30,8 +33,11 @@ load_env
 require_env WORK_ALIAS WORK_PWSH WORK_RUN_TASK
 WORK="${LOCAL_OFFLOAD_WORK_TASK:-$HERE/work-task.sh}"  # tests point this at a fake
 
-usage() { sed -n '2,20s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"; }
-MODE="" WITH="" NAME="" COPY=0 COPY_FROM=""
+usage() { sed -n '2,28s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"; }
+# --copy stops above this size (node_modules and dist together) unless --large-ok.
+COPY_LIMIT_BYTES=$((1024 * 1024 * 1024))
+MODE="" WITH="" NAME="" COPY=0 COPY_FROM="" LARGE_OK=0
+RERUN="pair.sh$(printf ' %q' "$@") --large-ok"  # the hint after exit 14
 while (($#)); do
   case "$1" in
     --status) MODE=status; shift ;;
@@ -39,6 +45,7 @@ while (($#)); do
     --with) (($# >= 2)) || die "--with takes a working-side path."; MODE=with WITH="$2"; shift 2 ;;
     --copy) COPY=1; shift ;;
     --copy-from) (($# >= 2)) || die "--copy-from takes a working-side path."; COPY=1 COPY_FROM="$2"; shift 2 ;;
+    --large-ok) LARGE_OK=1; shift ;;
     --keep)
       err "--keep is gone: the working-side folder is moved aside to a backup instead (see references/projects.md)"
       exit 2 ;;
@@ -51,6 +58,8 @@ if ((COPY)); then
   [[ "$MODE" != status && "$MODE" != clone ]] || die "--copy pairs with a new folder: use it without --status or --clone."
   MODE=copy
 fi
+((LARGE_OK == 0 || COPY)) || die "--large-ok goes with --copy or --copy-from."
+
 [[ -n "$MODE" ]] || { usage; exit 2; }
 
 DIR="$(caller_project_dir)"
@@ -131,6 +140,11 @@ describe_candidate() {
   fi
 }
 
+# Bytes as "512 MB" / "1.3 GB" (powers of 1024).
+human_size() {
+  awk -v b="${1:-0}" 'BEGIN { if (b >= 1073741824) printf "%.1f GB", b / 1073741824; else printf "%d MB", b / 1048576 }'
+}
+
 # ---------------------------------------------------------------- pairing
 pair_with() {
   local target="$1" source="${2:-}" w64 code out deps_copied=0
@@ -140,10 +154,19 @@ pair_with() {
   # source (--copy), the folder must be new or empty, and the source's node_modules and dist
   # are copied into it.
   local prepare=(project-prepare -WorkingPathB64 "$w64" -ReasoningPathB64 "$R64")
-  [[ -n "$source" ]] && prepare+=(-CopyFromB64 "$(b64url "$source")")
+  if [[ -n "$source" ]]; then
+    prepare+=(-CopyFromB64 "$(b64url "$source")")
+    ((LARGE_OK)) || prepare+=(-CopyLimitBytes "$COPY_LIMIT_BYTES")
+  fi
   code=0
   work_kv "${prepare[@]}" || code=$?
-  if ((code == 2)) || [[ -n "${KV[REFUSED]:-}" ]]; then
+  if ((code == 3)) && [[ -n "${KV[COPY_TOO_LARGE]:-}" ]]; then
+    warn "the copy from $source would be $(human_size "${KV[COPY_BYTES]:-0}") (${KV[COPY_TOO_LARGE]//;/, }), over $(human_size "$COPY_LIMIT_BYTES")."
+    info "nothing was created. Ask the user, then one of:"
+    info "  $RERUN: copy it anyway"
+    info "  pair.sh --with '$source': pair with that folder; its contents move to a backup folder"
+    exit 14
+  elif ((code == 2)) || [[ -n "${KV[REFUSED]:-}" ]]; then
     err "refused: ${KV[REFUSED]:-project-prepare exit $code}"
     exit 2
   elif ((code != 0)); then
@@ -158,7 +181,7 @@ pair_with() {
   if [[ -n "$source" ]]; then
     ok "prepared $target; $source is unchanged"
     if [[ -n "${KV[COPIED]:-}" ]]; then
-      ok "copied from $source: ${KV[COPIED]//;/, }"
+      ok "copied from $source: ${KV[COPIED]//;/, } ($(human_size "${KV[COPY_BYTES]:-0}"))"
       [[ "${KV[COPIED]}" == *node_modules* ]] && deps_copied=1
     else
       info "$source has no node_modules or dist folder to copy"
@@ -250,9 +273,10 @@ if [[ "$MODE" == status ]]; then
   ((taken == 0)) && warn "the name $NAME is taken by another project: pass --name"
   ((taken == 2)) && warn "could not list the paired projects to check the name $NAME"
   if [[ "${KV[EXISTS]:-}" == 1 && "${KV[EMPTY]:-}" != 1 ]]; then
-    warn "not paired; a working-side folder of the same name holds files. Ask the user:"
-    info "  pair.sh --copy: pair with a new folder $TARGET-mirror, with node_modules and dist"
-    info "    copied from $TARGET, which stays as it is (its .git too)"
+    warn "not paired; a working-side folder of the same name holds files."
+    info "  pair.sh --copy (the default): pair with a new folder $TARGET-mirror, with node_modules"
+    info "    and dist copied from $TARGET, which stays as it is (its .git too); stops first"
+    info "    (exit 14) when those hold more than $(human_size "$COPY_LIMIT_BYTES")"
     info "  pair.sh --with '$TARGET': pair with that folder; its contents move to"
     info "    $TARGET.local-offload-bak-<yyyyMMdd-HHmmss> and the first sync refills it"
     info "  pair.sh --with '<path>': another folder; or leave the project unpaired"

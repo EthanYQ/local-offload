@@ -91,10 +91,12 @@ run `~/.claude/skills/local-offload/reasoning/pair.sh --status` there before the
 | Exit | Meaning | Do this |
 | --- | --- | --- |
 | 0 | paired | carry on |
-| 10 | not paired; the working side has a non-empty folder of the same name | show the user what `--status` printed (a git repository? uncommitted changes?) and ask: pair with a copy (`pair.sh --copy`: a new folder `<path>-mirror` gets that folder's `node_modules` and `dist`, the first sync fills the rest from here, and the original stays as it is, `.git` included), pair with it (`pair.sh --with '<path>'`; its contents move to the backup folder `<path>.local-offload-bak-<yyyyMMdd-HHmmss>` and the first sync fills it from here), pair with another folder (`pair.sh --with '<other path>'`), or leave this project unpaired (no offloaded checks then) |
+| 10 | not paired; the working side has a non-empty folder of the same name | pair with a copy, the default: tell the user you are pairing the project with a new folder `<path>-mirror` that gets that folder's `node_modules` and `dist` (the first sync fills the rest from here; the original stays as it is, `.git` included), then `pair.sh --copy`. Ask first only when the user wants another way: pair with that folder (`pair.sh --with '<path>'`; its contents move to the backup folder `<path>.local-offload-bak-<yyyyMMdd-HHmmss>`), another folder (`pair.sh --with '<other path>'`), or none |
 | 11 | not paired; no such folder, or it is empty | tell the user you are pairing the project with the printed path, then `pair.sh --clone` |
 
-Pairing also exits 13 (the first sync found files that differ on both sides: ask which copy
+Pairing also exits 14 (`--copy` would copy more than 1 GB of `node_modules` and `dist`; nothing
+was created: tell the user the size `pair.sh` printed and ask whether to copy anyway, `pair.sh
+--copy --large-ok`, or use another way from the row for 10), 13 (the first sync found files that differ on both sides: ask which copy
 to keep), 2 (refused: show the message) or 1 (an error: show the message). When `pair.sh` prints
 "moved the folder's old contents to <folder>", tell the user that backup path. After pairing, run the `npm install` it suggests.
 Details: [references/projects.md](references/projects.md).

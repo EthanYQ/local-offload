@@ -118,6 +118,27 @@ Describe 'project-prepare' {
         @(Get-Backups $source).Count | Should -Be 0
     }
 
+    It 'with -CopyFromB64 prints COPY_BYTES, and over -CopyLimitBytes exits 3 creating nothing' {
+        $source = Join-Path $script:Root '源 大'
+        foreach ($file in 'node_modules\a.bin', 'dist\b.bin', 'src\c.bin') {
+            $full = Join-Path $source $file
+            New-Item -ItemType Directory -Path (Split-Path -Parent $full) -Force | Out-Null
+            [System.IO.File]::WriteAllBytes($full, (New-Object byte[] 1000))
+        }
+        $path = Join-Path $script:Root '源 大-mirror'
+        $prepareArgs = @('-Task', 'project-prepare', '-ConfigPath', $script:Config, '-WorkingPathB64', (ConvertTo-Base64Url $path),
+            '-ReasoningPathB64', $script:NewReasoning, '-CopyFromB64', (ConvertTo-Base64Url $source))
+        $result = Invoke-RunTask @prepareArgs -CopyLimitBytes 1999
+        $result.ExitCode | Should -Be 3 -Because $result.Output
+        $result.Kv['COPY_BYTES'] | Should -Be '2000'
+        @($result.Kv['COPY_TOO_LARGE'] -split ';' | Sort-Object) | Should -Be @('dist', 'node_modules')
+        Test-Path -LiteralPath $path | Should -BeFalse
+        $result = Invoke-RunTask @prepareArgs -CopyLimitBytes 2000
+        $result.ExitCode | Should -Be 0 -Because $result.Output
+        $result.Kv['COPY_BYTES'] | Should -Be '2000'
+        Test-Path -LiteralPath (Join-Path $path 'node_modules\a.bin') | Should -BeTrue
+    }
+
     It 'with -CopyFromB64 refuses a non-empty target, a missing source and overlapping folders, moving nothing' {
         $source = Join-Path $script:Root '源 二'
         New-Item -ItemType Directory -Path (Join-Path $source 'node_modules') -Force | Out-Null

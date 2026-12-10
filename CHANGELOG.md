@@ -23,12 +23,32 @@ The first tagged release. It contains every change listed below it.
 - `self-update` exits 1 without changing branches when the checkout is on another branch, when the local branch `release` has commits that are not in the tag, or on a detached HEAD before the first tag. It no longer needs `config.local.json`.
 - Installation: run `self-update` right after `git clone` (the clone is on `main`); the README and deployment steps include it.
 - Both probes show each side's release next to the protocol: the tag (`v1.0.0`), commits past it (`v1.0.0-2-g<sha>`), or a commit marked "no release tag". `__version__` reports this as `REV=`.
+- `self-update` on the branch `release` with local commits past the newest tag exits 0 with a note naming them, instead of reporting the install as that release.
+- `pair.sh` refuses `/`, `$HOME`, the reasoning dev root and any folder that contains one of them (exit 2). `project-prepare` refuses `%USERPROFILE%`, `workingDevRoot`, the skill checkout, `%USERPROFILE%\.local-offload` and any folder that contains one of them (`REFUSED=`, exit 2).
+- `reasoning/setup-claude.sh --remove` drops every local-offload hook from `~/.claude/settings.json` (after a backup) and keeps all other hooks; the README uninstall steps use it. They also remove the stop shortcut and warn before deleting `git-backups\` and `<folder>.local-offload-bak-*` folders, which may hold the only copy of some commits.
+- Documentation: the threat model describes the Windows sshd defaults (all interfaces, password login, the installer's own port-22 rule) and the optional `ListenAddress 127.0.0.1` hardening.
+
+### Fixed
+
+- The `guard-chrome` hook no longer outlives its 60 s timeout: `chrome-ready.sh --timeout` now covers `chrome-start` too, and the hook writes the backoff marker before the check, so a killed hook still backs off for 60 s.
 
 ### Upgrade
 
-1. Reasoning side: `git -C ~/.claude/skills/local-offload pull --ff-only` once (the install has no `self-update.sh` yet), then `~/.claude/skills/local-offload/reasoning/self-update.sh`.
-2. Working side: run `$WORK self-update` twice. The first run updates with the previous logic; the second moves the checkout to the branch `release`.
-3. `reasoning/probe.sh`: both sides show `v1.0.0`. The protocol stays 3.
+From any version before the restructuring (commit `59c9b5a` or older), in this order:
+
+1. Reasoning side first: `git -C ~/.claude/skills/local-offload pull --ff-only` (the install has no `self-update.sh` yet), then `~/.claude/skills/local-offload/reasoning/self-update.sh`. The reasoning side goes first because an older `work-task.sh` sends `-ReasoningHead`, which the new `run-task.ps1` rejects.
+2. Working side: run `$WORK self-update` twice. The first run uses the old pull logic; the second moves the checkout to the branch `release`.
+3. `~/.claude/skills/local-offload/reasoning/setup-claude.sh` (registers the hooks), then restart Claude Code.
+4. For each paired project (`$WORK projects`):
+   1. Check the working-side `.git` for commits found nowhere else: `$WORK --project <name> --cmd 'git status -sb; git log --branches --not --remotes --oneline; git stash list' -NoFlush`.
+   2. Push anything missing from there.
+   3. `$WORK --project <name> project-detach-git`. The `.git` moves to `%USERPROFILE%\.local-offload\git-backups\`; nothing is deleted.
+5. Optional: `reasoning/setup-ssh-alias.sh --yes --reasoning-dev-root <folder>` records the reasoning-side dev folder for the session-start hook.
+6. Optional, needs a UAC prompt on the working side: authorize the reasoning side's key with `restrict`. Fetch it with `ssh <reasoningHost> "~/.claude/skills/local-offload/reasoning/setup-ssh-alias.sh --print-pubkey" > "$env:TEMP\local-offload-reasoning.pub"`, run `pwsh -NoProfile -File "$env:USERPROFILE\.claude\skills\local-offload\working\setup-host.ps1" -AuthorizedKeyPath "$env:TEMP\local-offload-reasoning.pub" -FixAuthorizedKeysAcl -SkipScheduledTask -Elevate`, then `reasoning/verify-bridge.sh`.
+7. Optional: `working\init-config.ps1 -TunnelIdleHours <hours>`, then restart the bridge with the start shortcut.
+8. `reasoning/probe.sh`: both sides show `v1.0.0`, `[ OK ] protocol` (3), no `working-git` warning.
+
+From a version that already has `reasoning/self-update.sh`: run it, then `$WORK self-update`, then `reasoning/probe.sh`.
 
 ## Documentation: threat model, one source for each fact — 2026-12-10
 
@@ -72,7 +92,7 @@ The first tagged release. It contains every change listed below it.
 
 ### Removed
 
-- Working-side tasks `git-state`, `git-adopt`, `git-eol`, `project-clone`, `project-snapshot` and `project-apply`, and the run-task parameters `-ReasoningHead`, `-Sha`, `-Branch`, `-CloneUrlB64` and `-Push`. No released reasoning side calls them. They now exit 1 as unknown tasks.
+- Working-side tasks `git-state`, `git-adopt`, `git-eol`, `project-clone`, `project-snapshot` and `project-apply`, and the run-task parameters `-ReasoningHead`, `-Sha`, `-Branch`, `-CloneUrlB64` and `-Push`. They now exit 1 as unknown tasks, or fail on the unknown parameter. A reasoning side from before the single-repository change still sends `-ReasoningHead` (with `--cmd` and custom tasks run from a git project folder without `--project`), so update the reasoning side first.
 
 ### Changed
 

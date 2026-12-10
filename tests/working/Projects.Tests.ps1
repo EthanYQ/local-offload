@@ -115,6 +115,25 @@ Describe 'project-prepare' {
         Test-Path -LiteralPath (Join-Path $script:Paths.alpha 'index.html') | Should -BeTrue
     }
 
+    It 'refuses %USERPROFILE%, %USERPROFILE%\.local-offload, the skill checkout, workingDevRoot and their parents' {
+        $devRoot = Join-Path $script:Root '开发 根目录'
+        New-Item -ItemType Directory -Path (Join-Path $devRoot 'app') -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $devRoot 'app\a.txt') -Value 'x'
+        New-Item -ItemType Directory -Path (Join-Path $script:Profile '.local-offload') -Force | Out-Null
+        $config = New-TestConfig -Extra @{ workingDevRoot = $devRoot }
+        $skill = Split-Path -Parent $script:WorkingDir
+        foreach ($path in $script:Profile, (Join-Path $script:Profile '.local-offload'), $skill, $devRoot, "$devRoot\") {
+            $result = Invoke-RunTask -Task project-prepare -ConfigPath $config -WorkingPathB64 (ConvertTo-Base64Url $path) -ReasoningPathB64 $script:NewReasoning
+            $result.ExitCode | Should -Be 2 -Because $path
+            $result.Kv['REFUSED'] | Should -Match '不是项目目录'
+        }
+        Test-Path -LiteralPath (Join-Path $devRoot 'app\a.txt') | Should -BeTrue
+        @(Get-Backups $devRoot).Count | Should -Be 0
+        # A project folder inside workingDevRoot is fine.
+        $inside = Invoke-RunTask -Task project-prepare -ConfigPath $config -WorkingPathB64 (ConvertTo-Base64Url (Join-Path $devRoot 'app')) -ReasoningPathB64 $script:NewReasoning
+        $inside.ExitCode | Should -Be 0 -Because $inside.Output
+    }
+
     It 'refuses a reasoning-side folder that is already paired with another working-side folder' {
         $path = Join-Path $script:Root '另一个 目录'
         New-Item -ItemType Directory -Path $path | Out-Null

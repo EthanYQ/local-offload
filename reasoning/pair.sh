@@ -43,6 +43,15 @@ done
 
 DIR="$(caller_project_dir)"
 [[ -d "$DIR" ]] || die "$DIR does not exist."
+# Never pair / , $HOME, the reasoning dev root, or a folder that contains one of them.
+for guarded in / "$HOME" "$REASONING_DEV_ROOT"; do
+  [[ -n "$guarded" ]] || continue
+  guarded="$( (cd "${guarded/#\~/$HOME}" 2>/dev/null && pwd -P) || printf '%s' "$guarded")"
+  if [[ "${guarded%/}/" == "${DIR%/}/"* ]]; then
+    err "Refused: $DIR is (or contains) $guarded, which is not a project folder. Run pair.sh from inside the project's own folder."
+    exit 2
+  fi
+done
 NAME="${NAME:-$(basename "$DIR")}"
 [[ "$NAME" =~ ^[A-Za-z0-9._-]+$ ]] || die "The project name '$NAME' has characters the bridge does not accept; pass --name."
 R64="$(b64url "$DIR")"

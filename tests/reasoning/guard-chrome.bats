@@ -16,6 +16,8 @@ setup() {
   cat >"$LOCAL_OFFLOAD_CHROME_READY" <<'SH'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >>"$FAKE_READY_LOG"
+# FAKE_READY_HANG: write this process's pid there, then hang (a hook killed mid-run).
+if [[ -n ${FAKE_READY_HANG:-} ]]; then echo $$ >"$FAKE_READY_HANG"; exec sleep 30; fi
 echo "fake chrome-ready output"
 exit "${FAKE_READY_EXIT:-0}"
 SH
@@ -107,6 +109,24 @@ failed_marker() { printf '%s' "$XDG_RUNTIME_DIR/local-offload/chrome-failed-$1";
   [ "$(ready_runs)" -eq 3 ]
   [ -f "$(marker sess-G)" ]
   [ ! -e "$(failed_marker sess-G)" ]
+}
+
+@test "a hook killed while chrome-ready runs leaves the failed marker" {
+  export FAKE_READY_HANG="$BATS_TEST_TMPDIR/hang.pid"
+  jq -n '{tool_name:"mcp__chrome-devtools__list_pages",tool_input:{},session_id:"sess-K"}' >"$BATS_TEST_TMPDIR/in.json"
+  "$GUARD" <"$BATS_TEST_TMPDIR/in.json" 2>/dev/null &
+  local pid=$! i
+  for ((i = 0; i < 50; i++)); do [[ -s $FAKE_READY_HANG ]] && break; sleep 0.1; done
+  [ -s "$FAKE_READY_HANG" ]
+  kill -9 "$pid"
+  wait "$pid" || true
+  kill "$(cat "$FAKE_READY_HANG")" 2>/dev/null || true
+  [ -f "$(failed_marker sess-K)" ]
+  [ ! -e "$(marker sess-K)" ]
+  # The next call within 60 s backs off.
+  unset FAKE_READY_HANG
+  run --separate-stderr guard list_pages '{}' sess-K
+  [ "$(ready_runs)" -eq 1 ]
 }
 
 @test "missing chrome-ready script: allowed, no ready marker" {

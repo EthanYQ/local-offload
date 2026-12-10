@@ -4,11 +4,12 @@
 # 1. Denies select_page with bringToFront: true (the debug Chrome must never take the
 #    user's focus on the working side).
 # 2. Before the first browser call of a session, runs chrome-ready.sh --timeout 40 (output
-#    to stderr). On success it writes the marker
-#    ${XDG_RUNTIME_DIR:-/tmp}/local-offload/chrome-ready-<session_id>; on failure it writes
-#    ${XDG_RUNTIME_DIR:-/tmp}/local-offload/chrome-failed-<session_id> instead; while that
-#    is under 60 s old, calls skip the check, and after that the next call retries (a
-#    success removes it). Readiness never denies a call.
+#    to stderr; at most 50 s, inside the 60 s hook timeout). It first writes
+#    ${XDG_RUNTIME_DIR:-/tmp}/local-offload/chrome-failed-<session_id>, so a failure, or a
+#    hook killed mid-run, leaves it; on success it removes that file and writes the marker
+#    ${XDG_RUNTIME_DIR:-/tmp}/local-offload/chrome-ready-<session_id>. While the failed
+#    marker is under 60 s old, calls skip the check; after that the next call retries.
+#    Readiness never denies a call.
 # Reads the hook JSON on stdin. Always exits 0; any internal error allows.
 # LOCAL_OFFLOAD_CHROME_READY overrides the chrome-ready.sh path (tests).
 
@@ -34,11 +35,10 @@ main() {
     return 0
   fi
   ready=${LOCAL_OFFLOAD_CHROME_READY:-$(dirname "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")")/chrome-ready.sh}
-  if "$ready" --timeout 40 </dev/null >&2; then
-    mkdir -p "$dir" && : >"$marker"
+  mkdir -p "$dir" && : >"$failed"
+  if timeout 50 "$ready" --timeout 40 </dev/null >&2; then
+    : >"$marker"
     rm -f "$failed"
-  else
-    mkdir -p "$dir" && : >"$failed"
   fi
   return 0
 }

@@ -6,6 +6,7 @@
 #    PreToolUse chrome-devtools MCP -> guard-chrome.sh, SessionStart -> session-start.sh.
 #
 #   setup-claude.sh [--name chrome-devtools] [--scope user|project|local] [--update]
+#   setup-claude.sh --remove
 #
 # Uses chrome-devtools-mcp (puppeteer-core, no bundled Chromium, native
 # --browserUrl support). It is installed globally once so Claude Code does not
@@ -14,6 +15,8 @@
 # the default, user, writes ~/.claude.json and applies to every project.
 # Hook entries end in " #local-offload"; a re-run replaces exactly those and keeps
 # every other hook. A changed settings.json is first copied aside (the path is printed).
+# --remove (uninstall) only drops every hook entry ending in " #local-offload" and
+# leaves the MCP server (remove it with: claude mcp remove -s user chrome-devtools).
 set -euo pipefail
 source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/common.sh"
 load_env
@@ -22,19 +25,74 @@ augment_path
 NAME=chrome-devtools
 SCOPE=user
 UPDATE=0
+REMOVE=0
 PKG=chrome-devtools-mcp
 
-usage() { sed -n '2,17s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"; exit "${1:-2}"; }
+usage() { sed -n '2,20s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"; exit "${1:-2}"; }
 while (($#)); do
   case "$1" in
     --name) NAME="$2"; shift 2 ;;
     --scope) SCOPE="$2"; shift 2 ;;
     --update) UPDATE=1; shift ;;
+    --remove) REMOVE=1; shift ;;
     -h|--help) usage 0 ;;
     *) err "Unknown argument: $1"; usage ;;
   esac
 done
 [[ "$SCOPE" =~ ^(user|project|local)$ ]] || die "--scope must be user, project or local."
+
+# ------------------------------------------------------------------ hooks
+# The commands always point at the installed skill, never at a development checkout.
+SETTINGS="$HOME/.claude/settings.json"
+HOOKS_DIR="$HOME/.claude/skills/local-offload/reasoning/hooks"
+# shellcheck disable=SC2016  # $HOME is expanded by the shell that runs the hook
+hook_cmd() { printf '"$HOME/.claude/skills/local-offload/reasoning/hooks/%s" #local-offload' "$1"; }
+
+# settings.json as compact JSON ({} when missing or empty); fails on invalid JSON.
+read_settings() {
+  if [[ -s "$SETTINGS" ]]; then
+    jq -c . "$SETTINGS" 2>/dev/null || die "$SETTINGS is not valid JSON; fix it, then re-run (it was not changed)."
+  else
+    printf '{}'
+  fi
+}
+
+# jq filter: drop every hook entry ending in " #local-offload", then empty groups and events.
+STRIP_OURS='
+  def ours: (.command // "") | endswith(" #local-offload");
+  def strip: map(.hooks = ((.hooks // []) | map(select(ours | not)))) | map(select(.hooks | length > 0));
+  .hooks = ((.hooks // {}) | with_entries(.value |= strip) | with_entries(select(.value | length > 0)))'
+
+# write_settings <current> <desired>: writes <desired> when it differs, after copying the
+# old file aside. Returns 1 (writes nothing) when they are equal; dies on a failed write.
+write_settings() {
+  local current="$1" desired="$2" target backup
+  [[ "$(jq -cS . <<<"$current")" != "$(jq -cS . <<<"$desired")" ]] || return 1
+  mkdir -p "$(dirname "$SETTINGS")" || die "cannot create $(dirname "$SETTINGS")"
+  # Write through a symlinked settings.json: replace its target, keep the link.
+  target="$(readlink -f "$SETTINGS")" || target="$SETTINGS"
+  if [[ -e "$target" ]]; then
+    backup="$target.local-offload-bak-$(date +%Y%m%d-%H%M%S)"
+    cp -p "$target" "$backup" || die "cannot back up $target; it was not changed."
+    info "Previous settings kept as $backup"
+  fi
+  tmp="$(mktemp "$target.XXXXXX")" || die "cannot write next to $target"
+  trap 'rm -f "$tmp"' EXIT
+  printf '%s\n' "$desired" >"$tmp" || die "cannot write $tmp"
+  if [[ -e "$target" ]]; then chmod --reference="$target" "$tmp"; fi
+  mv -f "$tmp" "$target" || die "cannot replace $target"
+}
+
+if ((REMOVE)); then
+  command -v jq >/dev/null || die "jq not found (apt-get install -y jq)."
+  current="$(read_settings)"
+  if [[ ! -e "$SETTINGS" ]] || ! write_settings "$current" "$(jq "has(\"hooks\") as \$had | $STRIP_OURS | if \$had then . else del(.hooks) end" <<<"$current")"; then
+    ok "No local-offload hooks in $SETTINGS."
+  else
+    ok "Removed the local-offload hooks from $SETTINGS. Restart Claude Code."
+  fi
+  exit 0
+fi
 
 command -v claude >/dev/null || die "claude CLI not found on PATH."
 command -v npm >/dev/null || die "npm not found on PATH."
@@ -121,22 +179,10 @@ else
   warn "CDP is not answering on 127.0.0.1:$CDP_PORT yet. Run: reasoning/work-task.sh chrome-start"
 fi
 
-# ------------------------------------------------------------------ hooks
-# The commands always point at the installed skill, never at a development checkout.
-SETTINGS="$HOME/.claude/settings.json"
-HOOKS_DIR="$HOME/.claude/skills/local-offload/reasoning/hooks"
-# shellcheck disable=SC2016  # $HOME is expanded by the shell that runs the hook
-hook_cmd() { printf '"$HOME/.claude/skills/local-offload/reasoning/hooks/%s" #local-offload' "$1"; }
-
-current='{}'
-if [[ -s "$SETTINGS" ]]; then
-  current="$(jq -c . "$SETTINGS" 2>/dev/null)" || die "$SETTINGS is not valid JSON; fix it, then re-run (it was not changed)."
-fi
+# ------------------------------------------------------------------ register hooks
+current="$(read_settings)"
 desired="$(jq --arg bash "$(hook_cmd guard-bash.sh)" --arg chrome "$(hook_cmd guard-chrome.sh)" \
-  --arg start "$(hook_cmd session-start.sh)" '
-  def ours: (.command // "") | endswith(" #local-offload");
-  def strip: map(.hooks = ((.hooks // []) | map(select(ours | not)))) | map(select(.hooks | length > 0));
-  .hooks = ((.hooks // {}) | with_entries(.value |= strip) | with_entries(select(.value | length > 0)))
+  --arg start "$(hook_cmd session-start.sh)" "$STRIP_OURS"'
   | .hooks.PreToolUse += [
       {matcher: "Bash", hooks: [{type: "command", command: $bash, timeout: 10}]},
       {matcher: "^mcp__chrome-devtools__.*$", hooks: [{type: "command", command: $chrome, timeout: 60}]}
@@ -144,23 +190,10 @@ desired="$(jq --arg bash "$(hook_cmd guard-bash.sh)" --arg chrome "$(hook_cmd gu
   | .hooks.SessionStart += [{hooks: [{type: "command", command: $start, timeout: 5}]}]
   ' <<<"$current")"
 
-if [[ "$(jq -cS . <<<"$current")" == "$(jq -cS . <<<"$desired")" ]]; then
-  ok "local-offload hooks already registered in $SETTINGS."
-else
-  mkdir -p "$(dirname "$SETTINGS")"
-  # Write through a symlinked settings.json: replace its target, keep the link.
-  target="$(readlink -f "$SETTINGS")" || target="$SETTINGS"
-  if [[ -e "$target" ]]; then
-    backup="$target.local-offload-bak-$(date +%Y%m%d-%H%M%S)"
-    cp -p "$target" "$backup"
-    info "Previous settings kept as $backup"
-  fi
-  tmp="$(mktemp "$target.XXXXXX")"
-  trap 'rm -f "$tmp"' EXIT
-  printf '%s\n' "$desired" >"$tmp"
-  [[ -e "$target" ]] && chmod --reference="$target" "$tmp"
-  mv -f "$tmp" "$target"
+if write_settings "$current" "$desired"; then
   ok "Registered the local-offload hooks in $SETTINGS (guard-bash, guard-chrome, session-start)."
+else
+  ok "local-offload hooks already registered in $SETTINGS."
 fi
 for script in guard-bash.sh guard-chrome.sh session-start.sh; do
   [[ -x "$HOOKS_DIR/$script" ]] || warn "$HOOKS_DIR/$script is missing: update the installed skill (~/.claude/skills/local-offload/reasoning/self-update.sh)."

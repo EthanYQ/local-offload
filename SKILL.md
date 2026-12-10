@@ -94,8 +94,8 @@ run `~/.claude/skills/local-offload/reasoning/pair.sh --status` there before the
 | 11 | not paired; no such folder, or it is empty | tell the user you are pairing the project with the printed path, then `pair.sh --clone` |
 
 Pairing also exits 13 (the first sync found files that differ on both sides: ask which copy
-to keep), 2 (refused: show the message) or 1 (an error: show the message). When `MOVED_TO`
-names a backup folder, tell the user. After pairing, run the `npm install` it suggests.
+to keep), 2 (refused: show the message) or 1 (an error: show the message). When `pair.sh` prints
+"moved the folder's old contents to <folder>", tell the user that backup path. After pairing, run the `npm install` it suggests.
 Details: [references/projects.md](references/projects.md).
 
 ## Git: only on this side

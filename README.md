@@ -185,9 +185,12 @@ skill 仓库只包含对所有安装都成立的内容：行为、默认值和�
 | 扩展 | `%USERPROFILE%\.local-offload\extensions\` | 无 | `examples/extensions/` |
 | 本机笔记 | `%USERPROFILE%\.local-offload\notes.md` | `~/.config/local-offload/notes.md` | `examples/notes.md` |
 | 开发者笔记 | `%USERPROFILE%\.local-offload\dev-notes.md` | `~/.config/local-offload/dev-notes.md` | 无 |
+| git 备份 | `%USERPROFILE%\.local-offload\git-backups\`（`project-detach-git` 移出的工作端 `.git`） | 无 | 无 |
+| 配对前的旧文件 | 项目目录旁的 `<目录>.local-offload-bak-<时间>`（配对时移出的原有内容） | 无 | 无 |
 
 - **本机笔记**：仅对该机器成立的信息，包括工具安装位置、安全软件及其允许列表、已知问题与解决方法、用户的决定。Claude 在排查该机器前读取，获得新信息后补充并告知用户；用户也可直接编辑。
 - **开发者笔记**：仅在修改 skill 本身时使用，记录约定、测试方法和备忘。Claude 修改 skill 前读取。
+- **git 备份与配对前的旧文件**：桥接从不删除它们。其中可能有在其他地方都不存在的提交或文件；删除前先确认需要的内容已推送或复制到别处。
 - 这些文件中不得存放密码、私钥或令牌。
 
 ## 文档索引
@@ -225,14 +228,18 @@ skill 仓库只包含对所有安装都成立的内容：行为、默认值和�
 ```powershell
 .\working\stop-bridge.ps1 -StopChrome -TerminateMutagen           # 断开隧道、删除同步会话、关闭调试 Chrome
 Unregister-ScheduledTask LocalOffload-ChromeCDP -Confirm:$false
-Remove-Item "$env:USERPROFILE\Desktop\local-offload bridge.lnk" -ErrorAction SilentlyContinue
+$desktop = [Environment]::GetFolderPath('Desktop')
+Remove-Item "$desktop\local-offload bridge.lnk", "$desktop\local-offload bridge (stop).lnk" -ErrorAction SilentlyContinue
 ```
 
-然后从 `C:\ProgramData\ssh\administrators_authorized_keys`（管理员账户）或 `~\.ssh\authorized_keys` 中删除推理端的公钥。扩展和本机笔记位于 `%USERPROFILE%\.local-offload`，不再需要时删除。OpenSSH Server、Mutagen 和 Chrome 可按需卸载。
+然后从 `C:\ProgramData\ssh\administrators_authorized_keys`（管理员账户）或 `~\.ssh\authorized_keys` 中删除推理端的公钥。OpenSSH Server、Mutagen 和 Chrome 可按需卸载。
+
+`%USERPROFILE%\.local-offload` 保存扩展、本机笔记和 `git-backups\`；项目目录旁的 `<目录>.local-offload-bak-*` 保存配对前的旧文件。`git-backups\` 和这些备份目录中可能有在其他地方都不存在的提交或文件：删除前先检查（例如在备份的 `.git` 中运行 `git log --branches --not --remotes --oneline` 和 `git stash list`），确认需要的内容已推送或复制到别处。
 
 推理端：
 
 ```bash
+~/.claude/skills/local-offload/reasoning/setup-claude.sh --remove   # 从 ~/.claude/settings.json 删除 local-offload hooks（先备份该文件）
 claude mcp remove -s user chrome-devtools
 # 删除 ~/.ssh/config 中 "# >>> local-offload working-side >>>" 与 "# <<< local-offload working-side <<<" 之间的内容
 rm -rf ~/.config/local-offload ~/.claude/skills/local-offload   # 同时删除推理端的本机笔记，如需保留请先备份

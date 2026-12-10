@@ -64,7 +64,8 @@ exit 10 is the user's decision, exit 11 is a pairing the agent announces and run
 1. `project-prepare` on the working side. A missing folder is created. A folder that holds
    anything (files, a `.git`) is moved as a whole to the sibling
    `<path>.local-offload-bak-<yyyyMMdd-HHmmss>`, and an empty folder takes its place;
-   `pair.sh` prints the backup path (`MOVED_TO`). A Vite started by `dev-start` in that
+   `pair.sh` prints the backup path: "moved the folder's old contents to <folder>
+   (nothing deleted)", or "the folder's old contents are in <folder>" when pairing then fails. A Vite started by `dev-start` in that
    folder is stopped first. Nothing is deleted: tell the user where the old files went.
 2. `project-add` registers the pair in `config.local.json`.
 3. First sync (below), then the session runs as `two-way-resolved`.

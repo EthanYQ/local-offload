@@ -119,6 +119,20 @@ commit_of() { git -C "$SRC" rev-parse "$1^{commit}"; }
   [ "$(git -C "$INSTALL" rev-parse release)" = "$diverged" ]
 }
 
+@test "on release with local commits past the tag: exit 0 with a note, not a release claim" {
+  update
+  echo local >"$INSTALL/local.txt"
+  git -C "$INSTALL" add -A
+  git -C "$INSTALL" commit -q -m local
+  local before; before="$(head_of)"
+  update
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"release v1.1.0 (branch release)"* ]]
+  [[ "$output" == *"1 local commit(s) past v1.1.0"* ]]
+  [[ "$output" == *"not at release v1.1.0"* ]]
+  [ "$(head_of)" = "$before" ]
+}
+
 @test "refuses a checkout on another branch" {
   git -C "$INSTALL" switch -q -c topic
   update

@@ -146,6 +146,20 @@ Describe 'self-update' {
         Invoke-Git $repos.Install rev-parse release | Should -Be $diverged
     }
 
+    It 'on release with local commits past the tag: exit 0 with a note, not a release claim' {
+        $repos = New-ReleaseRepos
+        (Invoke-SelfUpdate $repos).ExitCode | Should -Be 0
+        Set-Content -LiteralPath (Join-Path $repos.Install 'local.txt') -Value 'local'
+        Invoke-Git $repos.Install add -A | Out-Null
+        Invoke-Git $repos.Install commit -q -m 'local' | Out-Null
+        $before = Get-Head $repos
+        $result = Invoke-SelfUpdate $repos
+        $result.ExitCode | Should -Be 0 -Because $result.Output
+        $result.Output | Should -Not -Match '发布版本：v1\.1\.0'
+        $result.Output | Should -Match '1 个超出 v1\.1\.0 的本地提交'
+        Get-Head $repos | Should -Be $before
+    }
+
     It 'refuses a checkout on another branch' {
         $repos = New-ReleaseRepos
         Invoke-Git $repos.Install switch -q -c topic | Out-Null

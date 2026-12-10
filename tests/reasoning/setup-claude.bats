@@ -139,3 +139,51 @@ JSON
   [ "$(hook_entries SessionStart session-start.sh | jq length)" -eq 1 ]
   [ "$(jq -r .theme "$BATS_TEST_TMPDIR/dotfiles/settings.json")" = auto ]
 }
+
+@test "--remove drops every #local-offload entry, keeps the rest, and makes a backup" {
+  mkdir -p "$HOME/.claude"
+  jq -n '{theme: "auto", hooks: {
+    PreToolUse: [{matcher: "Bash", hooks: [
+      {type: "command", command: "/opt/my-bash-hook.sh"},
+      {type: "command", command: "/old/hooks/guard-bash.sh #local-offload"}]}],
+    SessionEnd: [{hooks: [{type: "command", command: "/opt/end.sh"}]}]}}' >"$SETTINGS"
+  run "$SETUP"
+  [ "$status" -eq 0 ]
+  rm -f "$HOME"/.claude/settings.json.local-offload-bak-*
+  before="$(cat "$SETTINGS")"
+  run "$SETUP" --remove
+  [ "$status" -eq 0 ]
+  ! grep -q '#local-offload' "$SETTINGS"
+  [ "$(jq -c '.hooks.PreToolUse' "$SETTINGS")" = \
+    '[{"matcher":"Bash","hooks":[{"type":"command","command":"/opt/my-bash-hook.sh"}]}]' ]
+  [ "$(jq -c '.hooks.SessionEnd' "$SETTINGS")" = '[{"hooks":[{"type":"command","command":"/opt/end.sh"}]}]' ]
+  [ "$(jq 'has("SessionStart")' <<<"$(jq .hooks "$SETTINGS")")" = false ]
+  [ "$(jq -r .theme "$SETTINGS")" = auto ]
+  backup="$(find "$HOME/.claude" -name 'settings.json.local-offload-bak-*')"
+  [ -n "$backup" ]
+  [[ "$output" == *"$backup"* ]]
+  [ "$(cat "$backup")" = "$before" ]
+  # It does not touch the MCP server.
+  ! grep -q 'mcp remove' "$FAKE_CLAUDE_LOG"
+}
+
+@test "--remove with nothing to remove changes nothing and makes no backup" {
+  run "$SETUP" --remove
+  [ "$status" -eq 0 ]
+  [ ! -e "$SETTINGS" ]
+  mkdir -p "$HOME/.claude"
+  echo '{"theme":"auto"}' >"$SETTINGS"
+  run "$SETUP" --remove
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"No local-offload hooks"* ]]
+  [ "$(cat "$SETTINGS")" = '{"theme":"auto"}' ]
+  [ -z "$(find "$HOME/.claude" -name 'settings.json.local-offload-bak-*')" ]
+}
+
+@test "--remove works without the claude CLI" {
+  run "$SETUP"
+  rm -f "$BATS_TEST_TMPDIR/bin/claude" "$BATS_TEST_TMPDIR/bin/npm"
+  PATH="$BATS_TEST_TMPDIR/bin:/usr/bin:/bin" run "$SETUP" --remove
+  [ "$status" -eq 0 ]
+  ! grep -q '#local-offload' "$SETTINGS"
+}

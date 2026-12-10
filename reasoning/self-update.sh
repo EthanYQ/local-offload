@@ -58,7 +58,13 @@ if [[ "$channel" == release ]]; then
       info "switched from ${branch:-a detached HEAD} to the branch release"
     fi
     g merge --ff-only --quiet "$tag^{commit}" || die "the branch release cannot fast-forward to $tag in $REPO"
-    ok "release $tag (branch release): $(g log --oneline -1)"
+    ahead="$(g rev-list --count "$tag^{commit}..HEAD")"
+    if ((ahead)); then
+      ok "branch release: $(g log --oneline -1)"
+      warn "the branch release has $ahead local commit(s) past $tag, so this install is not at release $tag. Inspect them with: git -C $REPO log $tag..release"
+    else
+      ok "release $tag (branch release): $(g log --oneline -1)"
+    fi
     exit 0
   fi
   [[ -n "$branch" ]] ||

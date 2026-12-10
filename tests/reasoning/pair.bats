@@ -316,3 +316,26 @@ prepare_moved() {
   [[ "$output" == *"could not list the paired projects"* ]]
   [ "$(grep -c project-prepare "$WORK_LOG")" -eq 0 ]
 }
+
+# ---------------------------------------------------------------- dangerous folders
+
+@test "pairing \$HOME, a parent of it, the reasoning dev root or / gives exit 2 before any task" {
+  export REASONING_DEV_ROOT="$BATS_TEST_TMPDIR/dev"
+  local dir
+  for dir in "$HOME" "$(dirname "$HOME")" "$REASONING_DEV_ROOT" /; do
+    : >"$WORK_LOG"
+    LOCAL_OFFLOAD_PROJECT_DIR="$dir" run "$PAIR" --clone
+    [ "$status" -eq 2 ]
+    [[ "$output" == *"Refused"* ]]
+    [ -z "$(tasks_called)" ]
+  done
+}
+
+@test "a project folder inside the reasoning dev root is not refused" {
+  export REASONING_DEV_ROOT="$BATS_TEST_TMPDIR/dev"
+  cd "$PROJECT"
+  lookup_not_empty
+  prepare_moved
+  run "$PAIR" --with 'D:\dev\my-app'
+  [ "$status" -eq 0 ]
+}

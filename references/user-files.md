@@ -13,6 +13,8 @@ outside the repository; skill updates do not affect them.
 | Extensions | `%USERPROFILE%\.local-offload\extensions\` (templates: `examples/extensions/`) | none |
 | Machine notes | `%USERPROFILE%\.local-offload\notes.md` | `~/.config/local-offload/notes.md` |
 | Developer notes | `%USERPROFILE%\.local-offload\dev-notes.md` | `~/.config/local-offload/dev-notes.md` |
+| Git backups | `%USERPROFILE%\.local-offload\git-backups\<name>-<time>\` (working-side `.git` folders moved by `project-detach-git`) | none |
+| Pre-pairing contents | `<folder>.local-offload-bak-<time>` next to a paired folder (what `project-prepare` moved aside) | none |
 
 ## Machine notes
 
@@ -27,6 +29,13 @@ outside the repository; skill updates do not affect them.
 
 They are for whoever changes the skill itself: conventions, test recipes, reminders. Read
 them before editing a checkout of this skill; add to them, not to the repository.
+
+## Backups
+
+The bridge never deletes git backups or `<folder>.local-offload-bak-*` folders. They may hold
+the only copy of some commits or files. Never delete them yourself; before the user deletes
+one, have them check it (in a backed-up `.git`: `git log --branches --not --remotes --oneline`,
+`git stash list`) and push or copy anything they still need.
 
 ## What never goes where
 

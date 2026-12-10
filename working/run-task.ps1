@@ -488,7 +488,12 @@ function Update-SelfCheckout {
             }
             & git -C $repo merge --ff-only --quiet "$tag^{commit}" 2>&1 | Out-Host
             if ($LASTEXITCODE -ne 0) { Write-Host "分支 release 无法快进到 $tag。"; return 1 }
-            Write-Host "发布版本：$tag（分支 release）"
+            $ahead = [int]"$(& git -C $repo rev-list --count "$tag^{commit}..HEAD" 2>$null)"
+            if ($ahead -gt 0) {
+                Write-Host "分支 release 上有 $ahead 个超出 $tag 的本地提交，当前不是发布版本 $tag。查看：git -C $repo log $tag..release"
+            } else {
+                Write-Host "发布版本：$tag（分支 release）"
+            }
             & git -C $repo log --oneline -1 2>&1 | Out-Host
             return 0
         }
@@ -761,6 +766,17 @@ function Invoke-ProjectPrepare {
     $reasoningPath = (Get-ArgumentPath $ReasoningPathB64 '-ReasoningPathB64').TrimEnd('/')
     $refused = ''
     if (Test-Path -LiteralPath $path -PathType Leaf) { $refused = "$path 是一个文件，不是目录" }
+    # Never empty %USERPROFILE%, workingDevRoot, the skill checkout, %USERPROFILE%\.local-offload,
+    # or a folder that contains one of them.
+    $guarded = @($env:USERPROFILE, $config.workingDevRoot, (Split-Path -Parent $PSScriptRoot),
+        (Join-Path $env:USERPROFILE '.local-offload')) | Where-Object { $_ }
+    foreach ($keep in $guarded) {
+        if ($refused) { break }
+        $full = Get-FullWorkingPath $keep
+        if (($full + '\').StartsWith($path + '\', [StringComparison]::OrdinalIgnoreCase)) {
+            $refused = "$path 是（或包含）$full，不是项目目录"
+        }
+    }
     foreach ($other in $config.projects) {
         if ($refused) { break }
         if (Test-PathOverlap $path $other.workingPath) {

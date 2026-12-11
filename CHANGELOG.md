@@ -7,7 +7,7 @@ side** is the host where Claude Code runs (Linux).
 Entries from v1.0.0 on are headed by the release tag: `## vX.Y.Z — <date>`. A protocol change
 (`PROTOCOL`) raises the minor version while at 1.x and is named in its entry.
 
-## Unreleased
+## v1.2.0 — 2026-12-11
 
 ### Changed
 

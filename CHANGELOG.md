@@ -29,6 +29,7 @@ Protocol 4: `run-task.ps1` has the new parameters `-TimeoutSec` and `-WatchCalle
 
 - A `$WORK` call whose caller went away (killed, timed out, connection lost) left its processes running on the working side indefinitely. The working side now stops the run and every process it started, and logs it in `working/run-task.log`. Commands run through `$WORK` get NUL as standard input: a prompt gets end of file at once, as before.
 - `start-bridge` run through `$WORK --cmd` never returned: the tunnel's `ssh.exe` held the call's output open. The check of the reasoning-side listeners and the creation of the reasoning-side project folder no longer wait for ever when the Windows ssh client does not exit.
+- Run over SSH (`$WORK`), the working side's own ssh calls to the reasoning side lost every line printed after a pause, and then timed out: `probe.ps1 -Reasoning` always reported "reasoning-side probe incomplete: timed out", and the clean-up of stale reasoning-side listeners before a tunnel starts could miss its result. The output is now read in full.
 
 ### Upgrade
 

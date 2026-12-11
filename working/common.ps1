@@ -520,55 +520,100 @@ function Get-MutagenExecutable {
 function Invoke-SshCapture {
     # 有界的一次性 ssh：BatchMode、-n、超时后结束进程。给了 Sentinel 时，读到该行
     # 就算成功并返回，不再等 ssh.exe 自己退出（某些会话里它在远端命令结束后不退出）。
+    # 输出写到临时文件而不是管道：在 SSH 会话（session 0）里，Windows 的 ssh.exe 只把
+    # 第一段输出写进管道，之后的输出不再到达，进程也不退出；写到文件则完整并正常退出。
     param(
         [Parameter(Mandatory)][string]$ReasoningHost,
         [Parameter(Mandatory)][string]$Command,
         [string]$Sentinel,
-        [int]$TimeoutSec = 20
+        [int]$TimeoutSec = 20,
+        # Tests only: a stand-in for ssh.exe.
+        [string]$SshPath
     )
-    $psi = [System.Diagnostics.ProcessStartInfo]::new((Get-Command ssh -ErrorAction Stop).Source)
-    foreach ($argument in @('-n', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=8', $ReasoningHost, $Command)) {
-        $psi.ArgumentList.Add($argument)
+    if (-not $SshPath) { $SshPath = (Get-Command ssh -ErrorAction Stop).Source }
+    $stamp = "lo-ssh-$PID-$([guid]::NewGuid().ToString('N'))"
+    $outPath = Join-Path ([IO.Path]::GetTempPath()) "$stamp.out"
+    $errPath = Join-Path ([IO.Path]::GetTempPath()) "$stamp.err"
+    $arguments = ConvertTo-WindowsCommandLine @('-n', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=8', $ReasoningHost, $Command)
+    # Not inheriting this process's standard handles: ssh.exe must not hold a caller's pipe.
+    $process = Invoke-WithoutInheritedStdHandles {
+        Start-Process -FilePath $SshPath -ArgumentList $arguments -NoNewWindow -PassThru `
+            -RedirectStandardOutput $outPath -RedirectStandardError $errPath
     }
-    $psi.UseShellExecute = $false
-    $psi.RedirectStandardOutput = $true
-    $psi.RedirectStandardError = $true
-    $psi.StandardOutputEncoding = [System.Text.UTF8Encoding]::new($false)
-    $psi.StandardErrorEncoding = [System.Text.UTF8Encoding]::new($false)
-    $process = [System.Diagnostics.Process]::Start($psi)
-    $errorTask = $process.StandardError.ReadToEndAsync()
-    $output = New-Object System.Text.StringBuilder
+    $output = ''
     $sawSentinel = $false
     $timedOut = $false
     $deadline = (Get-Date).AddSeconds($TimeoutSec)
     try {
         while ($true) {
-            $remaining = [int]($deadline - (Get-Date)).TotalMilliseconds
-            if ($remaining -le 0) { $timedOut = $true; break }
-            $lineTask = $process.StandardOutput.ReadLineAsync()
-            if (-not $lineTask.Wait($remaining)) { $timedOut = $true; break }
-            $line = $lineTask.Result
-            if ($null -eq $line) { break }
-            [void]$output.AppendLine($line.TrimEnd("`r"))
-            if ($Sentinel -and $line.Trim() -eq $Sentinel) { $sawSentinel = $true; break }
+            $exited = $process.HasExited
+            $output = Read-SharedText $outPath
+            if ($Sentinel -and (@($output -split "`r?`n" | ForEach-Object { $_.Trim() }) -contains $Sentinel)) {
+                $sawSentinel = $true
+                # Up to the sentinel line, as before.
+                $lines = New-Object System.Collections.Generic.List[string]
+                foreach ($line in ($output -split "`r?`n")) {
+                    $lines.Add($line.TrimEnd("`r"))
+                    if ($line.Trim() -eq $Sentinel) { break }
+                }
+                $output = ($lines -join "`n") + "`n"
+                break
+            }
+            if ($exited) { break }
+            if ((Get-Date) -ge $deadline) { $timedOut = $true; break }
+            Start-Sleep -Milliseconds 100
         }
         if (-not $process.WaitForExit(1500)) {
-            try { $process.Kill($true) } catch { }
+            try { $process.Kill($true) } catch { Write-Verbose "ssh.exe $($process.Id) already gone" }
             [void]$process.WaitForExit(2000)
         }
-        $stderr = if ($errorTask.Wait(1000)) { $errorTask.Result } else { '' }
+        $stderr = Read-SharedText $errPath
         $exitCode = if ($process.HasExited) { $process.ExitCode } else { -1 }
     } finally {
         $process.Dispose()
+        foreach ($path in $outPath, $errPath) { Remove-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue }
     }
+    if (-not $Sentinel) { $output = (($output -split "`r?`n") -join "`n") }
     $ok = if ($Sentinel) { $sawSentinel } else { -not $timedOut -and $exitCode -eq 0 }
     return [pscustomobject]@{
         Ok       = $ok
         ExitCode = $exitCode
         TimedOut = $timedOut -and -not $sawSentinel
-        Output   = $output.ToString()
+        Output   = $output
         Error    = [string]$stderr
     }
+}
+
+# The text of a file another process may still be writing; '' when it is missing.
+function Read-SharedText {
+    param([Parameter(Mandatory)][string]$Path)
+    try {
+        $stream = [IO.FileStream]::new($Path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]'ReadWrite, Delete')
+        try { return [IO.StreamReader]::new($stream, [Text.UTF8Encoding]::new($false)).ReadToEnd() } finally { $stream.Dispose() }
+    } catch { return '' }
+}
+
+# One Windows command line from separate arguments, quoted so that the C runtime's parser
+# (CommandLineToArgvW rules, used by ssh.exe) gives back each argument unchanged.
+function ConvertTo-WindowsCommandLine {
+    param([Parameter(Mandatory)][AllowEmptyString()][string[]]$Arguments)
+    $parts = foreach ($argument in $Arguments) {
+        if ($argument -and $argument -notmatch '[\s"]') { $argument; continue }
+        $builder = New-Object System.Text.StringBuilder
+        [void]$builder.Append('"')
+        $backslashes = 0
+        foreach ($char in $argument.ToCharArray()) {
+            if ($char -eq '\') { $backslashes++; continue }
+            if ($char -eq '"') { [void]$builder.Append('\', 2 * $backslashes + 1) }
+            elseif ($backslashes) { [void]$builder.Append('\', $backslashes) }
+            $backslashes = 0
+            [void]$builder.Append($char)
+        }
+        [void]$builder.Append('\', 2 * $backslashes)
+        [void]$builder.Append('"')
+        $builder.ToString()
+    }
+    return ($parts -join ' ')
 }
 
 function Get-PwshWmiExecutable {

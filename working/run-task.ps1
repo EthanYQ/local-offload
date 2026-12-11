@@ -924,12 +924,63 @@ function Copy-UnsyncedFolders {
         $target = Join-Path $Destination $relative
         Write-Host "[local-offload] 复制 $relative ..."
         & robocopy.exe $child.FullName $target /E /SJ /SL /COPY:DAT /DCOPY:DAT /R:1 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null
-        if ($LASTEXITCODE -ge 8) { $warnings.Add("$relative (robocopy $LASTEXITCODE)") } else { $copied.Add($relative) }
+        if ($LASTEXITCODE -ge 8) { $warnings.Add("$relative (robocopy $LASTEXITCODE)"); continue }
+        $copied.Add($relative)
+        $stuck = Update-CopiedLinks -Root $target -Source $Source -Destination $Destination
+        if ($stuck) { $warnings.Add("$relative ($stuck links still point into $Source)") }
     }
     $global:LASTEXITCODE = 0
     Write-Host "COPIED_FROM=$Source"
     Write-Host "COPIED=$($copied -join ';')"
     Write-Host "COPY_WARNING=$($warnings -join ';')"
+}
+
+# robocopy /SJ /SL copies links as they are. pnpm's junctions hold absolute targets inside the
+# checkout (node_modules\pkg -> node_modules\.pnpm\...), so the copies would still load packages
+# from the original. Points every link under Root whose absolute target lies inside Source at
+# the same place inside Destination. Links to elsewhere and relative links stay as they are.
+# Returns how many links could not be changed.
+function Update-CopiedLinks {
+    param([string]$Root, [string]$Source, [string]$Destination)
+    $prefix = $Source.TrimEnd('\') + '\'
+    $stuck = 0
+    $pending = New-Object System.Collections.Generic.Stack[System.IO.DirectoryInfo]
+    $pending.Push([System.IO.DirectoryInfo]::new($Root))
+    while ($pending.Count) {
+        $dir = $pending.Pop()
+        try { $entries = @($dir.EnumerateFileSystemInfos()) } catch { continue }
+        foreach ($entry in $entries) {
+            if (-not ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+                if ($entry -is [System.IO.DirectoryInfo]) { $pending.Push($entry) }
+                continue
+            }
+            $linkTarget = [string]$entry.LinkTarget
+            if ($linkTarget.StartsWith('\\?\')) { $linkTarget = $linkTarget.Substring(4) }
+            if (-not [IO.Path]::IsPathFullyQualified($linkTarget) -or
+                -not ($linkTarget + '\').StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) { continue }
+            $rest = if ($linkTarget.Length -gt $prefix.Length) { $linkTarget.Substring($prefix.Length) } else { '' }
+            $newTarget = if ($rest) { Join-Path $Destination $rest } else { $Destination }
+            $isJunction = $entry -is [System.IO.DirectoryInfo] -and $entry.LinkType -eq 'Junction'
+            try {
+                if ($entry -is [System.IO.DirectoryInfo]) { [IO.Directory]::Delete($entry.FullName, $false) }
+                else { [IO.File]::Delete($entry.FullName) }
+                if ($isJunction) { New-Item -ItemType Junction -Path $entry.FullName -Target $newTarget -ErrorAction Stop | Out-Null }
+                elseif ($entry -is [System.IO.DirectoryInfo]) { [IO.Directory]::CreateSymbolicLink($entry.FullName, $newTarget) | Out-Null }
+                else { [IO.File]::CreateSymbolicLink($entry.FullName, $newTarget) | Out-Null }
+            } catch {
+                $stuck++
+                # Put the original link back when the new one could not be made.
+                if (-not (Test-Path -LiteralPath $entry.FullName)) {
+                    try {
+                        if ($isJunction) { New-Item -ItemType Junction -Path $entry.FullName -Target $linkTarget -ErrorAction Stop | Out-Null }
+                        elseif ($entry -is [System.IO.DirectoryInfo]) { [IO.Directory]::CreateSymbolicLink($entry.FullName, $linkTarget) | Out-Null }
+                        else { [IO.File]::CreateSymbolicLink($entry.FullName, $linkTarget) | Out-Null }
+                    } catch { Write-Verbose "cannot restore link $($entry.FullName)" }
+                }
+            }
+        }
+    }
+    return $stuck
 }
 
 # Number of files and their total size under a folder (or of one file).

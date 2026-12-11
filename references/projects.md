@@ -81,7 +81,9 @@ For a working-side checkout the user keeps using (its own `.git`, its own `node_
 the new folder must be missing or empty (`REFUSED=` otherwise). `project-prepare
 -CopyFromB64` creates it and copies the checkout's `node_modules` and `dist` folders (at any
 depth, never inside `.git`) to the same places with `robocopy`; links (pnpm, workspaces) stay
-links and still point where the originals point. It prints `COPIED=` (the folders, `;`
+links. A link whose absolute target lies inside the checkout (pnpm's junctions) is pointed at
+the same place in the new folder; other links still point where the originals point. A link
+that cannot be changed is counted in `COPY_WARNING=`. It prints `COPIED=` (the folders, `;`
 between them) and `COPY_WARNING=` (folders copied only in part; pairing goes on and
 `pair.sh` suggests `npm install`).
 

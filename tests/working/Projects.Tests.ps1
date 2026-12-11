@@ -118,6 +118,29 @@ Describe 'project-prepare' {
         @(Get-Backups $source).Count | Should -Be 0
     }
 
+    It 'with -CopyFromB64 points copied junctions into the new folder (a pnpm layout), and keeps outside ones' {
+        $source = Join-Path $script:Root '源 pnpm'
+        $store = Join-Path $source 'node_modules\.pnpm\pkg@1.0.0\node_modules\pkg'
+        New-Item -ItemType Directory -Path $store -Force | Out-Null
+        [System.IO.File]::WriteAllBytes((Join-Path $store 'index.js'), (New-Object byte[] 300))
+        New-Item -ItemType Junction -Path (Join-Path $source 'node_modules\pkg') -Target $store | Out-Null
+        $outside = Join-Path $script:Root '外部 global'
+        New-Item -ItemType Directory -Path $outside -Force | Out-Null
+        New-Item -ItemType Junction -Path (Join-Path $source 'node_modules\linked') -Target $outside | Out-Null
+        $path = Join-Path $script:Root '源 pnpm-mirror'
+        $result = Invoke-RunTask -Task project-prepare -ConfigPath $script:Config -WorkingPathB64 (ConvertTo-Base64Url $path) -ReasoningPathB64 $script:NewReasoning -CopyFromB64 (ConvertTo-Base64Url $source)
+        $result.ExitCode | Should -Be 0 -Because $result.Output
+        $result.Kv['COPY_BYTES'] | Should -Be '300'
+        $result.Kv['COPY_WARNING'] | Should -BeExactly ''
+        $link = Get-Item -LiteralPath (Join-Path $path 'node_modules\pkg') -Force
+        $link.LinkType | Should -Be 'Junction'
+        @($link.Target)[0] | Should -Be (Join-Path $path 'node_modules\.pnpm\pkg@1.0.0\node_modules\pkg')
+        @((Get-Item -LiteralPath (Join-Path $path 'node_modules\linked') -Force).Target)[0] | Should -Be $outside
+        # The source's own links are untouched.
+        @((Get-Item -LiteralPath (Join-Path $source 'node_modules\pkg') -Force).Target)[0] | Should -Be $store
+        Test-Path -LiteralPath (Join-Path $store 'index.js') | Should -BeTrue
+    }
+
     It 'with -CopyFromB64 prints COPY_BYTES, and over -CopyLimitBytes exits 3 creating nothing' {
         $source = Join-Path $script:Root '源 大'
         foreach ($file in 'node_modules\a.bin', 'dist\b.bin', 'src\c.bin') {

@@ -44,7 +44,7 @@ Describe 'ConvertTo-WindowsCommandLine' {
     }
 }
 
-Describe 'Invoke-SshCapture' {
+Describe 'Invoke-SshCapture' -Tag 'Windows' {
     It 'reads output that arrives after a pause, returns at the sentinel and stops the process' {
         $ssh = New-FakeSsh 'gap' "echo A`r`nping -n 2 127.0.0.1 >nul`r`necho B`r`necho __END__`r`nping -n 30 127.0.0.1 >nul"
         $clock = [System.Diagnostics.Stopwatch]::StartNew()

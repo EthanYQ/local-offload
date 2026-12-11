@@ -74,7 +74,7 @@ Describe 'Wait-CallerGone' {
         $script:Writer.Dispose(); $script:Reader.Dispose()
     }
 
-    It 'returns gone when the writer closes the pipe, unread data or not' {
+    It 'returns gone when the writer closes the pipe, unread data or not' -Tag 'Windows' {
         $script:Writer.Write([byte[]](1, 2, 3), 0, 3)
         $script:Writer.Flush()
         $job = [powershell]::Create().AddScript({ param($w) Start-Sleep -Milliseconds 300; $w.Dispose() }).AddArgument($script:Writer)
@@ -83,7 +83,7 @@ Describe 'Wait-CallerGone' {
         $job.EndInvoke($handle)
     }
 
-    It 'returns timeout while the writer keeps the pipe open' {
+    It 'returns timeout while the writer keeps the pipe open' -Tag 'Windows' {
         $watch = [System.Diagnostics.Stopwatch]::StartNew()
         Wait-CallerGone -Handle $script:Reader.SafePipeHandle.DangerousGetHandle() -TimeoutSec 1 | Should -Be 'timeout'
         $watch.Elapsed.TotalSeconds | Should -BeLessThan 5
@@ -94,7 +94,7 @@ Describe 'Wait-CallerGone' {
     }
 }
 
-Describe 'Stop-DescendantProcesses' {
+Describe 'Stop-DescendantProcesses' -Tag 'Windows' {
     It 'stops the children of a process and leaves the process itself running' {
         $pidFile = Join-Path $TestDrive 'desc.pid'
         $parent = Start-Process -FilePath $script:Pwsh -ArgumentList '-NoProfile', '-Command', (New-SleeperCommand -PidFile $pidFile) -PassThru -WindowStyle Hidden
@@ -111,7 +111,7 @@ Describe 'Stop-DescendantProcesses' {
 }
 
 Describe 'run-task.ps1 -TimeoutSec and -WatchCaller' {
-    It 'stops the command and its children after -TimeoutSec and exits 124' {
+    It 'stops the command and its children after -TimeoutSec and exits 124' -Tag 'Windows' {
         $pidFile = Join-Path $TestDrive 'timeout.pid'
         $process = Start-RunTaskHeld -Command (New-SleeperCommand -PidFile $pidFile) -Extra @('-TimeoutSec', '3')
         try {
@@ -126,7 +126,7 @@ Describe 'run-task.ps1 -TimeoutSec and -WatchCaller' {
         }
     }
 
-    It 'stops the command and its children when standard input closes' {
+    It 'stops the command and its children when standard input closes' -Tag 'Windows' {
         $pidFile = Join-Path $TestDrive 'watch.pid'
         $process = Start-RunTaskHeld -Command (New-SleeperCommand -PidFile $pidFile) -Extra @('-WatchCaller')
         try {
@@ -141,7 +141,7 @@ Describe 'run-task.ps1 -TimeoutSec and -WatchCaller' {
         }
     }
 
-    It 'gives the command NUL as input and returns its exit code while the input stays open' {
+    It 'gives the command NUL as input and returns its exit code while the input stays open' -Tag 'Windows' {
         $process = Start-RunTaskHeld -Command 'cmd /c "set /p x=& echo read-done"; exit 3' -Extra @('-WatchCaller')
         try {
             $process.WaitForExit(30000) | Should -BeTrue
@@ -158,7 +158,7 @@ Describe 'run-task.ps1 -TimeoutSec and -WatchCaller' {
     }
 }
 
-Describe 'Invoke-WithoutInheritedStdHandles' {
+Describe 'Invoke-WithoutInheritedStdHandles' -Tag 'Windows' {
     It 'keeps a long-lived Start-Process child off the caller''s output pipe' {
         $common = (Join-Path $script:WorkingDir 'common.ps1').Replace("'", "''")
         $log = (Join-Path $TestDrive 'child.log').Replace("'", "''")

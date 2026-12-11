@@ -190,7 +190,7 @@ Describe 'Stop-ExtensionTunnel keeps the state file of a process it could not st
     }
     AfterEach { Remove-StateJson -Name 'ext-tunnel.json' }
 
-    It 'keeps ext-tunnel.json and returns false when the tree survives' {
+    It 'keeps ext-tunnel.json and returns false when the tree survives' -Tag 'Windows' {
         Mock Stop-ProcessTree { $false }
         Stop-ExtensionTunnel -Config $null 6>$null | Should -BeFalse
         Test-Path -LiteralPath (Join-Path $script:StateDir 'ext-tunnel.json') | Should -BeTrue
@@ -203,7 +203,7 @@ Describe 'Stop-ExtensionTunnel keeps the state file of a process it could not st
     }
 }
 
-Describe 'Start-DetachedCommand with a log another process holds' {
+Describe 'Start-DetachedCommand with a log another process holds' -Tag 'Windows' {
     It 'starts anyway and writes to a per-start log' {
         $log = Join-Path $TestDrive 'held.log'
         $holder = [System.IO.File]::Open($log, [System.IO.FileMode]::Append, [System.IO.FileAccess]::Write, [System.IO.FileShare]::Read)
@@ -239,7 +239,7 @@ Describe 'Start-DetachedCommand with a log another process holds' {
     }
 }
 
-Describe 'an extension tunnel launcher without ext-tunnel.json' {
+Describe 'an extension tunnel launcher without ext-tunnel.json' -Tag 'Windows' {
     It 'is found by command line and stopped by Stop-ExtensionTunnel' {
         $log = Join-Path $TestDrive 'ext-tunnel.log'
         $processId = Start-DetachedCommand -Name 'ext-tunnel' -Command 'Start-Sleep -Seconds 120' -WorkingDirectory $TestDrive -LogPath $log
@@ -266,7 +266,7 @@ Describe 'the state directory of this suite' {
 Describe 'stop-bridge reports processes it could not stop' {
     AfterEach { Remove-StateJson -Name 'ssh-tunnel.json' }
 
-    It 'Stop-ReverseTunnel keeps ssh-tunnel.json and returns false when the tunnel survives' {
+    It 'Stop-ReverseTunnel keeps ssh-tunnel.json and returns false when the tunnel survives' -Tag 'Windows' {
         Write-StateJson -Name 'ssh-tunnel.json' -Value ([pscustomobject]@{ pid = $PID; startedAt = (Get-Process -Id $PID).StartTime.ToString('o') }) | Out-Null
         Mock Find-UntrackedBridgeProcess { @() }
         Mock Stop-ProcessTree { $false }

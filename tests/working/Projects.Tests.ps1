@@ -91,7 +91,7 @@ Describe 'project-prepare' {
         @(Get-ChildItem -LiteralPath $path -Force).Count | Should -Be 0
     }
 
-    It 'with -CopyFromB64 copies node_modules and dist into a new folder and leaves the source as it is' {
+    It 'with -CopyFromB64 copies node_modules and dist into a new folder and leaves the source as it is' -Tag 'Windows' {
         $source = Join-Path $script:Root '源 检出'
         foreach ($file in 'index.html', '.git\HEAD', 'node_modules\pkg\index.js', 'dist\app.js',
             'packages\ui\node_modules\dep\x.js', 'packages\ui\src\a.ts', '.git\dist\no.txt') {
@@ -118,7 +118,7 @@ Describe 'project-prepare' {
         @(Get-Backups $source).Count | Should -Be 0
     }
 
-    It 'with -CopyFromB64 points copied junctions into the new folder (a pnpm layout), and keeps outside ones' {
+    It 'with -CopyFromB64 points copied junctions into the new folder (a pnpm layout), and keeps outside ones' -Tag 'Windows' {
         $source = Join-Path $script:Root '源 pnpm'
         $store = Join-Path $source 'node_modules\.pnpm\pkg@1.0.0\node_modules\pkg'
         New-Item -ItemType Directory -Path $store -Force | Out-Null
@@ -141,7 +141,7 @@ Describe 'project-prepare' {
         Test-Path -LiteralPath (Join-Path $store 'index.js') | Should -BeTrue
     }
 
-    It 'with -CopyFromB64 prints COPY_BYTES, and over -CopyLimitBytes exits 3 creating nothing' {
+    It 'with -CopyFromB64 prints COPY_BYTES, and over -CopyLimitBytes exits 3 creating nothing' -Tag 'Windows' {
         $source = Join-Path $script:Root '源 大'
         foreach ($file in 'node_modules\a.bin', 'dist\b.bin', 'src\c.bin') {
             $full = Join-Path $source $file
@@ -162,7 +162,7 @@ Describe 'project-prepare' {
         Test-Path -LiteralPath (Join-Path $path 'node_modules\a.bin') | Should -BeTrue
     }
 
-    It 'with -CopyFromB64 refuses a non-empty target, a missing source and overlapping folders, moving nothing' {
+    It 'with -CopyFromB64 refuses a non-empty target, a missing source and overlapping folders, moving nothing' -Tag 'Windows' {
         $source = Join-Path $script:Root '源 二'
         New-Item -ItemType Directory -Path (Join-Path $source 'node_modules') -Force | Out-Null
         $full = Join-Path $script:Root '满 目标'
@@ -245,7 +245,7 @@ Describe 'project-prepare' {
         }
     }
 
-    It 'exits 1 with ERROR and moves nothing when a file is held open' {
+    It 'exits 1 with ERROR and moves nothing when a file is held open' -Tag 'Windows' {
         $path = Join-Path $script:Root '占用 目录'
         New-Item -ItemType Directory -Path (Join-Path $path 'src') -Force | Out-Null
         Set-Content -LiteralPath (Join-Path $path 'a.txt') -Value 'x'
@@ -263,7 +263,7 @@ Describe 'project-prepare' {
         @(Get-Backups $path).Count | Should -Be 0
     }
 
-    It 'stops the dev server that dev-start runs in that folder first' {
+    It 'stops the dev server that dev-start runs in that folder first' -Tag 'Windows' {
         $path = Join-Path $script:Root 'vite 目录'
         New-Item -ItemType Directory -Path $path | Out-Null
         Set-Content -LiteralPath (Join-Path $path 'a.txt') -Value 'x'
@@ -289,7 +289,7 @@ Describe 'project-prepare' {
 }
 
 Describe 'project-detach-git' {
-    It 'moves a .git folder to the git-backups folder in the user profile' {
+    It 'moves a .git folder to the git-backups folder in the user profile' -Tag 'Windows' {
         $result = Invoke-RunTask -Task project-detach-git -ConfigPath $script:Config -Project beta
         $result.ExitCode | Should -Be 0
         $moved = $result.Kv['MOVED_TO']
@@ -301,7 +301,7 @@ Describe 'project-detach-git' {
         Test-Path -LiteralPath (Join-Path $script:Paths.beta 'index.html') | Should -BeTrue
     }
 
-    It 'moves a .git file (a worktree link) too' {
+    It 'moves a .git file (a worktree link) too' -Tag 'Windows' {
         $result = Invoke-RunTask -Task project-detach-git -ConfigPath $script:Config -Project gamma
         $result.ExitCode | Should -Be 0
         $moved = $result.Kv['MOVED_TO']
@@ -313,7 +313,7 @@ Describe 'project-detach-git' {
     Context 'across volumes (simulated with LOCAL_OFFLOAD_TEST_DETACH)' {
         AfterEach { Remove-Item Env:LOCAL_OFFLOAD_TEST_DETACH -ErrorAction SilentlyContinue }
 
-        It 'copies .git, checks the copy and removes the renamed original' {
+        It 'copies .git, checks the copy and removes the renamed original' -Tag 'Windows' {
             $env:LOCAL_OFFLOAD_TEST_DETACH = 'cross-volume'
             $result = Invoke-RunTask -Task project-detach-git -ConfigPath $script:Config -Project zeta
             $result.ExitCode | Should -Be 0

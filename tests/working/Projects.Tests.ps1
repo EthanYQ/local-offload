@@ -278,7 +278,8 @@ Describe 'project-prepare' {
             $result = Invoke-Prepare $path
             $result.ExitCode | Should -Be 0
             $result.Kv['MOVED_TO'] | Should -Match '\.local-offload-bak-\d{8}-\d{6}$'
-            $process.HasExited | Should -BeTrue
+            # A killed process can take a moment to show as exited.
+            $process.WaitForExit(5000) | Should -BeTrue
             Test-Path -LiteralPath $statePath | Should -BeFalse
         } finally {
             if (-not $process.HasExited) { $process.Kill() }

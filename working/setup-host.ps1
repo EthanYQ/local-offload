@@ -69,7 +69,7 @@ if ($Elevate -and -not (Test-IsElevated)) {
         exit 3
     }
     if (Test-Path -LiteralPath $log) {
-        Get-Content -LiteralPath $log -Encoding utf8 | Out-Host
+        Get-TranscriptBody @(Get-Content -LiteralPath $log -Encoding utf8) | Out-Host
     } else {
         Write-Host "提权进程没有留下输出：$log"
     }

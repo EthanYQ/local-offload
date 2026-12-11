@@ -222,6 +222,19 @@ Describe 'Measure-BridgeActivity' {
     }
 }
 
+Describe 'Get-TranscriptBody' {
+    It 'drops the transcript header, footer and the TerminatingError line exit leaves' {
+        $lines = @('**********************', 'PowerShell transcript start', 'Start time: 20261211130336', 'Host Application: pwsh.exe -File setup-host.ps1',
+            '**********************', 'LocalOffload Windows 宿主初始化', '', '=== 结果 ===', '全部必需组件已就绪。',
+            'PS>TerminatingError(): "System error."', '**********************', 'PowerShell transcript end', 'End time: 20261211130337', '**********************')
+        Get-TranscriptBody $lines | Should -Be @('LocalOffload Windows 宿主初始化', '', '=== 结果 ===', '全部必需组件已就绪。')
+    }
+
+    It 'keeps every line of text that is not a transcript' {
+        Get-TranscriptBody @('a', 'PS>TerminatingError(): "real failure"', 'b') | Should -Be @('a', 'PS>TerminatingError(): "real failure"', 'b')
+    }
+}
+
 Describe 'Get-ExtensionWorkingPorts' {
     It 'lists the working-side ports of enabled, valid extensions once each' {
         $config = Read-LocalOffloadConfig -Path (New-TestConfig)

@@ -584,6 +584,22 @@ function Invoke-SshCapture {
     }
 }
 
+# The lines a script wrote under Start-Transcript, without PowerShell's header and footer
+# and without the 'PS>TerminatingError(): "System error."' line that `exit` leaves in a
+# transcript. Text that is not a transcript comes back unchanged.
+function Get-TranscriptBody {
+    param([AllowEmptyCollection()][AllowEmptyString()][string[]]$Lines)
+    $lines = @($Lines)
+    $rule = '**********************'
+    if ($lines.Count -lt 2 -or $lines[0] -ne $rule -or $lines[1] -ne 'PowerShell transcript start') { return $lines }
+    $start = [Array]::IndexOf($lines, $rule, 1) + 1
+    $end = $lines.Count
+    for ($i = $lines.Count - 1; $i -ge $start; $i--) {
+        if ($lines[$i] -eq 'PowerShell transcript end' -and $i -gt $start -and $lines[$i - 1] -eq $rule) { $end = $i - 1; break }
+    }
+    return @($lines[$start..($end - 1)] | Where-Object { $_ -ne 'PS>TerminatingError(): "System error."' })
+}
+
 # The text of a file another process may still be writing; '' when it is missing.
 function Read-SharedText {
     param([Parameter(Mandatory)][string]$Path)

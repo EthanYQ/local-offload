@@ -187,3 +187,40 @@ JSON
   [ "$status" -eq 0 ]
   ! grep -q '#local-offload' "$SETTINGS"
 }
+
+# ~/.claude.json holding the MCP entry setup-claude.sh wants, as `claude mcp add-json` would.
+seed_mcp_entry() {
+  jq -n --arg cmd "$BATS_TEST_TMPDIR/bin/chrome-devtools-mcp" '{mcpServers: {"chrome-devtools": {
+    type: "stdio", command: $cmd,
+    args: ["--browserUrl", "http://127.0.0.1:1", "--usageStatistics=false", "--performanceCrux=false",
+           "--screenshotFormat", "jpeg", "--screenshotMaxWidth", "1280"],
+    env: {CHROME_DEVTOOLS_MCP_NO_USAGE_STATISTICS: "1"}}}}' >"$HOME/.claude.json"
+}
+
+@test "CLAUDE_RESTART=needed after a change, not-needed when nothing changed" {
+  run "$SETUP"
+  [ "$status" -eq 0 ]
+  [ "${lines[-1]}" = CLAUDE_RESTART=needed ]
+  seed_mcp_entry
+  run "$SETUP"
+  [ "$status" -eq 0 ]
+  [ "${lines[-1]}" = CLAUDE_RESTART=not-needed ]
+}
+
+@test "the claude shell wrapper is sourced from ~/.bashrc once, and --remove takes it out" {
+  echo 'export KEEP=1' >"$HOME/.bashrc"
+  run "$SETUP"
+  run "$SETUP"
+  [ "$(grep -c '^# >>> local-offload claude relaunch >>>$' "$HOME/.bashrc")" -eq 1 ]
+  grep -q 'reasoning/shell/claude-relaunch.bash' "$HOME/.bashrc"
+  run "$SETUP" --remove
+  [ "$status" -eq 0 ]
+  ! grep -q 'local-offload' "$HOME/.bashrc"
+  grep -qx 'export KEEP=1' "$HOME/.bashrc"
+}
+
+@test "--no-shell-wrapper leaves ~/.bashrc alone" {
+  run "$SETUP" --no-shell-wrapper
+  [ "$status" -eq 0 ]
+  [ ! -e "$HOME/.bashrc" ]
+}

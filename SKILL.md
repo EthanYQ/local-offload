@@ -65,7 +65,7 @@ $WORK sync-create              # (re)create this project's Mutagen session; sync
 $WORK projects                 # the paired projects and both dev folders
 $WORK --project <name> <task>  # run in that project instead of the current folder's
 $WORK host-repair              # re-point the Chrome scheduled task (headless, takes no focus) and the desktop shortcuts (start, stop) at this checkout
-$WORK self-update              # move the working side's skill checkout to the newest release (refuses if it has uncommitted changes)
+$WORK self-update              # the working side's checkout only; to update, run reasoning/self-update.sh (see "Updating")
 $WORK typecheck                # project tasks from config.local.json (also: build)
 $WORK --list                   # every task name the working side knows
 $WORK --cmd 'npm run lint -- --fix'   # ad hoc PowerShell, runs in the project root
@@ -119,6 +119,27 @@ through an environment variable.
 Tools beyond Vite and Chrome (a Blender MCP, a local service) reach this host through an `extension.json` per tool in the working side's extensions folder; each forwards its ports over a second tunnel.
 `$WORK ext-list` (extensions, forwards, tool up?) · `$WORK ext-reload` (after editing one) · `$WORK ext-start -Extension <name>` (exit 2: ask the user to start it; never start GUI tools yourself).
 To add a tool for the user (write its `extension.json` with `$WORK --cmd -`, register its MCP here), follow [docs/extending.md](docs/extending.md).
+
+## Updating the skill
+
+When the user asks to update local-offload, or agrees after the `session-start` line named a
+new release, run one command; it updates and checks everything:
+
+```bash
+~/.claude/skills/local-offload/reasoning/self-update.sh          # --channel main: follow the main tip (testing)
+```
+
+It updates this side's checkout, then the working side's, re-runs `setup-claude.sh`,
+restarts the bridge when its code changed (through a rescue tunnel, in the working side's
+desktop session) and runs `probe.sh`. Read the `KEY=value` lines at the end:
+
+| Result | Do this |
+| --- | --- |
+| exit 0 | Read the CHANGELOG entries after `REASONING_FROM` up to `REASONING_TO`. Do their Upgrade steps the script does not do; ask the user only for what needs them (a UAC prompt). |
+| `REASONING=dirty` / `WORKING=dirty` (exit 2) | That checkout has uncommitted changes, listed above. Tell the user; never overwrite them. |
+| `WORKING=unreachable` | The tunnel is down: [references/recovery.md](references/recovery.md), first row; then run the update again. |
+| `BRIDGE=failed` / `BRIDGE=stale` | [references/recovery.md](references/recovery.md): the `BRIDGE=` rows. |
+| `CLAUDE_RESTART=needed` | The hooks or the browser MCP changed. Finish everything else first, then make `~/.claude/skills/local-offload/reasoning/relaunch-claude.sh "<what to do next>"` the last command of the turn and say Claude Code restarts in this terminal: it ends in 5 s and the same conversation resumes with that prompt. Exit 3: ask the user to restart Claude Code. |
 
 ## When to read more
 

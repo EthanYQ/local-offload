@@ -75,7 +75,7 @@ pwsh -NoProfile -File .\working\handoff.ps1 -Format args            # 输出 set
 
 ```bash
 git clone git@github.com:EthanYQ/local-offload.git ~/.claude/skills/local-offload
-~/.claude/skills/local-offload/reasoning/self-update.sh   # 切换到最新的发布版本
+~/.claude/skills/local-offload/reasoning/self-update.sh --only reasoning   # 切换到最新的发布版本
 cd ~/.claude/skills/local-offload
 reasoning/setup-ssh-alias.sh <handoff.ps1 -Format args 输出的参数>
 reasoning/setup-claude.sh    # 全局安装 chrome-devtools-mcp（不下载浏览器）并注册到 Claude Code，安装 hook；然后重启 Claude Code
@@ -142,18 +142,33 @@ Mutagen 双向同步每个项目目录，排除 `node_modules`、`.git`、`dist`
 
 ### 更新
 
+对 Claude 说“更新 local-offload”即可。Claude 运行一条命令，完成两端的更新与检查：
+
 ```bash
-~/.claude/skills/local-offload/reasoning/self-update.sh   # 推理端
-reasoning/work-task.sh self-update                         # 工作端副本
+~/.claude/skills/local-offload/reasoning/self-update.sh   # --channel main：跟踪 main 的最新提交（用于测试）
 ```
 
-- 两端都更新到最新的发布版本：取回标签，把分支 `release` 快进到最新的 `vX.Y.Z` 标签。分支不存在时从标签创建；副本在 `main` 上时切换到 `release`。
+按顺序执行：
+
+1. 推理端副本更新到最新的发布版本；之后的步骤都由更新后的脚本执行。
+2. 工作端副本更新到同一版本（`work-task.sh self-update`）。
+3. 重新运行 `setup-claude.sh`（hook、浏览器 MCP、`claude` 的 shell 包装函数）。
+4. 桥接代码有变化时重启桥接：工作端在桌面会话中先开一条救援隧道（只转发 SSH，10 分钟后自动关闭），再停止并重新启动隧道、空闲看门狗和扩展隧道。项目同步和调试 Chrome 不中断，不出现窗口。重启失败时，Claude 通过救援隧道读取日志并处理。
+5. 运行 `probe.sh`。
+
+最后几行是 `KEY=value` 结果（`REASONING=`、`WORKING=`、`CLAUDE_RESTART=`、`BRIDGE=`、`PROBE=` 等），含义见脚本开头的说明。hook 或浏览器 MCP 有变化时（`CLAUDE_RESTART=needed`），Claude 在当前终端里重启 Claude Code 并继续同一对话：需要通过 `setup-claude.sh` 加入 `~/.bashrc` 的 `claude` 包装函数启动；未通过它启动时，由用户重启一次。只有需要提权的升级步骤（UAC 确认）需要用户操作，见 [CHANGELOG.md](CHANGELOG.md) 中对应版本的 Upgrade。
+
+会话开始时，hook 每天最多在后台取回一次标签；安装落后于最新发布版本时，会话开始的状态行会注明，由 Claude 询问用户是否更新。
+
+每一端的更新规则：
+
+- 取回标签，把分支 `release` 快进到最新的 `vX.Y.Z` 标签。分支不存在时从标签创建；副本在 `main` 上时切换到 `release`。
 - `main` 上尚未打标签的提交不会进入安装。
 - 还没有发布标签时，按分支 `main` 快进（`git pull --ff-only`），并给出提示。
 - 有未提交的改动时拒绝执行，退出 2。
 - 以下情况不更新、不切换分支，退出 1：副本在其他分支上；本地分支 `release` 含有不在标签中的提交（已分叉）；还没有发布标签时副本处于游离 HEAD。
-- 跟踪 `main` 的最新提交（用于测试）：推理端 `self-update.sh --channel main`，工作端 `work-task.sh self-update -Channel main`。
-- 没有 `self-update.sh` 的旧安装，先在推理端运行一次 `git -C ~/.claude/skills/local-offload pull --ff-only`。
+- 只更新一端：`self-update.sh --only reasoning` 或 `--only working`（不执行其余步骤）。
+- 没有 `self-update.sh` 的旧安装，先在推理端运行一次 `git -C ~/.claude/skills/local-offload pull --ff-only`。v1.2.0 及更早版本的 `self-update.sh` 只更新推理端：升级到 v1.3.0 时运行两次。
 
 两端必须使用相同的协议版本，即 `PROTOCOL` 文件中的整数；推理端脚本与 `run-task.ps1` 之间的接口变化时递增。协议变化在 1.x 中递增次版本号（如 `v1.1.0`），并在 CHANGELOG 中注明。两端的探针都会比对协议版本，并显示两端的发布版本（`git describe`，如 `v1.0.0`）；版本可以不同。不一致时探针会给出修复命令（通常是 `self-update`）。重要变化和升级步骤见 [CHANGELOG.md](CHANGELOG.md)。
 

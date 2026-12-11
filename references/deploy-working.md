@@ -123,13 +123,13 @@ All over `ssh -o BatchMode=yes <reasoningHost> "<command>"`. Only what the probe
 - `reasoning-claude`: with approval, `curl -fsSL https://claude.ai/install.sh | bash`. The
   user logs in later (phase 7); MCP registration in phase 6 does not need the login.
 - `reasoning-skill`:
-  - not installed: `git clone <origin URL of $SKILL> ~/.claude/skills/local-offload && ~/.claude/skills/local-offload/reasoning/self-update.sh`
+  - not installed: `git clone <origin URL of $SKILL> ~/.claude/skills/local-offload && ~/.claude/skills/local-offload/reasoning/self-update.sh --only reasoning`
     (the clone is on `main`; `self-update.sh` moves it to the newest release).
     If the reasoning side cannot reach the Git host, copy this checkout instead (no `.git`, so
     later updates repeat this):
     `git -C "$SKILL" archive --format=tar HEAD | ssh <reasoningHost> "mkdir -p ~/.claude/skills/local-offload && tar -x -C ~/.claude/skills/local-offload"`
   - `protocol` fails: update the side that is behind. Reasoning side:
-    `~/.claude/skills/local-offload/reasoning/self-update.sh`; here:
+    `~/.claude/skills/local-offload/reasoning/self-update.sh --only reasoning`; here:
     `pwsh -NoProfile -File "$SKILL/working/run-task.ps1" -Task self-update`. Both sides must
     run the same protocol: the reasoning-side scripts call this machine's `run-task.ps1`.
 

@@ -20,10 +20,15 @@ param(
     [string]$ConfigPath,
     # Do not start the Mutagen daemon.
     [switch]$SkipMutagen,
-    [switch]$SkipTunnel
+    [switch]$SkipTunnel,
+    # Start the tunnel's ssh.exe with no window of any kind (bridge-restart.ps1 runs this in the
+    # desktop session while the user may be typing): a hidden console window can flash a
+    # terminal and take the keyboard focus.
+    [switch]$Headless
 )
 
 $ErrorActionPreference = 'Stop'
+$script:TunnelStarted = $false
 . (Join-Path $PSScriptRoot 'common.ps1')
 Initialize-Utf8Console
 
@@ -129,13 +134,17 @@ function Start-ReverseTunnel {
         # Without the caller's handles: run through `$WORK --cmd`, an inherited output pipe
         # would keep the call open for as long as the tunnel runs.
         $process = Invoke-WithoutInheritedStdHandles {
-            Start-Process -FilePath $ssh -ArgumentList $arguments `
-                -RedirectStandardOutput $stdoutLog -RedirectStandardError $stderrLog `
-                -WindowStyle Hidden -PassThru
+            if ($Headless) { Start-HeadlessProcess -FilePath $ssh -ArgumentList $arguments -ErrorLog $stderrLog }
+            else {
+                Start-Process -FilePath $ssh -ArgumentList $arguments `
+                    -RedirectStandardOutput $stdoutLog -RedirectStandardError $stderrLog `
+                    -WindowStyle Hidden -PassThru
+            }
         }
 
         Start-Sleep -Seconds 2
         if (-not $process.HasExited) {
+            $script:TunnelStarted = $true
             Write-TunnelState -ProcessId $process.Id -StartedAt $process.StartTime -Config $Config -Command ($arguments -join ' ')
             Write-Host "SSH 反向隧道已启动（PID $($process.Id)）。"
             return [int]$process.Id
@@ -300,6 +309,15 @@ try {
     if (-not $SkipTunnel) {
         $tunnelPid = Start-ReverseTunnel -Config $config
         if ($tunnelPid -eq 0) { throw 'SSH 反向隧道未能启动。' }
+        # The code this bridge runs, for bridge-restart -IfStale: recorded only with a tunnel
+        # started here (an adopted or already running one may run older code).
+        if ($script:TunnelStarted) {
+            Write-StateJson -Name 'bridge.json' -Value ([pscustomobject]@{
+                    pid       = $tunnelPid
+                    codeHash  = Get-BridgeCodeHash
+                    startedAt = (Get-Date).ToString('o')
+                }) | Out-Null
+        }
         Start-Sleep -Milliseconds 800
         [void](Test-RemoteTunnel -Config $config)
         # The watchdog first: a failing extension step must never leave the idle close off.

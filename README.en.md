@@ -25,6 +25,8 @@ pwsh -NoProfile -File $env:USERPROFILE\.claude\skills\local-offload\working\run-
 
 In Claude Code on the working side, enter: **"Use the local-offload skill to deploy the bridge."** Claude follows [references/deploy-working.md](references/deploy-working.md). The user confirms one UAC prompt, enters the reasoning side's password once if there is no key, and logs in to Claude Code on the reasoning side the first time. Deployment ends with a handoff message to paste into Claude Code in a project folder on the reasoning side.
 
+To update both sides later, ask Claude on the reasoning side to update local-offload: it runs `reasoning/self-update.sh`, which updates both checkouts, restarts the bridge when its code changed and checks the result.
+
 Manual deployment, daily use, projects, extensions, updating and uninstalling: [README.md](README.md).
 
 ## Daily use

@@ -27,6 +27,7 @@ ssh working-side "<WORK_PWSH>" -NoProfile -NonInteractive -File "<WORK_RUN_TASK>
 | `-SyncMode two-way-resolved\|two-way-safe` | `sync-create`. Default `two-way-resolved` |
 | `-Extension <name>` | `ext-start`, `ext-stop` |
 | `-Channel release\|main` | `self-update`: the newest release tag, or the `main` tip (for testing). Default `release` |
+| `-IfStale` | `bridge-restart`: restart only when the running bridge holds older code than the checkout |
 
 Paths travel as base64url without padding (`b64url` in `reasoning/common.sh`),
 because `cmd.exe` passes `[-A-Za-z0-9_]` through untouched. `work-task.sh <task> [args…]`
@@ -45,7 +46,7 @@ directory itself; `$LOCAL_OFFLOAD_PROJECT_DIR` overrides it).
 When the folder is in no paired project, project tasks print `UNPAIRED=<folder>` and a
 hint, and exit **4**; run `reasoning/pair.sh` there. `-CommandBase64` still runs, in the
 user's home folder, after the same `UNPAIRED=` line. The other tasks (`chrome-*`,
-`self-update`, `__version__`, `host-repair`, `projects`, `project-*`, `ext-*`) need no project.
+`self-update`, `bridge-restart*`, `__version__`, `host-repair`, `projects`, `project-*`, `ext-*`) need no project.
 `LOCAL_OFFLOAD_PROJECT` and `--project <name>` also apply to `project-*` tasks: `work-task.sh` passes the name as `-Project` unless the arguments already contain `-Project`.
 
 ## Built-in tasks
@@ -66,6 +67,8 @@ user's home folder, after the same `UNPAIRED=` line. The other tasks (`chrome-*`
 | `sync-flush` | `mutagen sync flush` for that session (20 s timeout): edits made on the reasoning side reach the working side now instead of at Mutagen's next 10 s rescan. | 0 synced / 1 paused, missing session, or timeout |
 | `host-repair` | Re-registers `LocalOffload-ChromeCDP` for this checkout, started through `conhost --headless` so no console flashes or takes focus; re-creates the desktop shortcuts (start and stop); rewrites config keys from before the working/reasoning rename. Old name: `chrome-task-repair`. Needs no admin rights over SSH. | 0 / 1 registration failed |
 | `self-update` | Updates the working-side checkout that holds `run-task.ps1` to the newest release: fetches the tags and fast-forwards the branch `release` to the newest `vX.Y.Z` tag, creating the branch or switching to it from `main`. Before the first tag exists, and with `-Channel main` (for testing), `git pull --ff-only` of `main`. Needs no config. `reasoning/self-update.sh` does the same for the reasoning-side install. | 0 updated or already current / 2 uncommitted changes there (lists them, touches nothing) / 1 git failed, the checkout is on another branch, the local `release` has diverged from the tag (stays on its branch), or a detached HEAD before the first tag |
+| `bridge-restart` | Restarts the bridge (main tunnel, idle watchdog, extension tunnel) so it runs the checkout's code; project sync and the debug Chrome keep running. Re-registers the scheduled task `LocalOffload-BridgeRestart` and runs it: `bridge-restart.ps1` runs in the desktop session, waits 3 s, opens a rescue tunnel (`rescueReversePort`, default `sshReversePort` + 100, SSH only; it closes by itself after 10 minutes), then `stop-bridge.ps1 -KeepSync` and `start-bridge.ps1 -Headless` (retried once). Returns at once with `BRIDGE_CODE=current\|stale\|down`, `BRIDGE_RESTART=started` and `RESCUE_PORT=`; with `-IfStale` and a bridge that is not stale, `BRIDGE_RESTART=not-needed`. `reasoning/bridge-restart.sh` drives it and waits. | 0 started or not needed / 1 `BRIDGE_RESTART=busy` (a restart runs), or `failed` (`schtasks` failed: no interactive login) |
+| `bridge-restart-status` | The last restart: `STATUS=requested\|running\|rescue-failed\|done`, `OK=True\|False`, `STOP_EXIT=`, `START_EXIT=`, `ERROR=`, `BRIDGE_CODE=`, then the last `-Lines` lines of `working\.state\bridge-restart.log`. Ask it through the rescue tunnel while the main one is down: `LOCAL_OFFLOAD_SSH_PORT=<port> $WORK bridge-restart-status`. | 0 |
 | `__version__` | Prints `PROTOCOL=<n>` (the `PROTOCOL` file) and `REV=<git describe: v1.0.0, v1.0.0-2-gabc1234, or a short sha before the first release; unknown>`. Needs no project and no config. `probe.sh` calls it. | 0 |
 | `projects` | Prints `WORKING_DEV_ROOT=`, `REASONING_DEV_ROOT=` and one `PROJECT=<name>⇥<reasoning path>⇥<working path>⇥<port>` line per project. | 0 |
 | `project-lookup` | `-ReasoningPathB64 [-WorkingPathB64]`: `PAIRED=` (project containing that folder), the candidate working-side folder (`-WorkingPathB64`, else `workingDevRoot\<folder name>`) and what it holds: `EXISTS`, `EMPTY`, `IS_GIT`, `ORIGIN`, `HEAD`, `BRANCH`, `DIRTY`, `USED_BY`, `NAME_TAKEN`; `PAIRED_HAS_GIT=1\|0` says whether the paired project's working-side folder contains `.git`. | 0 |

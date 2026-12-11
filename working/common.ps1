@@ -6,6 +6,11 @@ Set-StrictMode -Version Latest
 
 $script:LocalOffloadDir = $PSScriptRoot
 $script:ScheduledTaskName = 'LocalOffload-ChromeCDP'
+$script:BridgeRestartTaskName = 'LocalOffload-BridgeRestart'
+# The scripts whose code a running bridge holds: start-bridge.ps1 (the tunnel's arguments),
+# bridge-watchdog.ps1 and common.ps1 (the watchdog's code). A change to any of them takes
+# effect only after a bridge restart.
+$script:BridgeCodeFiles = @('start-bridge.ps1', 'bridge-watchdog.ps1', 'common.ps1')
 
 function Initialize-Utf8Console {
     try {
@@ -144,6 +149,7 @@ function Read-LocalOffloadConfig {
     if (-not $reasoningDevRoot -and $first) { $reasoningDevRoot = ($first.reasoningPath.TrimEnd('/') -replace '/[^/]+$', '') }
     $globalTasks = Get-ConfigProperty $raw 'tasks' ([pscustomobject]@{})
     $devServerPort = [int](Get-ConfigProperty $raw 'devServerPort' 5173)
+    $sshReversePort = [int](Get-ConfigProperty $raw 'sshReversePort' 2222)
     return [pscustomobject]@{
         configPath           = $fullPath
         configDir            = Split-Path -Parent $fullPath
@@ -155,7 +161,9 @@ function Read-LocalOffloadConfig {
         project              = if ($first) { $first.name } else { '' }
         reasoningProjectPath = if ($first) { $first.reasoningPath } else { '' }
         workingProjectPath   = if ($first) { $first.workingPath } else { '' }
-        sshReversePort       = [int](Get-ConfigProperty $raw 'sshReversePort' 2222)
+        sshReversePort       = $sshReversePort
+        # The rescue tunnel (bridge-restart.ps1): SSH only, while the main tunnel restarts.
+        rescueReversePort    = [int](Get-ConfigProperty $raw 'rescueReversePort' ($sshReversePort + 100))
         cdpPort              = [int](Get-ConfigProperty $raw 'cdpPort' 9222)
         globalDevServerPort  = $devServerPort
         devServerPort        = if ($first -and $first.devServerPort) { $first.devServerPort } else { $devServerPort }
@@ -1132,6 +1140,7 @@ function Get-Extensions {
     $reserved = @{}
     $reserved[[int]$Config.sshReversePort] = 'the main tunnel (sshReversePort)'
     $reserved[[int]$Config.cdpPort] = 'the main tunnel (cdpPort)'
+    if ($Config.PSObject.Properties['rescueReversePort']) { $reserved[[int]$Config.rescueReversePort] = 'the rescue tunnel (rescueReversePort)' }
     $taken = @{}
     foreach ($dir in @(Get-ChildItem -LiteralPath $root -Directory | Sort-Object Name)) {
         $manifest = Join-Path $dir.FullName 'extension.json'
@@ -1407,6 +1416,92 @@ function Register-ChromeCdpTask {
         throw "注册计划任务失败：$($_.Exception.Message)`n请尝试以管理员身份运行，或手动创建任务（仅当用户登录时运行）。"
     }
     return $argument
+}
+
+# Start ssh.exe (or another console program) with CREATE_NO_WINDOW: a console of its own that
+# has no window, so nothing appears or takes the focus, and it is attached to no other
+# process's console (sharing the console of conhost --headless kept that conhost, and the
+# scheduled task it belongs to, running for as long as the tunnel ran). Its standard handles
+# are pipes of its own whose other ends are closed at once: left unredirected, .NET hands it
+# this process's handles, and a caller reading this process's output (bridge-restart.ps1)
+# would wait for as long as the tunnel ran. An ssh.exe writes its errors to $ErrorLog
+# through -E (emptied first); with -N and -n it uses neither standard stream. Returns the
+# started process.
+function Start-HeadlessProcess {
+    param(
+        [Parameter(Mandatory)][string]$FilePath,
+        [Parameter(Mandatory)][string[]]$ArgumentList,
+        [string]$ErrorLog
+    )
+    $info = [System.Diagnostics.ProcessStartInfo]::new($FilePath)
+    $info.UseShellExecute = $false
+    $info.CreateNoWindow = $true
+    if ($ErrorLog) {
+        [System.IO.File]::WriteAllText($ErrorLog, '')
+        $info.ArgumentList.Add('-E')
+        $info.ArgumentList.Add($ErrorLog)
+    }
+    foreach ($argument in $ArgumentList) { $info.ArgumentList.Add($argument) }
+    $info.RedirectStandardInput = $true
+    $info.RedirectStandardOutput = $true
+    $info.RedirectStandardError = $true
+    $process = [System.Diagnostics.Process]::Start($info)
+    $process.StandardInput.Close()
+    $process.StandardOutput.Close()
+    $process.StandardError.Close()
+    return $process
+}
+
+# Register (or re-register) the scheduled task that runs bridge-restart.ps1 in the user's
+# desktop session, where the bridge belongs (start-bridge.cmd runs there too). No trigger:
+# run-task.ps1 -Task bridge-restart starts it. Returns the action's argument line.
+function Register-BridgeRestartTask {
+    $pwshPath = Get-PwshExecutable
+    $restartScript = Join-Path (Get-LocalOffloadDir) 'bridge-restart.ps1'
+    if (-not (Test-Path -LiteralPath $restartScript)) { throw "找不到 bridge-restart.ps1：$restartScript" }
+    $argument = "--headless `"$pwshPath`" -NoProfile -NonInteractive -File `"$restartScript`""
+    $action = New-ScheduledTaskAction -Execute (Join-Path $env:SystemRoot 'System32\conhost.exe') -Argument $argument -WorkingDirectory (Get-LocalOffloadDir)
+    $principal = New-ScheduledTaskPrincipal -UserId (Get-UserIdentityName) -LogonType Interactive -RunLevel Limited
+    $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 10)
+    try {
+        Register-ScheduledTask -TaskName $script:BridgeRestartTaskName -Action $action -Principal $principal `
+            -Settings $settings -Description 'LocalOffload: 在交互式桌面会话中重启桥接（推理端 self-update 后由 run-task.ps1 -Task bridge-restart 触发）。' `
+            -Force | Out-Null
+    } catch {
+        throw "注册计划任务 $($script:BridgeRestartTaskName) 失败：$($_.Exception.Message)"
+    }
+    return $argument
+}
+
+# A hash of the bridge's code files (BridgeCodeFiles) as they are on disk now.
+function Get-BridgeCodeHash {
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        $buffer = New-Object System.IO.MemoryStream
+        foreach ($name in $script:BridgeCodeFiles) {
+            $path = Join-Path (Get-LocalOffloadDir) $name
+            $bytes = if (Test-Path -LiteralPath $path) { [System.IO.File]::ReadAllBytes($path) } else { [byte[]]@() }
+            $label = [System.Text.Encoding]::UTF8.GetBytes("$name`n$($bytes.Length)`n")
+            $buffer.Write($label, 0, $label.Length)
+            $buffer.Write($bytes, 0, $bytes.Length)
+        }
+        return ([System.BitConverter]::ToString($sha.ComputeHash($buffer.ToArray())) -replace '-', '').ToLowerInvariant()
+    } finally {
+        $sha.Dispose()
+    }
+}
+
+# Whether the running bridge runs older code than the checkout holds: bridge.json (written
+# by start-bridge.ps1 when it starts the main tunnel) records the code hash it started with.
+# Returns current (same code), stale (other code, or a bridge started before bridge.json
+# existed) or down (no main tunnel runs: nothing to restart).
+function Get-BridgeCodeState {
+    $tunnel = Get-TrackedProcess -State (Read-StateJson -Name 'ssh-tunnel.json')
+    if (-not $tunnel) { return 'down' }
+    $state = Read-StateJson -Name 'bridge.json'
+    if (-not $state -or -not $state.PSObject.Properties['codeHash'] -or [int]$state.pid -ne $tunnel.Id) { return 'stale' }
+    if ($state.codeHash -ne (Get-BridgeCodeHash)) { return 'stale' }
+    return 'current'
 }
 
 # Create (or overwrite) the desktop shortcuts "local-offload bridge" (start-bridge.cmd)

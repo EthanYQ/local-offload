@@ -14,7 +14,7 @@ BeforeAll {
         throw "the state directory is not under TestDrive: $script:StateDir"
     }
     # The parameters stop-bridge.ps1's functions read from its script scope.
-    $script:ConfigPath = $null; $script:StopChrome = $false; $script:TerminateMutagen = $false
+    $script:ConfigPath = $null; $script:StopChrome = $false; $script:TerminateMutagen = $false; $script:KeepSync = $false
     # stop-bridge.ps1 runs its main part when dot-sourced: load only the functions under test.
     $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $script:WorkingDir 'stop-bridge.ps1'), [ref]$null, [ref]$null)
     foreach ($name in 'Stop-ReverseTunnel', 'Stop-BridgeProcesses', 'Stop-MutagenSync', 'Invoke-StopBridge') {
@@ -297,6 +297,23 @@ Describe 'stop-bridge reports processes it could not stop' {
         $output[-1] | Should -Be 1
         ($output | Out-String) | Should -Match '桥接未完全停止：扩展隧道'
         ($output | Out-String) | Should -Not -Match '桥接已停止'
+    }
+
+    It 'Invoke-StopBridge -KeepSync leaves the projects syncing' {
+        Mock Read-LocalOffloadConfig { $null }
+        Mock Stop-BridgeProcesses { @() }
+        Mock Stop-MutagenSync { }
+        $script:KeepSync = $true
+        try { @(Invoke-StopBridge 6>$null)[-1] | Should -Be 0 } finally { $script:KeepSync = $false }
+        Should -Invoke Stop-MutagenSync -Times 0
+    }
+
+    It 'Stop-ReverseTunnel drops bridge.json with the tunnel' {
+        Write-StateJson -Name 'ssh-tunnel.json' -Value ([pscustomobject]@{ pid = 0 }) | Out-Null
+        Write-StateJson -Name 'bridge.json' -Value ([pscustomobject]@{ pid = 0; codeHash = 'x' }) | Out-Null
+        Mock Find-UntrackedBridgeProcess { @() }
+        Stop-ReverseTunnel -Config $null 6>$null | Should -BeTrue
+        Test-Path -LiteralPath (Join-Path $script:StateDir 'bridge.json') | Should -BeFalse
     }
 
     It 'Invoke-StopBridge returns 0 when everything stopped' {

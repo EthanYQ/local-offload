@@ -6,9 +6,14 @@
 # additionalContext: is the tunnel up (WORK_SSH_PORT, CDP_PORT listening here), and is this
 # folder paired (the cache pair.sh writes). Prints nothing outside the dev folder, without
 # reasoning.env or on any error. Never uses ssh; finishes well within 1 s. Always exits 0.
+#
+# The line also names a newer release of the installed skill when its local tags know one
+# (on the branch main: commits on origin/main not yet pulled). The tags come from a
+# `git fetch --tags` this hook starts in the background at most once a day, so a release
+# shows from the session after the fetch. LOCAL_OFFLOAD_UPDATE_CHECK=0 turns both off.
 
 main() {
-  local cwd root cache line path name paired="" cdp msg
+  local cwd root cache line path name paired="" cdp msg update
   command -v jq >/dev/null || return 0
   cwd=$(jq -r '.cwd // empty' 2>/dev/null) || return 0
   [[ -n $cwd ]] || return 0
@@ -25,8 +30,9 @@ main() {
   cwd=$(cd "$cwd" 2>/dev/null && pwd -P) || return 0
   [[ $cwd == "$root"/* ]] || return 0
 
+  update=$(update_note)
   if ! tcp_listening "$WORK_SSH_PORT"; then
-    emit 'local-offload: tunnel DOWN — ask the user to start "local-offload bridge" on the working side.'
+    emit "local-offload: tunnel DOWN — ask the user to start \"local-offload bridge\" on the working side.$update"
     return 0
   fi
   tcp_listening "$CDP_PORT" && cdp=up || cdp=down
@@ -49,7 +55,31 @@ main() {
   else
     msg="local-offload: tunnel up, CDP $cdp; this folder is not known to be paired — run pair.sh --init before the first \$WORK call."
   fi
-  emit "$msg"
+  emit "$msg$update"
+}
+
+# " <notice>" when the installed skill is behind, else empty. Starts the daily fetch.
+update_note() {
+  [[ ${LOCAL_OFFLOAD_UPDATE_CHECK:-1} != 0 ]] || return 0
+  local repo stamp branch current newest behind
+  repo=${LOCAL_OFFLOAD_SKILL_DIR:-$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../.." && pwd -P)}
+  git -C "$repo" rev-parse --git-dir >/dev/null 2>&1 || return 0
+  stamp="${XDG_CACHE_HOME:-$HOME/.cache}/local-offload/last-fetch"
+  if [[ -z $(find "$stamp" -mmin -1440 2>/dev/null) ]]; then
+    mkdir -p "$(dirname "$stamp")" 2>/dev/null && touch "$stamp" 2>/dev/null
+    (setsid git -C "$repo" fetch --tags --quiet origin </dev/null >/dev/null 2>&1 &)
+  fi
+  branch=$(git -C "$repo" symbolic-ref --short -q HEAD)
+  if [[ $branch == main ]]; then
+    behind=$(git -C "$repo" rev-list --count HEAD..origin/main 2>/dev/null) || return 0
+    ((behind > 0)) && printf ' The skill follows main and origin/main has %s new commit(s): offer reasoning/self-update.sh --channel main.' "$behind"
+    return 0
+  fi
+  newest=$(git -C "$repo" tag --list 'v*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1)
+  [[ -n $newest ]] || return 0
+  git -C "$repo" merge-base --is-ancestor "$newest^{commit}" HEAD 2>/dev/null && return 0
+  current=$(git -C "$repo" describe --tags --abbrev=0 --match 'v[0-9]*' 2>/dev/null || echo 'an older version')
+  printf ' local-offload %s is available (installed: %s): tell the user, and on their go-ahead run reasoning/self-update.sh.' "$newest" "$current"
 }
 
 emit() {

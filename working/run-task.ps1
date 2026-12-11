@@ -21,6 +21,11 @@
                       改名前的配置键一并改写。chrome-task-repair 是它的旧名
       self-update     把本仓库快进到最新的发布标签 vX.Y.Z（分支 release）；还没有标签时，或 -Channel main，
                       git pull --ff-only 分支 main。有未提交的改动时不动，退出 2
+      bridge-restart  在桌面会话里重启桥接（计划任务 LocalOffload-BridgeRestart 运行 bridge-restart.ps1），
+                      先开一条救援隧道（RESCUE_PORT=，只转发 SSH，限时关闭）。立即返回：BRIDGE_RESTART=started；
+                      -IfStale 时桥接已在运行当前代码则 BRIDGE_RESTART=not-needed（BRIDGE_CODE=current|stale|down）
+      bridge-restart-status  上一次重启的进度与结果（STATUS=running|rescue-failed|done，OK=，START_EXIT=）
+                      和 bridge-restart.log 最近 -Lines 行
 
     项目（多项目与配对，见 references/projects.md；参数里的路径用 base64url 传递）：
       projects        列出已配对的项目和两端的开发目录
@@ -107,6 +112,8 @@ param(
     [ValidatePattern('^[A-Za-z0-9._-]*$')][string]$Extension = '',
     # self-update: release (the newest vX.Y.Z tag) or main (the main tip, for testing)
     [ValidateSet('release', 'main')][string]$Channel = 'release',
+    # bridge-restart: only when the running bridge holds older code than this checkout
+    [switch]$IfStale,
     # Stop this run and everything it started after N seconds; exit 124. 0: no limit.
     [ValidateRange(0, 604800)][int]$TimeoutSec = 0,
     # Stop this run and everything it started when standard input reaches end of file:
@@ -612,12 +619,77 @@ function Invoke-SyncTask {
 function Invoke-HostRepair {
     $argument = Register-ChromeCdpTask
     Write-Host "scheduled task : $(Get-ScheduledTaskName) -> conhost.exe $argument"
+    $argument = Register-BridgeRestartTask
+    Write-Host "scheduled task : $($script:BridgeRestartTaskName) -> conhost.exe $argument"
     Write-Host "shortcuts      : $(New-BridgeShortcutFile)"
     $configPath = if ($ConfigPath) { $ConfigPath } else { Join-Path (Get-LocalOffloadDir) 'config.local.json' }
     if (Test-Path -LiteralPath $configPath) {
         & (Join-Path (Get-LocalOffloadDir) 'init-config.ps1') -ConfigPath $configPath | Out-Null
         Write-Host "config         : $configPath"
     }
+    return 0
+}
+
+# ---------------------------------------------------------------- bridge restart
+# The reasoning side's self-update restarts the bridge through these when the bridge's code
+# changed (reasoning/bridge-restart.sh). The restart itself runs in the desktop session
+# (bridge-restart.ps1, started through a scheduled task), never in this SSH session, which
+# ends with the main tunnel.
+function Invoke-BridgeRestart {
+    $config = Get-RequiredConfig
+    $code = Get-BridgeCodeState
+    Write-Host "BRIDGE_CODE=$code"
+    if ($IfStale -and $code -ne 'stale') {
+        Write-Host 'BRIDGE_RESTART=not-needed'
+        return 0
+    }
+    $previous = Read-StateJson -Name 'bridge-restart.json'
+    if ($previous -and $previous.status -in 'requested', 'running') {
+        try { $age = ((Get-Date) - [datetime]::Parse([string]$previous.updatedAt)).TotalSeconds } catch { $age = [double]::MaxValue }
+        if ($age -lt 180) {
+            Write-Host 'BRIDGE_RESTART=busy'
+            Write-Host "上一次重启还在进行（$([int]$age) 秒前更新）：bridge-restart-status 查看。"
+            return 1
+        }
+    }
+    # Task Scheduler drops a run while an instance still runs (MultipleInstances IgnoreNew).
+    $task = Get-ScheduledTask -TaskName $script:BridgeRestartTaskName -ErrorAction SilentlyContinue
+    if ($task -and $task.State -eq 'Running') {
+        Write-Host 'BRIDGE_RESTART=busy'
+        Write-Host "计划任务 $($script:BridgeRestartTaskName) 仍在运行：bridge-restart-status 查看。"
+        return 1
+    }
+    # Re-registered every time: cheap, and it always points at this checkout.
+    [void](Register-BridgeRestartTask)
+    Write-StateJson -Name 'bridge-restart.json' -Value ([pscustomobject]@{
+            status    = 'requested'
+            updatedAt = (Get-Date).ToString('o')
+        }) | Out-Null
+    & schtasks.exe /run /tn $script:BridgeRestartTaskName *> $null
+    if ($LASTEXITCODE -ne 0) {
+        Remove-StateJson -Name 'bridge-restart.json'
+        Write-Host 'BRIDGE_RESTART=failed'
+        Write-Host "schtasks /run $($script:BridgeRestartTaskName) 失败：当前 Windows 用户需要已交互式登录。"
+        return 1
+    }
+    Write-Host 'BRIDGE_RESTART=started'
+    Write-Host "RESCUE_PORT=$($config.rescueReversePort)"
+    return 0
+}
+
+function Show-BridgeRestartStatus {
+    $state = Read-StateJson -Name 'bridge-restart.json'
+    if (-not $state) {
+        Write-Host 'STATUS=none'
+    } else {
+        Write-Host "STATUS=$($state.status)"
+        foreach ($pair in @(@('ok', 'OK'), @('stopExit', 'STOP_EXIT'), @('startExit', 'START_EXIT'), @('error', 'ERROR'), @('updatedAt', 'UPDATED_AT'))) {
+            $property = $state.PSObject.Properties[$pair[0]]
+            if ($property) { Write-Host "$($pair[1])=$($property.Value)" }
+        }
+    }
+    Write-Host "BRIDGE_CODE=$(Get-BridgeCodeState)"
+    Show-LogTail -Path (Join-Path (Get-StateDirectory) 'bridge-restart.log') -Lines $Lines
     return 0
 }
 
@@ -1178,7 +1250,7 @@ function Invoke-NamedTask {
     $definition = Get-TaskDefinition -Config $Config -Name $Name
     if (-not $definition -or [string]::IsNullOrWhiteSpace($definition.command)) {
         Write-Host "未知任务：$Name"
-        Write-Host '内置任务：chrome-start, chrome-restart, chrome-status, chrome-gpu, dev-start, dev-stop, dev-logs, sync-status, sync-resume, sync-flush, sync-create, sync-pause, host-repair, self-update, __version__, projects, project-lookup, project-add, project-remove, project-prepare, project-detach-git, ext-list, ext-reload, ext-start, ext-stop'
+        Write-Host '内置任务：chrome-start, chrome-restart, chrome-status, chrome-gpu, dev-start, dev-stop, dev-logs, sync-status, sync-resume, sync-flush, sync-create, sync-pause, host-repair, self-update, bridge-restart, bridge-restart-status, __version__, projects, project-lookup, project-add, project-remove, project-prepare, project-detach-git, ext-list, ext-reload, ext-start, ext-stop'
         $names = @($Config.tasks.PSObject.Properties | ForEach-Object Name)
         if ($names.Count -gt 0) { Write-Host "配置任务：$($names -join ', ')" }
         Write-Host '临时命令：-CommandBase64 <base64>'
@@ -1252,6 +1324,8 @@ try {
         'ext-reload' { exit (Start-ExtensionTunnel -Config $config -Force) }
         'ext-start' { exit (Invoke-ExtStart) }
         'ext-stop' { exit (Invoke-ExtStop) }
+        'bridge-restart' { exit (Invoke-BridgeRestart) }
+        'bridge-restart-status' { exit (Show-BridgeRestartStatus) }
         '__list__' {
             [void](Select-TaskProject -Config $config -Quiet)
             exit (Invoke-NamedTask -Name $name -Config $config)

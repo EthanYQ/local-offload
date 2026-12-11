@@ -7,11 +7,14 @@
     pwsh -NoProfile -File .\working\stop-bridge.ps1
     pwsh -NoProfile -File .\working\stop-bridge.ps1 -StopChrome
     pwsh -NoProfile -File .\working\stop-bridge.ps1 -TerminateMutagen
+    pwsh -NoProfile -File .\working\stop-bridge.ps1 -KeepSync   # bridge-restart.ps1: projects keep syncing
 #>
 [CmdletBinding()]
 param(
     [switch]$StopChrome,
     [switch]$TerminateMutagen,
+    # Leave the projects' Mutagen sessions running (they do not use the tunnel).
+    [switch]$KeepSync,
     [string]$ConfigPath
 )
 
@@ -42,7 +45,10 @@ function Stop-ReverseTunnel {
             Write-Host 'SSH 反向隧道已停止。'
         }
     }
-    if ($trackedId -notin $alive) { Remove-StateJson -Name 'ssh-tunnel.json' }
+    if ($trackedId -notin $alive) {
+        Remove-StateJson -Name 'ssh-tunnel.json'
+        Remove-StateJson -Name 'bridge.json'
+    }
     return ($alive.Count -eq 0)
 }
 
@@ -124,7 +130,7 @@ function Invoke-StopBridge {
         Write-Host ''
         Write-Host '=== LocalOffload 桥接停止 ===' -ForegroundColor Cyan
         $survivors = @(Stop-BridgeProcesses -Config $config)
-        Stop-MutagenSync -Config $config -Terminate:$TerminateMutagen
+        if (-not $KeepSync) { Stop-MutagenSync -Config $config -Terminate:$TerminateMutagen }
         if ($StopChrome) { Stop-DebugChrome }
 
         Write-Host ''

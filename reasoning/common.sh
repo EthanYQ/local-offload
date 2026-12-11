@@ -110,16 +110,22 @@ work_run_task_cmdline() {
 # Start a background SSH master for $WORK_ALIAS if none is running, so each call
 # skips TCP + key exchange + Windows logon. Its stdio goes to /dev/null: a master
 # that inherited a caller's pipe would keep `$(...)` waiting. WORK_SSH_MUX=0 disables.
+# LOCAL_OFFLOAD_SSH_PORT reaches the working side on another port than the alias's, such as
+# the rescue tunnel's while the bridge restarts (reasoning/bridge-restart.sh); it never
+# multiplexes, so the main tunnel's master connection is left alone.
 ssh_mux_ensure() {
-  [[ "${WORK_SSH_MUX:-1}" == 1 ]] || return 0
+  [[ "${WORK_SSH_MUX:-1}" == 1 && -z "${LOCAL_OFFLOAD_SSH_PORT:-}" ]] || return 0
   ssh -O check "$WORK_ALIAS" >/dev/null 2>&1 && return 0
   ssh -f -N -M -o ControlPersist=30m "$WORK_ALIAS" </dev/null >/dev/null 2>&1 || true
 }
 
 # ssh options for a call to $WORK_ALIAS (empty, or disables multiplexing).
 work_ssh_opts() {
-  if [[ "${WORK_SSH_MUX:-1}" == 1 ]]; then return 0; fi
-  printf '%s\n' -o ControlPath=none
+  if [[ -n "${LOCAL_OFFLOAD_SSH_PORT:-}" ]]; then
+    printf '%s\n' -o ControlPath=none -p "$LOCAL_OFFLOAD_SSH_PORT"
+  elif [[ "${WORK_SSH_MUX:-1}" != 1 ]]; then
+    printf '%s\n' -o ControlPath=none
+  fi
 }
 
 # Whether the working side lets this host's key forward ports: asks its sshd for a

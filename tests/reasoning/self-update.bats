@@ -18,6 +18,33 @@ setup() {
   git init -q -b main "$SRC"
   mkdir -p "$SRC/reasoning"
   cp "$REASONING_DIR/self-update.sh" "$REASONING_DIR/common.sh" "$SRC/reasoning/"
+  # Stand-ins for the other steps: they log their arguments and answer as the test says.
+  export FAKE_LOG="$BATS_TEST_TMPDIR/fake.log"
+  cat >"$SRC/reasoning/work-task.sh" <<'EOF'
+#!/usr/bin/env bash
+echo "work-task $*" >>"$FAKE_LOG"
+[[ "$1" == __version__ ]] && { echo "PROTOCOL=5"; echo "REV=${FAKE_WORK_REV:-v9.9.9}"; exit 0; }
+exit "${FAKE_WORK_EXIT:-0}"
+EOF
+  cat >"$SRC/reasoning/setup-claude.sh" <<'EOF'
+#!/usr/bin/env bash
+echo "setup-claude $*" >>"$FAKE_LOG"
+echo "CLAUDE_RESTART=${FAKE_CLAUDE:-not-needed}"
+exit "${FAKE_CLAUDE_EXIT:-0}"
+EOF
+  cat >"$SRC/reasoning/bridge-restart.sh" <<'EOF'
+#!/usr/bin/env bash
+echo "bridge-restart $*" >>"$FAKE_LOG"
+echo "BRIDGE=${FAKE_BRIDGE:-current}"
+[[ "${FAKE_BRIDGE:-current}" == failed ]] && { echo "RESCUE_PORT=2322"; exit 1; }
+exit 0
+EOF
+  cat >"$SRC/reasoning/probe.sh" <<'EOF'
+#!/usr/bin/env bash
+echo "probe $*" >>"$FAKE_LOG"
+exit "${FAKE_PROBE_EXIT:-0}"
+EOF
+  chmod +x "$SRC"/reasoning/*.sh
   echo 3 >"$SRC/PROTOCOL"
   git -C "$SRC" add -A
   git -C "$SRC" commit -q -m first
@@ -36,7 +63,7 @@ add_commit() {
   git -C "$SRC" commit -q -m "$1"
 }
 
-update() { run "$INSTALL/reasoning/self-update.sh" "$@"; }
+update() { run "$INSTALL/reasoning/self-update.sh" --only reasoning "$@"; }
 head_of() { git -C "$INSTALL" rev-parse HEAD; }
 branch_of() { git -C "$INSTALL" rev-parse --abbrev-ref HEAD; }
 commit_of() { git -C "$SRC" rev-parse "$1^{commit}"; }
@@ -166,4 +193,78 @@ commit_of() { git -C "$SRC" rev-parse "$1^{commit}"; }
   [ "$status" -eq 1 ]
   [[ "$output" == *"detached HEAD"*"--channel main"* ]]
   [ "$(head_of)" = "$before" ]
+}
+
+both() { run "$INSTALL/reasoning/self-update.sh" "$@"; }
+steps() { grep -v __version__ "$FAKE_LOG"; }
+
+@test "updates both sides, sets up Claude Code, restarts a stale bridge, probes; KEY=value results" {
+  both
+  [ "$status" -eq 0 ]
+  [ "$(branch_of)" = release ]
+  [ "$(steps)" = $'work-task self-update\nsetup-claude \nbridge-restart --if-stale\nprobe ' ]
+  [[ "$output" == *$'REASONING=updated\nREASONING_FROM='*$'\nREASONING_TO=v1.1.0\nWORKING=updated\nWORKING_FROM=v9.9.9\nWORKING_TO=v9.9.9\nCLAUDE_RESTART=not-needed\nBRIDGE=current\nPROBE=ok' ]]
+}
+
+@test "the steps after the reasoning side run the updated script" {
+  # A release whose self-update.sh marks its run: the old install must exec into it.
+  sed -i 's|^if \[\[ "\$phase" == rest \]\]; then|&\n  echo "NEW-SCRIPT" >>"$FAKE_LOG"|' "$SRC/reasoning/self-update.sh"
+  git -C "$SRC" commit -qam marked
+  git -C "$SRC" tag -a v1.2.0 -m v1.2.0
+  git -C "$SRC" push -q origin main --tags
+  both
+  [ "$status" -eq 0 ]
+  grep -qx NEW-SCRIPT "$FAKE_LOG"
+}
+
+@test "passes --channel main to the working side" {
+  both --channel main
+  [ "$status" -eq 0 ]
+  grep -qx 'work-task self-update -Channel main' "$FAKE_LOG"
+}
+
+@test "does not touch the working side when the reasoning side is dirty" {
+  echo 'local edit' >>"$INSTALL/PROTOCOL"
+  both
+  [ "$status" -eq 2 ]
+  [ ! -e "$FAKE_LOG" ]
+  [[ "$output" == *$'REASONING=dirty\nREASONING_FROM='*$'WORKING=skipped\nCLAUDE_RESTART=skipped\nBRIDGE=skipped\nPROBE=skipped' ]]
+}
+
+@test "an unreachable working side stops before setup-claude, the bridge and the probe" {
+  FAKE_WORK_EXIT=255 both
+  [ "$status" -eq 1 ]
+  [ "$(steps)" = 'work-task self-update' ]
+  [[ "$output" == *$'WORKING=unreachable\n'*$'CLAUDE_RESTART=skipped\nBRIDGE=skipped\nPROBE=skipped' ]]
+}
+
+@test "a dirty working side exits 2" {
+  FAKE_WORK_EXIT=2 both
+  [ "$status" -eq 2 ]
+  [[ "$output" == *WORKING=dirty* ]]
+}
+
+@test "CLAUDE_RESTART=needed is passed on and still exits 0" {
+  FAKE_CLAUDE=needed both
+  [ "$status" -eq 0 ]
+  [[ "$output" == *CLAUDE_RESTART=needed* ]]
+}
+
+@test "a failed bridge restart reports the rescue port and skips the probe" {
+  FAKE_BRIDGE=failed both
+  [ "$status" -eq 1 ]
+  [[ "$output" == *$'BRIDGE=failed\nRESCUE_PORT=2322\nPROBE=skipped' ]]
+  ! grep -q '^probe' "$FAKE_LOG"
+}
+
+@test "a bridge left stale still gets probed but fails the update" {
+  FAKE_BRIDGE=stale both
+  [ "$status" -eq 1 ]
+  [[ "$output" == *$'BRIDGE=stale\nPROBE=ok' ]]
+}
+
+@test "a failing probe fails the update" {
+  FAKE_PROBE_EXIT=1 both
+  [ "$status" -eq 1 ]
+  [[ "$output" == *PROBE=fail ]]
 }

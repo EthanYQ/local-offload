@@ -3,9 +3,12 @@
 # 1. a browser MCP server that drives the working side's GPU Chrome through the tunnelled
 #    CDP port (no browser is ever downloaded onto this host);
 # 2. the local-offload hooks in ~/.claude/settings.json: PreToolUse Bash -> guard-bash.sh,
-#    PreToolUse chrome-devtools MCP -> guard-chrome.sh, SessionStart -> session-start.sh.
+#    PreToolUse chrome-devtools MCP -> guard-chrome.sh, SessionStart -> session-start.sh;
+# 3. a `claude` shell wrapper sourced from ~/.bashrc (reasoning/shell/claude-relaunch.bash),
+#    so Claude Code can restart itself in place (reasoning/relaunch-claude.sh).
 #
 #   setup-claude.sh [--name chrome-devtools] [--scope user|project|local] [--update]
+#                   [--no-shell-wrapper]
 #   setup-claude.sh --remove
 #
 # Uses chrome-devtools-mcp (puppeteer-core, no bundled Chromium, native
@@ -15,8 +18,10 @@
 # the default, user, writes ~/.claude.json and applies to every project.
 # Hook entries end in " #local-offload"; a re-run replaces exactly those and keeps
 # every other hook. A changed settings.json is first copied aside (the path is printed).
-# --remove (uninstall) only drops every hook entry ending in " #local-offload" and
-# leaves the MCP server (remove it with: claude mcp remove -s user chrome-devtools).
+# --remove (uninstall) only drops every hook entry ending in " #local-offload" and the
+# shell wrapper, and leaves the MCP server (remove it with: claude mcp remove -s user chrome-devtools).
+# The last line is CLAUDE_RESTART=needed when the MCP server or the hooks changed (a running
+# Claude Code loads them at start), CLAUDE_RESTART=not-needed otherwise.
 set -euo pipefail
 source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/common.sh"
 load_env
@@ -26,15 +31,18 @@ NAME=chrome-devtools
 SCOPE=user
 UPDATE=0
 REMOVE=0
+WRAPPER=1
 PKG=chrome-devtools-mcp
+changed=0
 
-usage() { sed -n '2,20s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"; exit "${1:-2}"; }
+usage() { sed -n '2,/^set /{/^set /d; s/^# \{0,1\}//p}' "${BASH_SOURCE[0]}"; exit "${1:-2}"; }
 while (($#)); do
   case "$1" in
     --name) NAME="$2"; shift 2 ;;
     --scope) SCOPE="$2"; shift 2 ;;
     --update) UPDATE=1; shift ;;
     --remove) REMOVE=1; shift ;;
+    --no-shell-wrapper) WRAPPER=0; shift ;;
     -h|--help) usage 0 ;;
     *) err "Unknown argument: $1"; usage ;;
   esac
@@ -90,6 +98,10 @@ if ((REMOVE)); then
     ok "No local-offload hooks in $SETTINGS."
   else
     ok "Removed the local-offload hooks from $SETTINGS. Restart Claude Code."
+  fi
+  if grep -qxF '# >>> local-offload claude relaunch >>>' "$HOME/.bashrc" 2>/dev/null; then
+    sed -i '/^# >>> local-offload claude relaunch >>>$/,/^# <<< local-offload claude relaunch <<<$/d' "$HOME/.bashrc"
+    ok "Removed the claude shell wrapper from $HOME/.bashrc."
   fi
   exit 0
 fi
@@ -156,6 +168,7 @@ else
     claude mcp remove -s "$SCOPE" "$NAME" >/dev/null
   fi
   claude mcp add-json -s "$SCOPE" "$NAME" "$desired" >/dev/null
+  changed=1
   ok "Registered MCP server '$NAME' ($SCOPE scope) -> http://127.0.0.1:$CDP_PORT"
 fi
 
@@ -191,6 +204,7 @@ desired="$(jq --arg bash "$(hook_cmd guard-bash.sh)" --arg chrome "$(hook_cmd gu
   ' <<<"$current")"
 
 if write_settings "$current" "$desired"; then
+  changed=1
   ok "Registered the local-offload hooks in $SETTINGS (guard-bash, guard-chrome, session-start)."
 else
   ok "local-offload hooks already registered in $SETTINGS."
@@ -198,4 +212,24 @@ fi
 for script in guard-bash.sh guard-chrome.sh session-start.sh; do
   [[ -x "$HOOKS_DIR/$script" ]] || warn "$HOOKS_DIR/$script is missing: update the installed skill (~/.claude/skills/local-offload/reasoning/self-update.sh)."
 done
-echo "Restart Claude Code to load '$NAME' and the hooks."
+
+# ------------------------------------------------------------------ shell wrapper
+BASHRC="$HOME/.bashrc"
+WRAPPER_BEGIN='# >>> local-offload claude relaunch >>>'
+# shellcheck disable=SC2016  # expanded when ~/.bashrc runs
+WRAPPER_LINE='[ -f "$HOME/.claude/skills/local-offload/reasoning/shell/claude-relaunch.bash" ] && . "$HOME/.claude/skills/local-offload/reasoning/shell/claude-relaunch.bash"'
+if ((WRAPPER)); then
+  if grep -qxF "$WRAPPER_BEGIN" "$BASHRC" 2>/dev/null; then
+    ok "The claude shell wrapper is already sourced from $BASHRC."
+  else
+    printf '\n%s\n%s\n%s\n' "$WRAPPER_BEGIN" "$WRAPPER_LINE" '# <<< local-offload claude relaunch <<<' >>"$BASHRC"
+    ok "Added the claude shell wrapper to $BASHRC (Claude Code started from a new shell can restart itself)."
+  fi
+fi
+
+if ((changed)); then
+  echo "Restart Claude Code to load '$NAME' and the hooks."
+  echo "CLAUDE_RESTART=needed"
+else
+  echo "CLAUDE_RESTART=not-needed"
+fi

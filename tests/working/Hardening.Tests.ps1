@@ -14,7 +14,7 @@ BeforeAll {
     # only the functions under test.
     foreach ($entry in @(
             @{ File = 'setup-host.ps1'; Names = @('Split-AuthorizedKeyLine', 'Format-AuthorizedKeyLine', 'Update-AuthorizedKeyLines', 'Update-AuthorizedKeysFile', 'Get-UnrestrictedBridgeKeyLines') },
-            @{ File = 'bridge-watchdog.ps1'; Names = @('Test-BridgeIdle', 'Measure-BridgeActivity') })) {
+            @{ File = 'bridge-watchdog.ps1'; Names = @('Test-BridgeIdle', 'Measure-BridgeActivity', 'Get-ExtensionWorkingPorts') })) {
         $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $script:WorkingDir $entry.File), [ref]$null, [ref]$null)
         foreach ($name in $entry.Names) {
             $function = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name }, $true)
@@ -204,9 +204,44 @@ Describe 'Measure-BridgeActivity' {
         (Measure-BridgeActivity -Connections $connections -TunnelPid 100 -CdpPort 9222).Cdp | Should -Be 1
     }
 
-    It 'handles no connections' {
-        $activity = Measure-BridgeActivity -Connections @() -TunnelPid 100 -CdpPort 9222
+    It 'counts loopback clients of the extensions'' working-side ports (a Blender MCP session)' {
+        $connections = @(
+            (New-Connection '127.0.0.1' 9876 '127.0.0.1' 50020 500),    # Blender's end of the ext tunnel's connection
+            (New-Connection '127.0.0.1' 50020 '127.0.0.1' 9876 600),    # the ext tunnel's end
+            (New-Connection '127.0.0.1' 8080 '127.0.0.1' 50021 700),
+            (New-Connection '192.168.0.10' 9876 '198.51.100.7' 40001 500))
+        $activity = Measure-BridgeActivity -Connections $connections -TunnelPid 100 -CdpPort 9222 -ExtensionPorts @(9876, 8080)
+        $activity.Ext | Should -Be 2
         $activity.Ssh + $activity.Cdp | Should -Be 0
+        (Measure-BridgeActivity -Connections $connections -TunnelPid 100 -CdpPort 9222).Ext | Should -Be 0
+    }
+
+    It 'handles no connections' {
+        $activity = Measure-BridgeActivity -Connections @() -TunnelPid 100 -CdpPort 9222 -ExtensionPorts @(9876)
+        $activity.Ssh + $activity.Cdp + $activity.Ext | Should -Be 0
+    }
+}
+
+Describe 'Get-ExtensionWorkingPorts' {
+    It 'lists the working-side ports of enabled, valid extensions once each' {
+        $config = Read-LocalOffloadConfig -Path (New-TestConfig)
+        $manifests = [ordered]@{
+            blender = @{ schema = 1; forwards = @(@{ port = 9876 }) }
+            web     = @{ schema = 1; forwards = @(@{ reasoningPort = 18080; workingPort = 8080 }, @{ reasoningPort = 18081; workingPort = 9876 }) }
+            off     = @{ schema = 1; enabled = $false; forwards = @(@{ port = 7000 }) }
+            broken  = @{ schema = 99; forwards = @(@{ port = 7001 }) }
+        }
+        foreach ($name in $manifests.Keys) {
+            $dir = Join-Path $config.extensionsPath $name
+            New-Item -ItemType Directory -Path $dir -Force | Out-Null
+            [System.IO.File]::WriteAllText((Join-Path $dir 'extension.json'), (ConvertTo-Json -InputObject $manifests[$name] -Depth 10))
+        }
+        @(Get-ExtensionWorkingPorts -Config $config) | Should -Be @(8080, 9876)
+    }
+
+    It 'returns nothing without extensions' {
+        $config = Read-LocalOffloadConfig -Path (New-TestConfig)
+        @(Get-ExtensionWorkingPorts -Config $config).Count | Should -Be 0
     }
 }
 

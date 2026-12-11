@@ -148,7 +148,7 @@ Windows 服务（包括 OpenSSH Server 的 `sshd`）运行在 Session 0。Sessio
 
 - 尽可能让桥接使用标准（非管理员）Windows 账户。
 - `setup-host.ps1 -AuthorizedKeyPath` 以 `restrict` 授权推理端公钥：该密钥不能转发端口、agent 或 X11，也不能分配 pty；命令、`scp` 和 `sftp` 不受影响。`restrict` 不限制可运行的命令。之前版本授权的公钥需按 [CHANGELOG](../CHANGELOG.md) 的升级步骤重新授权。
-- 不使用时关闭隧道：运行 `stop-bridge.cmd`（桌面 “local-offload bridge (stop)”），或设置 `tunnelIdleHours`，让桥接在空闲后自动停止（默认 `0`，关闭）。空闲判断只统计推理端的 SSH 会话和 CDP 客户端：推理端的 SSH 连接复用（`ControlPersist`，30 分钟）在最后一次调用后仍保持会话，保持连接的 CDP 客户端（例如仍在运行、已连接过调试 Chrome 的浏览器 MCP）也算作活动，因此空闲计时可能晚于预期开始；仅经扩展隧道的流量不算作活动。见 [setup-working-side.md 第 4 节](setup-working-side.md#4-启动与停止)。
+- 不使用时关闭隧道：运行 `stop-bridge.cmd`（桌面 “local-offload bridge (stop)”），或设置 `tunnelIdleHours`，让桥接在空闲后自动停止（默认 `0`，关闭）。空闲判断统计推理端的 SSH 会话、CDP 客户端和扩展客户端（到扩展工作端端口的连接）：推理端的 SSH 连接复用（`ControlPersist`，30 分钟）在最后一次调用后仍保持会话，保持连接的 CDP 客户端（例如仍在运行、已连接过调试 Chrome 的浏览器 MCP）也算作活动，因此空闲计时可能晚于预期开始；每次调用才建立连接的扩展只在连接打开时算作活动。见 [setup-working-side.md 第 4 节](setup-working-side.md#4-启动与停止)。
 - 调试 Chrome 使用独立的 profile（`chromeProfileDir`），不要在其中登录个人账户。
 - 可选加固：Windows 的 sshd 默认监听所有网卡、允许密码登录，OpenSSH 安装程序通常还会自行添加 22 端口入站防火墙规则（如 `OpenSSH-Server-In-TCP`），因此局域网内的其他主机可能连接到工作端的 sshd。桥接只需要回环地址上的 sshd（隧道经 `127.0.0.1` 进入），可在 `%ProgramData%\ssh\sshd_config` 中设置 `ListenAddress 127.0.0.1` 后重启 sshd 服务，或禁用该安装程序添加的入站规则；也可设置 `PasswordAuthentication no`。`setup-host.ps1` 不修改这些设置。
 

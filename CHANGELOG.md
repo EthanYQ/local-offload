@@ -22,6 +22,7 @@ Protocol 4: `run-task.ps1` has the new parameters `-TimeoutSec` and `-WatchCalle
 
 ### Changed
 
+- The idle close (`tunnelIdleHours`) also counts open connections to an enabled extension's working-side port as activity, such as a connected Blender MCP server. Before, a session that used only an extension could be closed while in use.
 - The setup steps, the `setup-host.ps1` "next step" line and the README no longer tell you to run `start-bridge.ps1 -WithChrome`. The reasoning side starts the debug Chrome on demand. `-WithChrome` still works.
 
 ### Fixed

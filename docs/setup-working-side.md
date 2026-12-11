@@ -65,7 +65,7 @@ pwsh -NoProfile -File .\working\init-config.ps1          # 显示当前值；缺
 | `devServerPort` | 否 | Vite 端口，默认 `5173`（可按项目设置） |
 | `chromePath` | 否 | 留空时自动查找 Chrome |
 | `chromeProfileDir` | 否 | 调试 Chrome 的独立数据目录，默认 `C:\Temp\chrome-remote-dev` |
-| `tunnelIdleHours` | 否 | 连续多少小时没有推理端 SSH 会话和 CDP 连接后自动停止桥接，默认 `0`（关闭）。见第 4 步 |
+| `tunnelIdleHours` | 否 | 连续多少小时没有推理端 SSH 会话、CDP 连接和扩展连接后自动停止桥接，默认 `0`（关闭）。见第 4 步 |
 | `extensionsPath` | 否 | 扩展目录（每个工具一个 `extension.json`），默认 `%USERPROFILE%\.local-offload\extensions`，见 [extending.md](extending.md) |
 | `tasks` | 否 | 推理端可调用的任务：`"name": "command"` 或 `"name": { "command": "…", "cwd": "…" }` |
 
@@ -115,9 +115,10 @@ pwsh -NoProfile -File .\working\start-bridge.ps1
 `tunnelIdleHours` 大于 0 时，`start-bridge.ps1` 另在后台启动空闲看门狗 `bridge-watchdog.ps1`（无窗口）。它每 5 分钟检查一次：
 
 - 推理端的 SSH 会话：隧道的 `ssh.exe` 到本机 `sshd`（22 端口）的连接，每个会话一条；
-- CDP 客户端：到 `127.0.0.1:<cdpPort>` 的连接。
+- CDP 客户端：到 `127.0.0.1:<cdpPort>` 的连接；
+- 扩展客户端：到已启用扩展的工作端转发端口的本机连接（例如 Blender MCP 保持的连接）。
 
-两者连续 `tunnelIdleHours` 小时都为 0 时，看门狗运行 `stop-bridge.ps1`（关闭隧道和扩展隧道，暂停同步，不停止调试 Chrome），把原因写入 `working/.state/watchdog.log` 后退出。重新打开桥接：双击 “local-offload bridge”。`stop-bridge.ps1` 同时停止看门狗。推理端的 SSH 连接复用（`ControlPersist`）和保持连接的 CDP 客户端都算作活动。仅通过扩展隧道的使用不算作活动。
+三者连续 `tunnelIdleHours` 小时都为 0 时，看门狗运行 `stop-bridge.ps1`（关闭隧道和扩展隧道，暂停同步，不停止调试 Chrome），把原因写入 `working/.state/watchdog.log` 后退出。重新打开桥接：双击 “local-offload bridge”。`stop-bridge.ps1` 同时停止看门狗。推理端的 SSH 连接复用（`ControlPersist`）、保持连接的 CDP 客户端和保持连接的扩展客户端都算作活动。扩展客户端只在连接打开期间算作活动：每次调用才建立连接的扩展，在两次检查之间的使用不会被统计。
 
 ```powershell
 pwsh -NoProfile -File .\working\stop-bridge.ps1                    # 停止隧道，暂停 Mutagen

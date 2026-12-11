@@ -8,8 +8,10 @@
     config.local.json is above 0; stop-bridge.ps1 stops it. Every 5 minutes it counts:
       - SSH sessions from the reasoning side: loopback TCP connections from the tunnel's
         ssh.exe (working/.state/ssh-tunnel.json) to the local sshd on port 22, one per session;
-      - CDP clients: established loopback connections to 127.0.0.1:<cdpPort>.
-    When both have been 0 for tunnelIdleHours, it runs stop-bridge.ps1 (tunnels down,
+      - CDP clients: established loopback connections to 127.0.0.1:<cdpPort>;
+      - extension clients: established loopback connections to the working-side port of an
+        enabled extension's forward (such as a Blender MCP server's open connection).
+    When all three have been 0 for tunnelIdleHours, it runs stop-bridge.ps1 (tunnels down,
     sync paused, Chrome left alone), writes the reason to working/.state/watchdog.log and
     exits. It also exits when the tunnel is no longer running.
 
@@ -51,12 +53,14 @@ function Test-BridgeIdle {
 # RemotePort, OwningProcess). Only loopback connections count: a forwarded session is the
 # tunnel's ssh.exe connecting to the local sshd on 127.0.0.1:22, while the tunnel's own
 # connection to the reasoning side goes to a non-loopback address, on port 22 when that is
-# the reasoning side's sshd port.
+# the reasoning side's sshd port. Extension clients are counted like CDP clients: loopback
+# connections to one of ExtensionPorts (the working-side ports of the extensions' forwards).
 function Measure-BridgeActivity {
     param(
         [Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Connections,
         [Parameter(Mandatory)][int]$TunnelPid,
-        [Parameter(Mandatory)][int]$CdpPort
+        [Parameter(Mandatory)][int]$CdpPort,
+        [int[]]$ExtensionPorts = @()
     )
     $loopback = '^(127\.|::1$|::ffff:127\.)'
     $ssh = @($Connections | Where-Object {
@@ -65,13 +69,29 @@ function Measure-BridgeActivity {
     $cdp = @($Connections | Where-Object {
             $_.LocalPort -eq $CdpPort -and [string]$_.LocalAddress -match $loopback -and [string]$_.RemoteAddress -match $loopback
         })
-    return [pscustomobject]@{ Ssh = $ssh.Count; Cdp = $cdp.Count }
+    $ext = @($Connections | Where-Object {
+            $ExtensionPorts -contains $_.LocalPort -and [string]$_.LocalAddress -match $loopback -and [string]$_.RemoteAddress -match $loopback
+        })
+    return [pscustomobject]@{ Ssh = $ssh.Count; Cdp = $cdp.Count; Ext = $ext.Count }
 }
 
 function Get-BridgeActivity {
-    param([Parameter(Mandatory)][int]$TunnelPid, [Parameter(Mandatory)][int]$CdpPort)
+    param([Parameter(Mandatory)][int]$TunnelPid, [Parameter(Mandatory)][int]$CdpPort, [int[]]$ExtensionPorts = @())
     $connections = @(Get-NetTCPConnection -State Established -ErrorAction SilentlyContinue)
-    return (Measure-BridgeActivity -Connections $connections -TunnelPid $TunnelPid -CdpPort $CdpPort)
+    return (Measure-BridgeActivity -Connections $connections -TunnelPid $TunnelPid -CdpPort $CdpPort -ExtensionPorts $ExtensionPorts)
+}
+
+# The working-side ports of the enabled extensions' forwards; read on every check, so an
+# extension added or removed later (ext-reload) is followed. Never fails the watchdog.
+function Get-ExtensionWorkingPorts {
+    param([Parameter(Mandatory)]$Config)
+    try {
+        $ports = foreach ($ext in (Get-Extensions -Config $Config)) {
+            if (-not $ext.enabled -or $ext.error) { continue }
+            foreach ($forward in $ext.forwards) { [int]$forward.workingPort }
+        }
+        return @($ports | Sort-Object -Unique)
+    } catch { return @() }
 }
 
 function Get-TunnelPid {
@@ -103,7 +123,7 @@ try {
     }
     $limitText = if ($idleMinutes -gt 0) { "$idleMinutes min (LOCAL_OFFLOAD_IDLE_MINUTES)" } else { "$idleHours h" }
     $intervalSeconds = if ($idleMinutes -gt 0) { 30 } else { 300 }
-    Write-WatchdogLog ("watchdog started (PID {0}): stops the bridge after {1} without an SSH session or CDP client; checks every {2} s{3}." -f $PID, $limitText, $intervalSeconds, $(if ($DryRun) { '; dry run' } else { '' }))
+    Write-WatchdogLog ("watchdog started (PID {0}): stops the bridge after {1} without an SSH session, CDP client or extension client; checks every {2} s{3}." -f $PID, $limitText, $intervalSeconds, $(if ($DryRun) { '; dry run' } else { '' }))
 
     $lastActivity = Get-Date
     $wasActive = $null
@@ -113,16 +133,16 @@ try {
             Write-WatchdogLog 'the tunnel is not running; watchdog exits.'
             exit 0
         }
-        $activity = Get-BridgeActivity -TunnelPid $tunnelPid -CdpPort $config.cdpPort
+        $activity = Get-BridgeActivity -TunnelPid $tunnelPid -CdpPort $config.cdpPort -ExtensionPorts (Get-ExtensionWorkingPorts -Config $config)
         $now = Get-Date
-        $active = ($activity.Ssh + $activity.Cdp) -gt 0
+        $active = ($activity.Ssh + $activity.Cdp + $activity.Ext) -gt 0
         if ($active) { $lastActivity = $now }
         if ($active -ne $wasActive) {
-            Write-WatchdogLog ("{0}: {1} SSH session(s), {2} CDP client(s)." -f $(if ($active) { 'active' } else { 'idle' }), $activity.Ssh, $activity.Cdp)
+            Write-WatchdogLog ("{0}: {1} SSH session(s), {2} CDP client(s), {3} extension client(s)." -f $(if ($active) { 'active' } else { 'idle' }), $activity.Ssh, $activity.Cdp, $activity.Ext)
             $wasActive = $active
         }
         if (Test-BridgeIdle -LastActivity $lastActivity -Now $now -IdleHours $idleHours -IdleMinutes $idleMinutes) {
-            $reason = "no SSH session from the reasoning side and no CDP client for $limitText (last activity $($lastActivity.ToString('yyyy-MM-dd HH:mm:ss')))"
+            $reason = "no SSH session from the reasoning side, CDP client or extension client for $limitText (last activity $($lastActivity.ToString('yyyy-MM-dd HH:mm:ss')))"
             if ($DryRun) {
                 Write-WatchdogLog "would stop the bridge: $reason"
                 exit 0

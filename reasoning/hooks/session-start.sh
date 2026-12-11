@@ -45,9 +45,9 @@ main() {
   fi
 
   if [[ -n $paired ]]; then
-    msg="local-offload: tunnel up, CDP $cdp; this folder is paired (project $paired)."
+    msg="local-offload: tunnel up, CDP $cdp; this folder is paired (project $paired) — run pair.sh --init (starts its sync) before the first \$WORK call."
   else
-    msg="local-offload: tunnel up, CDP $cdp; this folder is not known to be paired — run pair.sh --status before the first \$WORK call."
+    msg="local-offload: tunnel up, CDP $cdp; this folder is not known to be paired — run pair.sh --init before the first \$WORK call."
   fi
   emit "$msg"
 }

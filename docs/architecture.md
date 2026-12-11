@@ -91,7 +91,7 @@ Windows 服务（包括 OpenSSH Server 的 `sshd`）运行在 Session 0。Sessio
 
 - `setup-host.ps1`：重复注册计划任务（`-Force`）、设置服务启动类型、检查 ACL。
 - `chrome-cdp.ps1 start`：先探测 `/json/version`，已正常运行时直接返回。
-- `start-bridge.ps1`：复用已有的 Mutagen 会话，检测已运行的隧道 PID，重复运行不会产生重复进程。
+- `start-bridge.ps1`：全局，不涉及任何项目；只启动 Mutagen 守护进程，检测已运行的隧道 PID，重复运行不会产生重复进程。项目的 Mutagen 会话由推理端的项目初始化（`pair.sh --init`）创建或恢复。
 - `stop-bridge.ps1`：按状态文件和命令行标记定位进程；找不到时只报告，不结束无关进程。
 - `setup-host.ps1 -AuthorizedKeyPath`：同一公钥只保留原有行并就地加上 `restrict`，已有 `restrict` 时不写文件。
 - `reasoning/setup-ssh-alias.sh`：只维护 `~/.ssh/config` 中带标记的托管块，内容相同时不写入。

@@ -86,6 +86,7 @@ echo "== 4/5 Mutagen sync ($PROJECT_DIR)"
 [[ -d "$PROJECT_DIR" ]] || die "$PROJECT_DIR does not exist."
 set +e; "$WORK_TASK" sync-status >/dev/null 2>&1; code=$?; set -e
 ((code != 4)) || die "$PROJECT_DIR is not a paired project. Run reasoning/pair.sh there, or run this from a paired project's folder."
+((code == 0)) || die "The project's Mutagen session is not watching (sync-status exit $code). The bridge starts no project session: run reasoning/pair.sh --init in $PROJECT_DIR first."
 token="$(date +%s)-$$-$RANDOM"
 up=".local-offload-probe-up-$token.txt"
 down=".local-offload-probe-down-$token.txt"

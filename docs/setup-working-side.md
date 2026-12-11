@@ -103,14 +103,14 @@ pwsh -NoProfile -File .\working\start-bridge.ps1
 
 `start-bridge.ps1` 依次：
 
-1. 为每个项目创建或恢复 Mutagen 会话（`two-way-resolved`，排除 `node_modules`、`.git`、`dist`、`.claude`），等待进入 watching；
+1. 在桌面会话启动 Mutagen 守护进程。桥接是全局环境，与项目无关：不创建也不恢复任何项目的会话。项目的会话由推理端的项目初始化（在项目目录运行 `reasoning/pair.sh --init`）创建或恢复（`two-way-resolved`，排除 `node_modules`、`.git`、`dist`、`.claude`），由这里启动的守护进程建立连接；
 2. 启动保活的 SSH 反向隧道：推理端 `127.0.0.1:<sshReversePort>` → 工作端 22，推理端 `127.0.0.1:<cdpPort>` → 工作端 `<cdpPort>`。启动前先请推理端清理这些端口上残留的 sshd 会话（见第 3 节）；推理端仍报告端口被占用（`remote port forwarding failed`）时，再清理一次并重试一次，仍失败则指出端口；
 3. 从推理端确认端口已监听；
 4. `tunnelIdleHours` 大于 0 时启动空闲看门狗；
 5. 有扩展时另起扩展隧道。扩展隧道失败只给出警告，不影响主隧道和看门狗；有警告时 `start-bridge.ps1` 以退出码 3 结束，`start-bridge.cmd` 的窗口保持打开；
 6. 指定 `-WithChrome` 时，通过计划任务立即启动调试 Chrome。一般不需要：推理端在第一次浏览器调用前按需启动它。
 
-其他参数：`-SkipMutagen`、`-SkipTunnel`、`-ConfigPath`。重复运行不会产生重复进程：隧道、扩展隧道和看门狗以 `working/.state/` 中的状态文件记录。状态文件丢失时，`start-bridge.ps1` 按命令行找到本工具启动的进程：转发端口与当前配置一致的隧道被接管（重新写入状态文件），其他的先停止。`stop-bridge.ps1` 同样停止没有状态文件的这些进程。
+其他参数：`-SkipMutagen`（不启动 Mutagen 守护进程）、`-SkipTunnel`、`-ConfigPath`。重复运行不会产生重复进程：隧道、扩展隧道和看门狗以 `working/.state/` 中的状态文件记录。状态文件丢失时，`start-bridge.ps1` 按命令行找到本工具启动的进程：转发端口与当前配置一致的隧道被接管（重新写入状态文件），其他的先停止。`stop-bridge.ps1` 同样停止没有状态文件的这些进程。
 
 `tunnelIdleHours` 大于 0 时，`start-bridge.ps1` 另在后台启动空闲看门狗 `bridge-watchdog.ps1`（无窗口）。它每 5 分钟检查一次：
 
@@ -121,14 +121,14 @@ pwsh -NoProfile -File .\working\start-bridge.ps1
 三者连续 `tunnelIdleHours` 小时都为 0 时，看门狗运行 `stop-bridge.ps1`（关闭隧道和扩展隧道，暂停同步，不停止调试 Chrome），把原因写入 `working/.state/watchdog.log` 后退出。重新打开桥接：双击 “local-offload bridge”。`stop-bridge.ps1` 同时停止看门狗。推理端的 SSH 连接复用（`ControlPersist`）、保持连接的 CDP 客户端和保持连接的扩展客户端都算作活动。扩展客户端只在连接打开期间算作活动：每次调用才建立连接的扩展，在两次检查之间的使用不会被统计。
 
 ```powershell
-pwsh -NoProfile -File .\working\stop-bridge.ps1                    # 停止隧道，暂停 Mutagen
+pwsh -NoProfile -File .\working\stop-bridge.ps1                    # 停止隧道，暂停所有项目的 Mutagen 会话（下次项目初始化时恢复）
 pwsh -NoProfile -File .\working\stop-bridge.ps1 -StopChrome        # 同时停止调试 Chrome（不影响日常使用的 Chrome）
 pwsh -NoProfile -File .\working\stop-bridge.ps1 -TerminateMutagen  # 删除 Mutagen 会话而不是暂停
 ```
 
 桥接账户是管理员时，经 SSH 启动的进程（例如推理端运行 `ext-reload` 启动的扩展隧道）具有管理员权限；未提升的桌面 PowerShell 读不到它们的命令行，也无法结束它们（`Stop-Process` 不报错，进程仍在）。`stop-bridge.ps1` 报告无法结束的进程时（退出码 1，`stop-bridge.cmd` 的窗口保持打开），在“以管理员身份运行”的 PowerShell 中再运行一次 `stop-bridge.ps1`。
 
-隧道、Mutagen 和调试 Chrome 是长期运行的进程；重启或注销后需重新运行 `start-bridge.cmd`。隧道建立后，推理端可自行完成其余操作：`chrome-start` / `chrome-restart`、`dev-start` / `dev-stop`、`sync-status` / `sync-resume` / `sync-create`，以及新项目的配对（`pair.sh`）。
+隧道、Mutagen 和调试 Chrome 是长期运行的进程；重启或注销后需重新运行 `start-bridge.cmd`。隧道建立后，推理端可自行完成其余操作：`chrome-start` / `chrome-restart`、`dev-start` / `dev-stop`、`sync-status` / `sync-resume` / `sync-create`，以及项目初始化与配对（`pair.sh --init`）。
 
 ## 5. 检查与交接
 

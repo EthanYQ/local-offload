@@ -451,7 +451,8 @@ function Invoke-InProcessCommand {
 }
 
 # Push the reasoning side's latest edits to the working side before a check runs (Mutagen on the reasoning side only
-# rescans every 10 s). Never fatal: a paused or missing session only prints a warning.
+# rescans every 10 s). Never fatal: a paused or missing session only prints a warning. The
+# bridge starts no project session: the project init on the reasoning side (pair.sh --init) does.
 function Invoke-SyncFlush {
     param($Config, [int]$TimeoutSec = 20, [switch]$Verbose)
     $mutagen = Get-MutagenExecutable
@@ -473,6 +474,7 @@ function Invoke-SyncFlush {
     if ($process.ExitCode -ne 0) {
         $message = ($stderr.Result + $stdout.Result).Trim()
         Write-Host "警告：Mutagen flush 失败，按当前文件继续：$message"
+        Write-Host '（本项目的同步未启动时：在推理端的项目目录运行 pair.sh --init。）'
         return 1
     }
     if ($Verbose) { Write-Host "已同步（会话 $session）。" }
@@ -573,9 +575,16 @@ function Invoke-SyncTask {
             if ($LASTEXITCODE -ne 0) { return 1 }
         }
         'resume' {
+            # No session yet (the bridge creates none): say so in a line pair.sh --init reads.
+            & $mutagen sync list $session *> $null
+            if ($LASTEXITCODE -ne 0) {
+                Write-Host 'SESSION=missing'
+                Write-Host "项目 $($config.project) 还没有 Mutagen 会话 $session：运行 sync-create 创建（推理端 pair.sh --init 会自动创建）。"
+                return 1
+            }
             & $mutagen sync resume $session 2>&1 | Out-Host
             if ($LASTEXITCODE -ne 0) {
-                Write-Host "无法恢复会话 $session。会话不存在时运行 sync-create 创建。"
+                Write-Host "无法恢复会话 $session。"
                 return 1
             }
             & $mutagen sync flush $session 2>&1 | Out-Host

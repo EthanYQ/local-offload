@@ -60,8 +60,8 @@ user's home folder, after the same `UNPAIRED=` line. The other tasks (`chrome-*`
 | `dev-stop` | Stops the tracked process tree, then anything else on the port whose command line mentions the project path or `vite`. | 0 stopped or nothing to stop / 1 port held by an unknown process, or still listening |
 | `dev-logs` | Prints the last `-Lines` lines of `working/vite.log`. | 0 |
 | `sync-status` | `mutagen sync list` for this project's session; with conflicts, also the conflicting paths (`(alpha)` = working side, `(beta)` = reasoning side). | 0 watching / 2 conflicts / 1 paused, erroring, or no session |
-| `sync-resume` | `mutagen sync resume` + `flush` for that session, then as `sync-status`. | as `sync-status` |
-| `sync-create` | Creates the project's session (replacing an existing one) with `-SyncMode`, waits for it to watch, flushes; then as `sync-status`. Works over SSH: the Mutagen daemon in the desktop session makes the connection. | as `sync-status` |
+| `sync-resume` | `mutagen sync resume` + `flush` for that session, then as `sync-status`. Without a session prints `SESSION=missing` (`pair.sh --init` then creates it). | as `sync-status`; 1 with `SESSION=missing` |
+| `sync-create` | Creates the project's session (replacing an existing one) with `-SyncMode`, waits for it to watch, flushes; then as `sync-status`. Works over SSH: the Mutagen daemon that `start-bridge` starts in the desktop session makes the connection. | as `sync-status` |
 | `sync-pause` | `mutagen sync pause` for that session. | 0 / 1 |
 | `sync-flush` | `mutagen sync flush` for that session (20 s timeout): edits made on the reasoning side reach the working side now instead of at Mutagen's next 10 s rescan. | 0 synced / 1 paused, missing session, or timeout |
 | `host-repair` | Re-registers `LocalOffload-ChromeCDP` for this checkout, started through `conhost --headless` so no console flashes or takes focus; re-creates the desktop shortcuts (start and stop); rewrites config keys from before the working/reasoning rename. Old name: `chrome-task-repair`. Needs no admin rights over SSH. | 0 / 1 registration failed |

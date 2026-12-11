@@ -1,7 +1,12 @@
 #Requires -Version 7.0
 <#
 .SYNOPSIS
-    启动 LocalOffload 桥接：每个已配对项目一个 Mutagen 双向同步会话 + 保活 SSH 反向隧道（22/9222）；tunnelIdleHours 大于 0 时另启空闲看门狗（bridge-watchdog.ps1）。
+    启动 LocalOffload 桥接（全局环境，与项目无关）：保活 SSH 反向隧道（22/9222）、扩展隧道、Mutagen 守护进程；tunnelIdleHours 大于 0 时另启空闲看门狗（bridge-watchdog.ps1）。
+
+.DESCRIPTION
+    不创建也不恢复任何项目的 Mutagen 会话：那是项目初始化的事，由推理端在项目目录里
+    运行 reasoning/pair.sh --init 完成（配对、创建或恢复该项目的会话）。这里只在桌面会话
+    启动 Mutagen 守护进程，推理端经 SSH 创建的会话由它建立连接。
 
 .EXAMPLE
     pwsh -NoProfile -File .\working\start-bridge.ps1
@@ -13,6 +18,7 @@
 param(
     [switch]$WithChrome,
     [string]$ConfigPath,
+    # Do not start the Mutagen daemon.
     [switch]$SkipMutagen,
     [switch]$SkipTunnel
 )
@@ -25,7 +31,7 @@ function New-ConfigFromPrompt {
     param([string]$TargetPath)
     if (-not $TargetPath) { $TargetPath = Join-Path (Get-LocalOffloadDir) 'config.local.json' }
     if ([Console]::IsInputRedirected) {
-        throw "缺少 $TargetPath，且当前不是交互式终端。`n请运行：pwsh -NoProfile -File `"$(Join-Path (Get-LocalOffloadDir) 'init-config.ps1')`" -ReasoningHost <host> -ReasoningProjectPath <linux path> -WorkingProjectPath <windows path> -WorkingDevRoot <windows dir> -ReasoningDevRoot <linux dir>"
+        throw "缺少 $TargetPath，且当前不是交互式终端。`n请运行：pwsh -NoProfile -File `"$(Join-Path (Get-LocalOffloadDir) 'init-config.ps1')`" -ReasoningHost <host> -WorkingDevRoot <windows dir> -ReasoningDevRoot <linux dir>"
     }
 
     $examplePath = Join-Path (Get-LocalOffloadDir) 'config.example.json'
@@ -35,23 +41,20 @@ function New-ConfigFromPrompt {
     $reasoningHost = Read-Host '推理端 SSH 主机（~/.ssh/config 别名或 user@ip）'
     if ([string]::IsNullOrWhiteSpace($reasoningHost)) { throw 'reasoningHost 不能为空。' }
 
-    $reasoningProjectPath = Read-Host '推理端项目目录（Linux 绝对路径）'
-    if ([string]::IsNullOrWhiteSpace($reasoningProjectPath)) { throw 'reasoningProjectPath 不能为空。' }
+    # The dev folders only: projects are paired later, from the reasoning side (pair.sh).
+    $workingDevRoot = Read-Host '工作端开发目录（Windows 绝对路径，各项目的上级目录）'
+    if ([string]::IsNullOrWhiteSpace($workingDevRoot)) { throw 'workingDevRoot 不能为空。' }
+    $workingDevRoot = [Environment]::ExpandEnvironmentVariables($workingDevRoot)
+    if (-not (Test-Path -LiteralPath $workingDevRoot -PathType Container)) { throw "工作端开发目录不存在：$workingDevRoot" }
+    $workingDevRoot = (Resolve-Path -LiteralPath $workingDevRoot).Path.TrimEnd('\')
 
-    $workingProjectPath = Read-Host '工作端项目目录（Windows 绝对路径）'
-    if ([string]::IsNullOrWhiteSpace($workingProjectPath)) { throw 'workingProjectPath 不能为空。' }
-    $workingProjectPath = [Environment]::ExpandEnvironmentVariables($workingProjectPath)
-    if (-not (Test-Path -LiteralPath $workingProjectPath)) { throw "工作端项目目录不存在：$workingProjectPath" }
-    $workingProjectPath = (Resolve-Path -LiteralPath $workingProjectPath).Path
+    $reasoningDevRoot = Read-Host '推理端开发目录（Linux 绝对路径，各项目的上级目录）'
+    if ([string]::IsNullOrWhiteSpace($reasoningDevRoot)) { throw 'reasoningDevRoot 不能为空。' }
 
     $template.reasoningHost = $reasoningHost
-    $template.workingDevRoot = Split-Path -Parent $workingProjectPath
-    $template.reasoningDevRoot = ($reasoningProjectPath.TrimEnd('/') -replace '/[^/]+$', '')
-    $template.projects = @([pscustomobject]@{
-            name          = Split-Path -Leaf $workingProjectPath
-            workingPath   = $workingProjectPath
-            reasoningPath = $reasoningProjectPath.TrimEnd('/')
-        })
+    $template.workingDevRoot = $workingDevRoot
+    $template.reasoningDevRoot = $reasoningDevRoot.TrimEnd('/')
+    $template.projects = @()
 
     $directory = Split-Path -Parent $TargetPath
     if ($directory -and -not (Test-Path -LiteralPath $directory)) {
@@ -257,6 +260,24 @@ function Enable-DebugChrome {
     return $false
 }
 
+# Start the Mutagen daemon in this (desktop) session. Global: no project session is touched.
+# Project sessions are created or resumed over SSH by the project init (pair.sh --init); the
+# daemon running here makes their connections. Returns $false when it could not start.
+function Start-MutagenDaemon {
+    $mutagen = Get-MutagenExecutable
+    if (-not $mutagen) {
+        Write-Host '警告：Mutagen 未安装（setup-host.ps1 -Install），项目同步不可用。' -ForegroundColor Yellow
+        return $false
+    }
+    $output = Invoke-WithoutInheritedStdHandles { & $mutagen daemon start 2>&1 | Out-String }
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "警告：Mutagen 守护进程未能启动：$($output.Trim())" -ForegroundColor Yellow
+        return $false
+    }
+    Write-Host 'Mutagen 守护进程已运行（项目同步由推理端的项目初始化 pair.sh --init 启动）。'
+    return $true
+}
+
 # ---------------------------------------------------------------- main
 try {
     $config = Read-LocalOffloadConfig -Path $ConfigPath -AllowMissing
@@ -270,19 +291,12 @@ try {
     Write-Host ''
     Write-Host '=== LocalOffload 桥接启动 ===' -ForegroundColor Cyan
     Write-Host "推理端主机 : $($config.reasoningHost)"
-    foreach ($project in $config.projects) {
-        Write-Host "项目       : $($project.name)  $($project.workingPath) <-> $($project.reasoningPath)"
-    }
     Write-Host ''
 
-    $sessions = @()
-    if (-not $SkipMutagen) {
-        foreach ($project in $config.projects) {
-            $sessions += Ensure-ProjectSync -Config $config -Project $project
-        }
-    }
-
     $warnings = @()
+    if (-not $SkipMutagen -and -not (Start-MutagenDaemon)) {
+        $warnings += 'Mutagen 守护进程未运行；项目同步不可用。'
+    }
     if (-not $SkipTunnel) {
         $tunnelPid = Start-ReverseTunnel -Config $config
         if ($tunnelPid -eq 0) { throw 'SSH 反向隧道未能启动。' }
@@ -316,11 +330,10 @@ try {
     if ($warnings.Count) { Write-Host '桥接已就绪，但有警告：' -ForegroundColor Yellow }
     else { Write-Host '桥接已就绪。' -ForegroundColor Green }
     foreach ($warning in $warnings) { Write-Host "警告：$warning" -ForegroundColor Yellow }
-    if ($sessions) { Write-Host "  Mutagen 会话：$($sessions -join ', ')" }
     Write-Host '  推理端首次配置所需的参数与交接消息：'
     Write-Host "    pwsh -NoProfile -File `"$(Join-Path (Get-LocalOffloadDir) 'handoff.ps1')`""
     if (-not $chromeReady) {
-        Write-Host '注意：隧道/同步已建立，但调试 Chrome 未就绪。' -ForegroundColor Yellow
+        Write-Host '注意：隧道已建立，但调试 Chrome 未就绪。' -ForegroundColor Yellow
         exit 1
     }
     # 3: up, with warnings above (start-bridge.cmd keeps its window open for them).

@@ -61,7 +61,7 @@ $WORK dev-logs [-Lines 200]    # tail working/vite.log
 $WORK sync-status              # Mutagen: exit 0 watching, 2 conflicts, 1 paused/broken
 $WORK sync-resume              # resume a paused session and flush once
 $WORK sync-flush               # push edits made here to the working side now (else Mutagen takes up to ~10 s)
-$WORK sync-create              # (re)create this project's Mutagen session; sync-pause pauses it
+$WORK sync-create              # (re)create this project's Mutagen session; sync-pause pauses it (pair.sh --init starts it)
 $WORK projects                 # the paired projects and both dev folders
 $WORK --project <name> <task>  # run in that project instead of the current folder's
 $WORK host-repair              # re-point the Chrome scheduled task (headless, takes no focus) and the desktop shortcuts (start, stop) at this checkout
@@ -83,21 +83,25 @@ same name, under each side's dev folder), with its own Mutagen session. Project 
 the paired project that contains your current directory (its git top level);
 `--project <name>` picks another.
 
-**At session start** the `session-start` hook adds one `local-offload:` line (tunnel, CDP,
-paired or not). When it says the folder is not known to be paired, or no such line arrived,
-run `~/.claude/skills/local-offload/reasoning/pair.sh --status` there before the first
-`$WORK` call for it (also whenever `$WORK` exits 4 and prints `UNPAIRED=`):
+The bridge is global: starting it on the working side touches no project and starts no
+project's sync. **Project init** does that: when this skill is invoked in a git repository
+here (the first `$WORK` work in that project this session, also whenever `$WORK` exits 4 and
+prints `UNPAIRED=`, or a flush warns that the sync is not running), run
+`~/.claude/skills/local-offload/reasoning/pair.sh --init` there. It pairs nothing by itself:
+for a paired project it resumes (or creates) the project's Mutagen session and exits 0 once
+it watches; otherwise it answers like `--status`. The `session-start` hook's
+`local-offload:` line (tunnel, CDP, paired or not) is a reminder, not a substitute.
 
 | Exit | Meaning | Do this |
 | --- | --- | --- |
-| 0 | paired | carry on |
+| 0 | paired, sync watching | carry on |
 | 10 | not paired; the working side has a non-empty folder of the same name | pair with a copy, the default: tell the user you are pairing the project with a new folder `<path>-mirror` that gets that folder's `node_modules` and `dist` (the first sync fills the rest from here; the original stays as it is, `.git` included), then `pair.sh --copy`. Ask first only when the user wants another way: pair with that folder (`pair.sh --with '<path>'`; its contents move to the backup folder `<path>.local-offload-bak-<yyyyMMdd-HHmmss>`), another folder (`pair.sh --with '<other path>'`), or none |
 | 11 | not paired; no such folder, or it is empty | tell the user you are pairing the project with the printed path, then `pair.sh --clone` |
 
 Pairing also exits 14 (`--copy` would copy more than 1 GB of `node_modules` and `dist`; nothing
 was created: tell the user the size `pair.sh` printed and ask whether to copy anyway, `pair.sh
 --copy --large-ok`, or use another way from the row for 10), 13 (the first sync found files that differ on both sides: ask which copy
-to keep), 2 (refused: show the message) or 1 (an error: show the message). When `pair.sh` prints
+to keep; `--init` gives it too when the resumed session has conflicts), 2 (refused: show the message) or 1 (an error: show the message). When `pair.sh` prints
 "moved the folder's old contents to <folder>", tell the user that backup path. After pairing, run the `npm install` it suggests.
 Details: [references/projects.md](references/projects.md).
 

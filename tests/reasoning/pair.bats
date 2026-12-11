@@ -96,6 +96,77 @@ prepare_moved() {
   [ "$status" -eq 11 ]
 }
 
+# ---------------------------------------------------------------- --init (project init)
+
+paired_lookup() {
+  answer project-lookup $'PAIRED=my-app\r\nPAIRED_REASONING=/x\r\nPAIRED_WORKING=D:\\dev\\my-app\r\nPAIRED_HAS_GIT=0\r'
+}
+
+@test "--init on a paired project resumes its session and exits 0" {
+  paired_lookup
+  cd "$PROJECT"
+  run "$PAIR" --init
+  [ "$status" -eq 0 ]
+  [ "$(tasks_called | tr '\n' ' ')" = "project-lookup sync-resume " ]
+  grep -qx -- "--project my-app sync-resume" "$WORK_LOG"
+  [[ "$output" == *"Mutagen session watching"* ]]
+}
+
+@test "--init without a session creates it: safe first, then resolved" {
+  paired_lookup
+  answer sync-resume $'SESSION=missing\r\nno session' 1
+  cd "$PROJECT"
+  run "$PAIR" --init
+  [ "$status" -eq 0 ]
+  [ "$(tasks_called | tr '\n' ' ')" = "project-lookup sync-resume sync-create sync-create " ]
+  [ "$(grep 'sync-create' "$WORK_LOG" | head -1)" = "--project my-app sync-create -SyncMode two-way-safe" ]
+}
+
+@test "--init with conflicts exits 13 and lists them" {
+  paired_lookup
+  answer sync-resume $'Conflicts:\n  .env' 2
+  cd "$PROJECT"
+  run "$PAIR" --init
+  [ "$status" -eq 13 ]
+  [[ "$output" == *".env"* ]]
+  [ "$(grep -c sync-create "$WORK_LOG")" -eq 0 ]
+}
+
+@test "--init when the resume fails otherwise exits 1 with the output" {
+  paired_lookup
+  answer sync-resume 'Status: Halted on root emptied' 1
+  cd "$PROJECT"
+  run "$PAIR" --init
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"Halted on root emptied"* ]]
+  [ "$(grep -c sync-create "$WORK_LOG")" -eq 0 ]
+}
+
+@test "--init on an unpaired project answers as --status (10 or 11) and starts no sync" {
+  lookup_not_empty
+  cd "$PROJECT"
+  run "$PAIR" --init
+  [ "$status" -eq 10 ]
+  answer project-lookup $'PAIRED=\r\nCANDIDATE=D:\\dev\\my-app\r\nEXISTS=0\r'
+  run "$PAIR" --init
+  [ "$status" -eq 11 ]
+  [ "$(grep -c 'sync-' "$WORK_LOG")" -eq 0 ]
+}
+
+@test "--status never touches the sync" {
+  paired_lookup
+  cd "$PROJECT"
+  run "$PAIR" --status
+  [ "$status" -eq 0 ]
+  [ "$(grep -c 'sync-' "$WORK_LOG")" -eq 0 ]
+}
+
+@test "--copy with --init is an error" {
+  cd "$PROJECT"
+  run "$PAIR" --init --copy
+  [ "$status" -eq 1 ]
+}
+
 # ---------------------------------------------------------------- pairing
 
 @test "--with a non-empty folder: prepare, add, safe sync, sync; prints MOVED_TO" {

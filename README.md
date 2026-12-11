@@ -79,7 +79,7 @@ git clone git@github.com:EthanYQ/local-offload.git ~/.claude/skills/local-offloa
 cd ~/.claude/skills/local-offload
 reasoning/setup-ssh-alias.sh <handoff.ps1 -Format args 输出的参数>
 reasoning/setup-claude.sh    # 全局安装 chrome-devtools-mcp（不下载浏览器）并注册到 Claude Code，安装 hook；然后重启 Claude Code
-cd <推理端项目目录> && ~/.claude/skills/local-offload/reasoning/pair.sh --status   # 配对项目，见“多个项目”
+cd <推理端项目目录> && ~/.claude/skills/local-offload/reasoning/pair.sh --init   # 项目初始化：配对、启动该项目的同步，见“多个项目”
 ~/.claude/skills/local-offload/reasoning/verify-bridge.sh   # 隧道端口 → ssh + run-task → CDP → Mutagen 往返 → 硬件 GPU
 ```
 
@@ -104,13 +104,13 @@ reasoning/probe.sh                                       # 推理端
 
 设置 `tunnelIdleHours` 后，桥接在空闲该时长后自动停止（默认关闭），判断方法与限制见 [docs/setup-working-side.md](docs/setup-working-side.md#4-启动与停止)。
 
-只有工作端能建立隧道，隧道是推理端访问工作端的唯一通道。隧道建立后，其余维护（Chrome 启动与重启、Vite 启停、Mutagen 恢复）由推理端的 Claude Code 完成；隧道断开时，它会提示用户重新运行快捷方式。这些操作都在后台执行，不打开窗口、不抢占焦点；调试 Chrome 被其他窗口遮挡时仍正常渲染。
+只有工作端能建立隧道，隧道是推理端访问工作端的唯一通道。桥接是全局环境，不涉及任何项目。隧道建立后，其余维护（Chrome 启动与重启、Vite 启停、各项目 Mutagen 会话的创建与恢复）由推理端的 Claude Code 完成；隧道断开时，它会提示用户重新运行快捷方式。这些操作都在后台执行，不打开窗口、不抢占焦点；调试 Chrome 被其他窗口遮挡时仍正常渲染。
 
 ### 多个项目
 
 每个项目由推理端和工作端各一个目录组成，每个项目有独立的 Mutagen 会话。
 
-在未配对的项目中开始任务时，Claude 根据 skill 先运行 `reasoning/pair.sh --status`，再按结果处理：
+在推理端的 git 仓库中调用 `/local-offload` 时，Claude 先做项目初始化：运行 `reasoning/pair.sh --init`。已配对的项目由它恢复（或创建）该项目的 Mutagen 会话；未配对时按结果处理：
 
 | 情况 | 处理方式 |
 | --- | --- |

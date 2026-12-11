@@ -81,7 +81,7 @@ it says the folder is not paired, pair it first (R2b), then re-run.
 
 ## R2b. Pair the project
 
-In the project folder the user works in: `$SKILL/reasoning/pair.sh --status`, then follow
+In the project folder the user works in: `$SKILL/reasoning/pair.sh --init`, then follow
 "Projects: pair before you work" in SKILL.md (ask the user when a same-named folder already
 exists on the working side; pair with `--clone` when there is none). Details:
 [projects.md](projects.md).

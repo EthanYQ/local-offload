@@ -48,6 +48,7 @@ Run it in the project folder on the reasoning side.
 
 | Command | Does |
 | --- | --- |
+| `pair.sh --init` | project init, run when the skill starts work in the project: paired → resume its Mutagen session, or create it (two-way-safe first, as below) when there is none; exit 0 once it watches, 13 conflicts, 1 error. Not paired → exactly as `--status`. Starting the bridge starts no project session |
 | `pair.sh --status` | exit 0 paired / 10 not paired, a non-empty folder of the same name exists under `workingDevRoot` (`pair.sh --copy` is the default then) / 11 not paired, no such folder or an empty one. Prints what the working-side folder holds (a git repository? uncommitted changes?). When paired and the working-side folder still has a `.git`, prints the `project-detach-git` command |
 | `pair.sh --clone` | pair with `workingDevRoot\<name>` |
 | `pair.sh --with '<path>'` | pair with that working-side folder |
@@ -124,7 +125,12 @@ working side (`work-task.sh --project <name> --cmd 'npm install'`).
 
 ## Sessions
 
-- `start-bridge.ps1` (the desktop double-click) creates or resumes every project's session.
+- The bridge is global: `start-bridge.ps1` (the desktop double-click) starts only the Mutagen
+  daemon (in the desktop session, so sessions created over SSH work), never a project's
+  session. `stop-bridge.ps1` (and the idle close) pauses every project's session.
+- `pair.sh --init` in the project folder (project init) resumes the project's session, or
+  creates it when there is none (`sync-resume` prints `SESSION=missing` then).
 - From the reasoning side: `sync-status`, `sync-resume`, `sync-flush`, `sync-pause`,
   `sync-create` (recreates; `-SyncMode two-way-safe` for a cautious resync).
-- `probe.ps1` shows one `sync:<name>` check per project.
+- `probe.ps1` shows one `sync:<name>` check per project; a paused or missing session is
+  `info` (normal until that project's next init).

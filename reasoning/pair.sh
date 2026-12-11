@@ -4,6 +4,11 @@
 # repository stays on this side; the working-side folder is a build mirror without .git.
 # See references/projects.md.
 #
+#   pair.sh --init                project init, run when the skill starts work in a project:
+#                                 paired -> start its Mutagen session (resume it, or create
+#                                 it when missing) and exit 0 once it watches; not paired ->
+#                                 exactly as --status (exit 10 or 11). The bridge itself
+#                                 starts no project session.
 #   pair.sh --status              exit 0 paired; 10 a non-empty folder of the same name exists
 #                                 under the working side's dev folder (pair.sh --copy, the
 #                                 default, leaves it alone; --with moves it aside); 11 there is
@@ -33,7 +38,7 @@ load_env
 require_env WORK_ALIAS WORK_PWSH WORK_RUN_TASK
 WORK="${LOCAL_OFFLOAD_WORK_TASK:-$HERE/work-task.sh}"  # tests point this at a fake
 
-usage() { sed -n '2,28s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"; }
+usage() { sed -n '2,33s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"; }
 # --copy stops above this size (node_modules and dist together) unless --large-ok.
 COPY_LIMIT_BYTES=$((1024 * 1024 * 1024))
 MODE="" WITH="" NAME="" COPY=0 COPY_FROM="" LARGE_OK=0
@@ -41,6 +46,7 @@ RERUN="pair.sh$(printf ' %q' "$@") --large-ok"  # the hint after exit 14
 while (($#)); do
   case "$1" in
     --status) MODE=status; shift ;;
+    --init) MODE=init; shift ;;
     --clone) MODE=clone; shift ;;
     --with) (($# >= 2)) || die "--with takes a working-side path."; MODE=with WITH="$2"; shift 2 ;;
     --copy) COPY=1; shift ;;
@@ -55,7 +61,7 @@ while (($#)); do
   esac
 done
 if ((COPY)); then
-  [[ "$MODE" != status && "$MODE" != clone ]] || die "--copy pairs with a new folder: use it without --status or --clone."
+  [[ "$MODE" != status && "$MODE" != init && "$MODE" != clone ]] || die "--copy pairs with a new folder: use it without --status, --init or --clone."
   MODE=copy
 fi
 ((LARGE_OK == 0 || COPY)) || die "--large-ok goes with --copy or --copy-from."
@@ -145,6 +151,53 @@ human_size() {
   awk -v b="${1:-0}" 'BEGIN { if (b >= 1073741824) printf "%.1f GB", b / 1073741824; else printf "%d MB", b / 1048576 }'
 }
 
+# Create the project's Mutagen session: the first sync in two-way-safe mode (a file that
+# differs on both sides is reported instead of being overwritten by the working side's copy),
+# then the mode every project runs in. Exits 13 on conflicts, 1 on failure.
+start_sync() {
+  local out code
+  info "creating the Mutagen session (two-way-safe for the first sync) ..."
+  set +e; out="$("$WORK" --project "$NAME" sync-create -SyncMode two-way-safe 2>&1 | tr -d '\r')"; code=$?; set -e
+  if ((code == 2)); then
+    report_conflicts "$out"
+  elif ((code != 0)); then
+    printf '%s\n' "$out" | tail -20
+    die "the Mutagen session did not reach 'watching'. Retry: work-task.sh --project $NAME sync-create -SyncMode two-way-safe"
+  fi
+  set +e; out="$("$WORK" --project "$NAME" sync-create 2>&1 | tr -d '\r')"; code=$?; set -e
+  ((code == 0)) || { printf '%s\n' "$out" | tail -20; die "could not switch the session to two-way-resolved. Retry: work-task.sh --project $NAME sync-create"; }
+  ok "Mutagen session watching (two-way-resolved: the working side wins later conflicts)"
+}
+
+# Print the conflicts in a sync-* output and exit 13.
+report_conflicts() {
+  printf '%s\n' "$1" | sed -n '/Conflicts:/,$p'
+  err "the sync found files that differ on both sides (listed above). Nothing was overwritten."
+  err "(alpha) is the working side's copy, (beta) this side's. Ask the user which to keep, delete"
+  err "the other (Mutagen then copies the kept one over), then: work-task.sh --project $NAME sync-create"
+  exit 13
+}
+
+# Project init of a paired project: resume its session (stop-bridge pauses every session),
+# or create it when there is none. Starting the bridge starts no project session.
+init_sync() {
+  local out code
+  NAME="$1"
+  set +e; out="$("$WORK" --project "$NAME" sync-resume 2>&1 | tr -d '\r')"; code=$?; set -e
+  if ((code == 0)); then
+    ok "Mutagen session watching"
+    return 0
+  fi
+  ((code != 2)) || report_conflicts "$out"
+  if grep -qx 'SESSION=missing' <<<"$out"; then
+    info "project $NAME has no Mutagen session yet"
+    start_sync
+    return 0
+  fi
+  printf '%s\n' "$out" | tail -20
+  die "could not start the Mutagen session of project $NAME. Check: work-task.sh --project $NAME sync-status"
+}
+
 # ---------------------------------------------------------------- pairing
 pair_with() {
   local target="$1" source="${2:-}" w64 code out deps_copied=0
@@ -201,27 +254,10 @@ pair_with() {
   ok "registered project $NAME: $DIR <-> $target"
   refresh_paired_cache
 
-  # 3. First sync in two-way-safe mode: a file that differs on both sides is reported
-  # instead of being overwritten by the working side's copy.
-  info "creating the Mutagen session (two-way-safe for the first sync) ..."
-  set +e; out="$("$WORK" --project "$NAME" sync-create -SyncMode two-way-safe 2>&1 | tr -d '\r')"; code=$?; set -e
-  if ((code == 2)); then
-    printf '%s\n' "$out" | sed -n '/Conflicts:/,$p'
-    err "the first sync found files that differ on both sides (listed above). Nothing was overwritten."
-    err "(alpha) is the working side's copy, (beta) this side's. Ask the user which to keep, delete"
-    err "the other (Mutagen then copies the kept one over), then: work-task.sh --project $NAME sync-create"
-    exit 13
-  elif ((code != 0)); then
-    printf '%s\n' "$out" | tail -20
-    die "the Mutagen session did not reach 'watching'. Retry: work-task.sh --project $NAME sync-create -SyncMode two-way-safe"
-  fi
+  # 3. The first sync.
+  start_sync
 
-  # 4. The mode every project runs in.
-  set +e; out="$("$WORK" --project "$NAME" sync-create 2>&1 | tr -d '\r')"; code=$?; set -e
-  ((code == 0)) || { printf '%s\n' "$out" | tail -20; die "could not switch the session to two-way-resolved. Retry: work-task.sh --project $NAME sync-create"; }
-  ok "Mutagen session watching (two-way-resolved: the working side wins later conflicts)"
-
-  # 5. Dependencies.
+  # 4. Dependencies.
   if ((deps_copied)); then
     info "node_modules came with the copy. If a build cannot find a package (links from pnpm or"
     info "workspaces still point into $source), run: $WORK --project $NAME --cmd 'npm install'"
@@ -254,12 +290,16 @@ if [[ -n "${KV[PAIRED]:-}" ]]; then
   if [[ "${KV[PAIRED_HAS_GIT]:-}" == 1 ]]; then
     warn "the working-side folder still has its own .git: $WORK --project ${KV[PAIRED]:-} project-detach-git"
   fi
-  [[ "$MODE" == status ]] || info "nothing to do"
+  if [[ "$MODE" == init ]]; then
+    init_sync "${KV[PAIRED]:-}"
+  elif [[ "$MODE" != status ]]; then
+    info "nothing to do"
+  fi
   exit 0
 fi
 TARGET="${KV[CANDIDATE]:-}"
 
-if [[ "$MODE" == status ]]; then
+if [[ "$MODE" == status || "$MODE" == init ]]; then
   refresh_paired_cache
   info "reasoning side: $DIR"
   if [[ -z "$TARGET" ]]; then

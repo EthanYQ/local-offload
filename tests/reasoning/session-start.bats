@@ -67,7 +67,7 @@ context() { jq -r '.hookSpecificOutput.additionalContext' <<<"$output"; }
   printf '%s\t%s\n' "$PROJECT" my-app >>"$CACHE"
   run --separate-stderr session "$PROJECT"
   [ "$status" -eq 0 ]
-  [ "$(context)" = "local-offload: tunnel up, CDP up; this folder is paired (project my-app)." ]
+  [ "$(context)" = "local-offload: tunnel up, CDP up; this folder is paired (project my-app) — run pair.sh --init (starts its sync) before the first \$WORK call." ]
 }
 
 @test "a subfolder of a paired project counts as paired; a bare path line works" {
@@ -76,16 +76,16 @@ context() { jq -r '.hookSpecificOutput.additionalContext' <<<"$output"; }
   printf '%s\n' "$PROJECT" >"$CACHE"
   run --separate-stderr session "$PROJECT/src"
   [ "$status" -eq 0 ]
-  [ "$(context)" = "local-offload: tunnel up, CDP down; this folder is paired (project my-app)." ]
+  [[ "$(context)" == "local-offload: tunnel up, CDP down; this folder is paired (project my-app)"*"pair.sh --init"* ]]
 }
 
-@test "tunnel up, folder not in the cache: the line says to run pair.sh --status" {
+@test "tunnel up, folder not in the cache: the line says to run pair.sh --init" {
   write_env "$(listen)" "$(listen)" "REASONING_DEV_ROOT=$DEV_ROOT"
   mkdir -p "$(dirname "$CACHE")"
   printf '%s\n' "$PROJECT-two" >"$CACHE"
   run --separate-stderr session "$PROJECT"
   [ "$status" -eq 0 ]
-  [[ "$(context)" == *"this folder is not known to be paired"*"pair.sh --status"* ]]
+  [[ "$(context)" == *"this folder is not known to be paired"*"pair.sh --init"* ]]
 }
 
 @test "no cache file: the folder is not known to be paired" {

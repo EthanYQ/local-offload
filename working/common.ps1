@@ -249,14 +249,8 @@ function Assert-BridgeConfig {
     if ([string]::IsNullOrWhiteSpace($Config.reasoningHost)) {
         throw "配置缺少字段：reasoningHost（$($Config.configPath)）"
     }
-    if ($Config.projects.Count -eq 0) {
-        Write-Host "配置里还没有项目（只建隧道，不同步）。在推理端的项目目录里运行 reasoning/pair.sh 配对。" -ForegroundColor Yellow
-    }
-    foreach ($project in $Config.projects) {
-        if (-not (Test-Path -LiteralPath $project.workingPath)) {
-            throw "工作端项目目录不存在：$($project.workingPath)（项目 $($project.name)）"
-        }
-    }
+    # Projects are not checked: the bridge is global, and a project's folders matter only to
+    # its own init (reasoning/pair.sh --init) and tasks.
 }
 
 function Get-TaskDefinition {
@@ -1053,8 +1047,9 @@ function Get-MutagenSessionName {
     return 'local-offload-' + $hash.Substring(0, 8)
 }
 
-# Create or resume the Mutagen session of one project and wait until it watches. Works from
-# the SSH session too: the daemon (started in the desktop session) makes the connection.
+# Create or resume the Mutagen session of one project and wait until it watches. Called by the
+# project init (sync-create over SSH), never by start-bridge: the daemon, which start-bridge
+# starts in the desktop session, makes the connection.
 # -SyncMode two-way-safe reports conflicts instead of resolving them (first pairing).
 function Ensure-ProjectSync {
     param([Parameter(Mandatory)]$Config, [Parameter(Mandatory)]$Project, [string]$SyncMode = 'two-way-resolved',

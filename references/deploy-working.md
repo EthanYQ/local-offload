@@ -172,8 +172,9 @@ pwsh -NoProfile -File "$SKILL/working/run-task.ps1" -Task chrome-start
 pwsh -NoProfile -File "$SKILL/working/run-task.ps1" -Task chrome-gpu
 ```
 
-`start-bridge` creates or resumes one Mutagen session per configured project (none yet is
-fine: projects are paired later) and starts the reverse tunnel; it is safe to re-run. Day to
+`start-bridge` is global and touches no project: it starts the Mutagen daemon and the
+reverse tunnel; it is safe to re-run. Each project's Mutagen session is started by the
+project init on the reasoning side (`pair.sh --init` in the project folder). Day to
 day the reasoning side starts the debug Chrome on demand; here `chrome-start` starts it so
 that `chrome-gpu` can check the GPU now. `chrome-gpu` must print `GPU : hardware`
 (exit 0); exit 2 means SwiftShader: the user must be at an unlocked desktop session.

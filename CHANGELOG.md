@@ -7,6 +7,18 @@ side** is the host where Claude Code runs (Linux).
 Entries from v1.0.0 on are headed by the release tag: `## vX.Y.Z — <date>`. A protocol change
 (`PROTOCOL`) raises the minor version while at 1.x and is named in its entry.
 
+## Unreleased
+
+### Changed
+
+- The bridge is global and no longer touches projects. `start-bridge.ps1` starts the tunnels, the idle watchdog and the Mutagen daemon (in the desktop session), but creates and resumes no project's Mutagen session, and a missing project folder no longer stops it. Its first-run prompt asks for the two dev folders instead of a project.
+- Project init moves to the reasoning side: `pair.sh --init`, run when the skill starts work in a git repository there. For a paired project it resumes the project's Mutagen session, or creates it when there is none (two-way-safe first, as in pairing), and exits 0 once it watches (13 on conflicts). For an unpaired one it answers like `--status` (10 or 11). SKILL.md, the session-start hook line and the docs point to it instead of `--status`.
+- `sync-resume` prints `SESSION=missing` when the project has no session. A failed flush before a task now says to run `pair.sh --init`.
+- `probe.ps1` reports a paused or missing project session as `info`, not `fail`: it is normal until that project's next init. `verify-bridge.sh` stops at the sync step with that hint when the session is not watching.
+- `stop-bridge.ps1` (and the idle close) still pauses every project's session; the next `pair.sh --init` in a project resumes it.
+
+Upgrade: update both sides (`pair.sh --init` needs the working side's `SESSION=missing`), then double-click the start shortcut once. Sessions already running stay as they are.
+
 ## v1.1.0 — 2026-12-10
 
 Protocol 4: `run-task.ps1` has the new parameters `-TimeoutSec` and `-WatchCaller` and the exit code 124; `project-prepare` has `-CopyFromB64` and `-CopyLimitBytes` and the exit code 3.

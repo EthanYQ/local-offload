@@ -184,13 +184,15 @@ if ($mutagen -and $config -and $config.projects.Count) {
         $session = Get-MutagenSessionName -WorkingProjectPath $project.workingPath
         $listing = (& $mutagen sync list $session 2>&1 | Out-String)
         if ($LASTEXITCODE -ne 0) {
-            Add-Result $id 'fail' "no Mutagen session $session" "run-task.ps1 -Task sync-create -Project $($project.name)  (or double-click start-bridge.cmd)"
+            # Normal until the project's first init: the bridge creates no project session.
+            Add-Result $id 'info' "no Mutagen session $session yet" "reasoning side, in the project folder: pair.sh --init"
             continue
         }
         $status = ([regex]::Match($listing, '(?m)^\s*Status:\s*(.+)$')).Groups[1].Value.Trim()
         $conflicts = $listing -match '(?m)^\s*Conflicts:'
         if ($status -match 'Watching' -and -not $conflicts) { Add-Result $id 'ok' "$session $status" }
         elseif ($conflicts) { Add-Result $id 'fail' "$session has conflicts" "mutagen sync list $session  (resolve, then mutagen sync flush $session)" }
+        elseif ($status -match 'Paused') { Add-Result $id 'info' "$session paused (resumed by the project init)" "reasoning side, in the project folder: pair.sh --init" }
         else { Add-Result $id 'fail' "$session status: $status" "run-task.ps1 -Task sync-resume -Project $($project.name)" }
     }
 } else {

@@ -7,7 +7,7 @@ side** is the host where Claude Code runs (Linux).
 Entries from v1.0.0 on are headed by the release tag: `## vX.Y.Z — <date>`. A protocol change
 (`PROTOCOL`) raises the minor version while at 1.x and is named in its entry.
 
-## v1.3.0 — unreleased
+## v1.3.0 — 2026-12-13
 
 Protocol 5: `run-task.ps1` has the new tasks `bridge-restart` (with `-IfStale`) and `bridge-restart-status`.
 

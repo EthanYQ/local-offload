@@ -1,6 +1,6 @@
 # local-offload
 
-[English](README.en.md) | 简体中文
+简体中文 | [English](README.en.md)
 
 让运行在小内存 Linux 服务器上的 Claude Code（**推理端**）使用 Windows 工作站（**工作端**）的 GPU 与内存：Vite、`tsc` 和构建在工作端执行，页面与 WebGL 在工作端的 GPU Chrome 中验证，推理端只负责推理和编辑代码。工作端仅支持 Windows。
 

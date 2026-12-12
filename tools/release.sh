@@ -81,7 +81,6 @@ ok "tagged and pushed $version"
 # ---------------------------------------------------------------- 4. update both installs
 out="$("$INSTALLED/reasoning/self-update.sh")" || true
 printf '%s\n' "$out"
-value_of() { sed -n "s/^$1=//p" <<<"$out" | tail -n 1; }
-[[ "$(value_of REASONING_TO)" == "$version" && "$(value_of WORKING_TO)" == "$version" ]] ||
+[[ "$(value_of REASONING_TO "$out")" == "$version" && "$(value_of WORKING_TO "$out")" == "$version" ]] ||
   die "the installs did not both reach $version: read the results above"
 ok "both installs at $version"

@@ -58,6 +58,12 @@ Describe 'Get-BridgeCodeState' {
         Get-BridgeCodeState | Should -Be 'stale'
     }
 
+    It 'is stale when an untracked main tunnel runs (given the config)' {
+        Mock Find-UntrackedBridgeProcess { [pscustomobject]@{ Id = 77 } } -ParameterFilter { $Kind -eq 'main' }
+        Get-BridgeCodeState -Config ([pscustomobject]@{ reasoningHost = 'h' }) | Should -Be 'stale'
+        Get-BridgeCodeState | Should -Be 'down'
+    }
+
     It 'is stale when bridge.json belongs to another tunnel' {
         Mock Get-TrackedProcess { [pscustomobject]@{ Id = 4242 } }
         Write-StateJson -Name 'bridge.json' -Value ([pscustomobject]@{ pid = 1; codeHash = (Get-BridgeCodeHash) }) | Out-Null
@@ -74,5 +80,23 @@ Describe 'rescueReversePort' {
     It 'can be set' {
         $config = Read-LocalOffloadConfig -Path (New-TestConfig -Extra @{ rescueReversePort = 2999 })
         $config.rescueReversePort | Should -Be 2999
+        Get-RescueReversePort -Config $config | Should -Be 2999
+    }
+
+    It 'the default steps past ports an extension forwards, which keep working' {
+        $extensions = Join-Path $TestDrive 'rescue-ext'
+        New-Item -ItemType Directory -Path (Join-Path $extensions 'tool') -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $extensions 'tool\extension.json') -Value '{ "schema": 1, "forwards": [ { "port": 2322 }, { "port": 2323 } ] }'
+        $config = Read-LocalOffloadConfig -Path (New-TestConfig -Extra @{ sshReversePort = 2222; extensionsPath = $extensions })
+        @(Get-Extensions -Config $config)[0].error | Should -BeNullOrEmpty
+        Get-RescueReversePort -Config $config | Should -Be 2324
+    }
+
+    It 'a configured rescue port is reserved against extensions' {
+        $extensions = Join-Path $TestDrive 'rescue-ext2'
+        New-Item -ItemType Directory -Path (Join-Path $extensions 'tool') -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $extensions 'tool\extension.json') -Value '{ "schema": 1, "forwards": [ { "port": 2500 } ] }'
+        $config = Read-LocalOffloadConfig -Path (New-TestConfig -Extra @{ rescueReversePort = 2500; extensionsPath = $extensions })
+        @(Get-Extensions -Config $config)[0].error | Should -Match 'rescue tunnel'
     }
 }

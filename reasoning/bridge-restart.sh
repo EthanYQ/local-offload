@@ -48,7 +48,6 @@ while (($#)); do
 done
 
 # The value of KEY= in the text $2 (last match).
-value_of() { sed -n "s/^$1=//p" <<<"$2" | tr -d '\r' | tail -n 1; }
 
 # One call to the working side, bounded: a dead tunnel must not hang this script.
 # $1: the port to reach it on (empty: the alias's, the main tunnel).

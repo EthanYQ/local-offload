@@ -10,7 +10,8 @@
 # code changed, through a rescue tunnel); probe.sh. Everything after the first step runs the
 # freshly updated scripts. A step runs only when the ones before it succeeded, so the two
 # sides never drift further apart.
-# --only updates that side's checkout and does nothing else.
+# --only updates that side's checkout and does nothing else. Before the bridge is set up
+# (no reasoning.env) only this side is updated, with exit 0.
 #
 # Results:
 #   REASONING= / WORKING=  updated | dirty | failed | unreachable | skipped
@@ -73,7 +74,6 @@ working_rev() {
   out="$(timeout 60 "$HERE/work-task.sh" __version__ 2>/dev/null)" || true
   sed -n 's/^REV=//p' <<<"$out" | tr -d '\r' | tail -n 1 | grep . || echo unknown
 }
-value_of() { sed -n "s/^$1=//p" <<<"$2" | tr -d '\r' | tail -n 1; }
 
 if [[ -z "$only" && -z "$phase" ]]; then
   # The reasoning side first, in its own process: its update replaces these scripts. The
@@ -95,6 +95,15 @@ if [[ -z "$only" && -z "$phase" ]]; then
 fi
 
 if [[ "$phase" == rest ]]; then
+  # Not set up yet (the first install, before setup-ssh-alias.sh): only this side exists.
+  if [[ ! -f "$LOCAL_OFFLOAD_ENV" && ! -f "$LOCAL_OFFLOAD_LEGACY_ENV" ]]; then
+    echo "REASONING=updated"
+    echo "REASONING_FROM=$reasoning_from"
+    echo "REASONING_TO=$(rev_of)"
+    printf '%s\n' WORKING=skipped CLAUDE_RESTART=skipped BRIDGE=skipped PROBE=skipped
+    info "No $LOCAL_OFFLOAD_ENV yet: only this side was updated (set up the bridge first)."
+    exit 0
+  fi
   working_from="$(working_rev)"
   w=0; "$HERE/self-update.sh" --only working --channel "$channel" || w=$?
   working_to="$([[ $w == 0 ]] && working_rev || echo "$working_from")"

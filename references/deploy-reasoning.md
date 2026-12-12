@@ -41,7 +41,7 @@ Run the probe and pick the path:
   Then stop.
 - **`protocol` warns or fails:** both sides must run the same protocol number (the `PROTOCOL`
   file); commits may differ. `$WORK self-update` if the working side is lower or does not
-  know the check; `$SKILL/reasoning/self-update.sh` if this side is lower.
+  know the check; `$SKILL/reasoning/self-update.sh --only reasoning` if this side is lower.
 
 ## R1. Configure
 

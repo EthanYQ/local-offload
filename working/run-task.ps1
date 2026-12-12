@@ -637,7 +637,7 @@ function Invoke-HostRepair {
 # ends with the main tunnel.
 function Invoke-BridgeRestart {
     $config = Get-RequiredConfig
-    $code = Get-BridgeCodeState
+    $code = Get-BridgeCodeState -Config $config
     Write-Host "BRIDGE_CODE=$code"
     if ($IfStale -and $code -ne 'stale') {
         Write-Host 'BRIDGE_RESTART=not-needed'
@@ -673,7 +673,7 @@ function Invoke-BridgeRestart {
         return 1
     }
     Write-Host 'BRIDGE_RESTART=started'
-    Write-Host "RESCUE_PORT=$($config.rescueReversePort)"
+    Write-Host "RESCUE_PORT=$(Get-RescueReversePort -Config $config)"
     return 0
 }
 
@@ -688,7 +688,8 @@ function Show-BridgeRestartStatus {
             if ($property) { Write-Host "$($pair[1])=$($property.Value)" }
         }
     }
-    Write-Host "BRIDGE_CODE=$(Get-BridgeCodeState)"
+    $config = try { Get-RequiredConfig } catch { $null }
+    Write-Host "BRIDGE_CODE=$(Get-BridgeCodeState -Config $config)"
     Show-LogTail -Path (Join-Path (Get-StateDirectory) 'bridge-restart.log') -Lines $Lines
     return 0
 }

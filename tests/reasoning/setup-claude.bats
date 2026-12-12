@@ -224,3 +224,14 @@ seed_mcp_entry() {
   [ "$status" -eq 0 ]
   [ ! -e "$HOME/.bashrc" ]
 }
+
+@test "a plain re-run keeps the last run's choices" {
+  run "$SETUP" --no-shell-wrapper --name browser
+  [ "$status" -eq 0 ]
+  run "$SETUP"
+  [ "$status" -eq 0 ]
+  [ ! -e "$HOME/.bashrc" ]
+  [[ "$output" == *"'browser'"* ]]
+  run "$SETUP" --shell-wrapper
+  grep -q 'claude-relaunch.bash' "$HOME/.bashrc"
+}

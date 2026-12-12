@@ -14,10 +14,10 @@ Protocol 5: `run-task.ps1` has the new tasks `bridge-restart` (with `-IfStale`) 
 ### Added
 
 - One-step update: `reasoning/self-update.sh` updates both sides. After this side's checkout it runs the updated scripts for the rest: the working side's checkout, `setup-claude.sh`, a bridge restart when the bridge's code changed, and `probe.sh`. It ends with `KEY=value` results (`REASONING=`, `WORKING=`, `*_FROM=`/`*_TO=` versions, `CLAUDE_RESTART=`, `BRIDGE=`, `PROBE=`). `--only reasoning|working` updates one checkout and does nothing else. SKILL.md tells Claude to run it when the user asks to update.
-- Bridge restart without the user: `reasoning/bridge-restart.sh` (`--if-stale`, `--via <port>`). The working side restarts in its desktop session through the scheduled task `LocalOffload-BridgeRestart` (`working/bridge-restart.ps1`). A rescue tunnel (SSH only, on `rescueReversePort`, default `sshReversePort` + 100) opens first and closes by itself after 10 minutes. The reasoning side follows the restart through it and, after a failure, reads the log and repairs through it. Project sync and the debug Chrome keep running; no window appears.
+- Bridge restart without the user: `reasoning/bridge-restart.sh` (`--if-stale`, `--via <port>`). The working side restarts in its desktop session through the scheduled task `LocalOffload-BridgeRestart` (`working/bridge-restart.ps1`). The restart succeeds only when the bridge then runs the new code (an old tunnel that could not be stopped counts as failed). A rescue tunnel (SSH only, on `rescueReversePort`, default `sshReversePort` + 100 or the next port no extension uses) opens first and closes by itself after 10 minutes. The reasoning side follows the restart through it and, after a failure, reads the log and repairs through it. Project sync and the debug Chrome keep running; no window appears.
 - `start-bridge.ps1` records the code the bridge runs (`working/.state/bridge.json`), so a restart happens only when that code changed. `-Headless` starts the tunnel with no window of any kind.
 - `stop-bridge.ps1 -KeepSync` leaves the projects' Mutagen sessions running.
-- Claude Code restarts itself in place when the hooks or the browser MCP changed: `setup-claude.sh` adds a `claude` shell wrapper to `~/.bashrc` (`--no-shell-wrapper` skips it; `--remove` removes it), and `reasoning/relaunch-claude.sh "<prompt>"` ends Claude Code, which then resumes the same conversation in the same terminal with that prompt. `setup-claude.sh` ends with `CLAUDE_RESTART=needed|not-needed`.
+- Claude Code restarts itself in place when the hooks or the browser MCP changed: `setup-claude.sh` adds a `claude` shell wrapper to `~/.bashrc` (`--no-shell-wrapper` skips it; `--remove` removes it), and `reasoning/relaunch-claude.sh "<prompt>"` ends Claude Code, which then resumes the same conversation in the same terminal with that prompt and with the options it was first started with. The wrapper replaces an existing `alias claude`. `setup-claude.sh` ends with `CLAUDE_RESTART=needed|not-needed` and remembers `--name`, `--scope` and the wrapper choice for later runs.
 - The session-start line names a newer release of the installed skill. The hook fetches the tags in the background at most once a day (`LOCAL_OFFLOAD_UPDATE_CHECK=0` turns this off).
 - For maintainers: `tools/release.sh vX.Y.Z [--dry-run]` (checks, all tests including Pester on the working side, tag, push, update of both installs) and `tools/test-working.sh` (the full Pester suite on the working side from a throwaway copy).
 
@@ -25,6 +25,7 @@ Protocol 5: `run-task.ps1` has the new tasks `bridge-restart` (with `-IfStale`) 
 
 - `host-repair` also registers `LocalOffload-BridgeRestart`.
 - `reasoning/work-task.sh` reaches the working side on another port with `LOCAL_OFFLOAD_SSH_PORT` (the rescue tunnel).
+- The working side's hints for updating the reasoning side say `self-update.sh --only reasoning`. Before the bridge is set up, `self-update.sh` updates only the reasoning side.
 
 ### Upgrade
 

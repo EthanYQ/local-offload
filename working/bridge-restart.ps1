@@ -48,11 +48,12 @@ function Test-ReasoningListener {
 
 # Starts the rescue tunnel: ssh -R <rescueReversePort>:127.0.0.1:22 that ends by itself after
 # $Seconds (its remote command is a sleep named local-offload-rescue, which the reasoning
-# side ends early once the main tunnel is back). Detached through WMI, like the watchdog.
+# side ends early once the main tunnel is back; bash names it, as the login shell may not
+# know exec -a). Detached through WMI, like the watchdog.
 # Returns its PID once the reasoning side listens on the port, 0 otherwise.
 function Start-RescueTunnel {
     param([Parameter(Mandatory)]$Config, [Parameter(Mandatory)][int]$Seconds)
-    $port = [int]$Config.rescueReversePort
+    $port = Get-RescueReversePort -Config $Config
     $previous = Get-TrackedProcess -State (Read-StateJson -Name 'rescue-tunnel.json')
     if ($previous) {
         Write-Host "停止上一次的救援隧道（PID $($previous.Id)）。"
@@ -64,7 +65,7 @@ function Start-RescueTunnel {
     $ssh = (Get-Command ssh -ErrorAction Stop).Source
     $quote = { param([string]$Text) "'$($Text.Replace("'", "''"))'" }
     $arguments = @('-n', '-o', 'ExitOnForwardFailure=yes', '-o', 'ServerAliveInterval=30', '-o', 'ServerAliveCountMax=3',
-        '-R', "127.0.0.1:${port}:127.0.0.1:22", $Config.reasoningHost, "exec -a local-offload-rescue sleep $Seconds")
+        '-R', "127.0.0.1:${port}:127.0.0.1:22", $Config.reasoningHost, "exec bash -c 'exec -a local-offload-rescue sleep $Seconds'")
     $command = "& $(& $quote $ssh) $(($arguments | ForEach-Object { & $quote $_ }) -join ' ')"
     $logPath = Join-Path (Get-StateDirectory) 'rescue-tunnel.log'
     Write-Host "建立救援隧道：推理端 127.0.0.1:$port → 工作端 22，$Seconds 秒后自动关闭。"
@@ -130,10 +131,15 @@ try {
             Start-Sleep -Seconds 5
         }
     }
-    $ok = $startExit -in 0, 3
-    Set-RestartState -Status done -Extra @{ ok = $ok; stopExit = $stopExit; startExit = $startExit; rescuePid = $rescuePid; rescuePort = [int]$config.rescueReversePort }
+    # Started is not enough: when stop-bridge could not end the old tunnel (an elevated one,
+    # say), start-bridge keeps it and exits 0. Only a bridge on this checkout's code counts.
+    $codeState = Get-BridgeCodeState -Config $config
+    $ok = ($startExit -in 0, 3) -and $codeState -eq 'current'
+    Set-RestartState -Status done -Extra @{ ok = $ok; stopExit = $stopExit; startExit = $startExit; code = $codeState; rescuePid = $rescuePid; rescuePort = (Get-RescueReversePort -Config $config) }
     Write-Host ''
-    if ($ok) { Write-Host '桥接已重启。' -ForegroundColor Green } else { Write-Host "桥接重启失败（start-bridge.ps1 退出 $startExit）。" -ForegroundColor Red }
+    if ($ok) { Write-Host '桥接已重启。' -ForegroundColor Green }
+    elseif ($startExit -in 0, 3) { Write-Host "桥接仍在运行旧代码（stop-bridge.ps1 退出 $stopExit，代码状态 $codeState）：旧隧道没能停掉。" -ForegroundColor Red }
+    else { Write-Host "桥接重启失败（start-bridge.ps1 退出 $startExit）。" -ForegroundColor Red }
     exit $(if ($ok) { 0 } else { 1 })
 } catch {
     Write-Host "错误：$($_.Exception.Message)" -ForegroundColor Red

@@ -11,6 +11,9 @@ setup() {
   export GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@example.invalid
   export GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@example.invalid
   export GIT_CONFIG_NOSYSTEM=1
+  # The bridge is set up (its contents do not matter to the fakes).
+  export LOCAL_OFFLOAD_ENV="$BATS_TEST_TMPDIR/reasoning.env"
+  : >"$LOCAL_OFFLOAD_ENV"
   ORIGIN="$BATS_TEST_TMPDIR/origin.git"
   SRC="$BATS_TEST_TMPDIR/src"
   INSTALL="$BATS_TEST_TMPDIR/install"
@@ -267,4 +270,12 @@ steps() { grep -v __version__ "$FAKE_LOG"; }
   FAKE_PROBE_EXIT=1 both
   [ "$status" -eq 1 ]
   [[ "$output" == *PROBE=fail ]]
+}
+
+@test "before the bridge is set up only the reasoning side is updated, with exit 0" {
+  rm -f "$LOCAL_OFFLOAD_ENV"
+  both
+  [ "$status" -eq 0 ]
+  [[ "$output" == *REASONING=updated* && "$output" == *WORKING=skipped* && "$output" == *PROBE=skipped* ]]
+  [ ! -e "$FAKE_LOG" ]
 }

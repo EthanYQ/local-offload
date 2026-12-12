@@ -275,7 +275,7 @@ echo __LOCAL_OFFLOAD_END__
         $skillRev = & $releaseLabel (& $get 'skill')
         $localRev = (& git -C $repo describe --tags --always --match 'v[0-9]*' 2>$null)
         $localRev = if ($localRev) { & $releaseLabel $localRev } else { 'unknown' }
-        if (-not $skillRev) { Add-Result 'reasoning-skill' 'fail' 'not installed at ~/.claude/skills/local-offload' "ssh <reasoningHost> `"git clone $((& git -C $repo remote get-url origin 2>$null)) ~/.claude/skills/local-offload && ~/.claude/skills/local-offload/reasoning/self-update.sh`"" }
+        if (-not $skillRev) { Add-Result 'reasoning-skill' 'fail' 'not installed at ~/.claude/skills/local-offload' "ssh <reasoningHost> `"git clone $((& git -C $repo remote get-url origin 2>$null)) ~/.claude/skills/local-offload && ~/.claude/skills/local-offload/reasoning/self-update.sh --only reasoning`"" }
         else {
             Add-Result 'reasoning-skill' 'ok' "installed at $skillRev"
             # The sides must speak the same protocol (the PROTOCOL file); commits may differ.
@@ -286,7 +286,7 @@ echo __LOCAL_OFFLOAD_END__
             if (-not ($localProtocol -match '^\d+$')) { $localProtocol = '0' }
             $detail = "reasoning side $reasoningProtocol ($skillRev), working side $localProtocol ($localRev)"
             if ([int]$reasoningProtocol -eq [int]$localProtocol) { Add-Result 'protocol' 'ok' "$localProtocol; reasoning side at $skillRev, working side at $localRev" }
-            elseif ([int]$reasoningProtocol -lt [int]$localProtocol) { Add-Result 'protocol' 'fail' $detail 'on the reasoning side: ~/.claude/skills/local-offload/reasoning/self-update.sh (an install without it: git -C ~/.claude/skills/local-offload pull --ff-only)' }
+            elseif ([int]$reasoningProtocol -lt [int]$localProtocol) { Add-Result 'protocol' 'fail' $detail 'on the reasoning side: ~/.claude/skills/local-offload/reasoning/self-update.sh --only reasoning (an install without it: git -C ~/.claude/skills/local-offload pull --ff-only)' }
             else { Add-Result 'protocol' 'fail' $detail 'update the working-side checkout: run-task.ps1 -Task self-update' }
         }
 

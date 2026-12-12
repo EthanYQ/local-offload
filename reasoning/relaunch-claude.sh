@@ -8,8 +8,10 @@
 # ~/.bashrc by setup-claude.sh): it sets LOCAL_OFFLOAD_RELAUNCH_FILE. Writes the session ID
 # and the prompt there, then ends Claude Code (SIGTERM) after --delay seconds (default 5),
 # when the turn is over; the wrapper starts `claude --resume <session> "<prompt>"`.
-# Exit: 0 scheduled; 3 no wrapper (Claude Code was not started through it: ask the user to
-# restart Claude Code); 1 another error.
+# The process to end is CLAUDE_PID, else the nearest claude process among the parents.
+# Exit: 0 scheduled; 3 cannot restart by itself (no wrapper: Claude Code was not started
+# through it; or no session ID or claude process found): ask the user to restart Claude
+# Code; 1 another error.
 set -euo pipefail
 source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/common.sh"
 
@@ -34,11 +36,21 @@ if [[ -z "$file" ]]; then
   err "Install it with reasoning/setup-claude.sh, then the user restarts Claude Code once."
   exit 3
 fi
+is_claude() { [[ "$1" =~ ^[0-9]+$ && "$(ps -o comm= -p "$1" 2>/dev/null)" == claude ]]; }
+manual() { err "$1"; err "Ask the user to restart Claude Code."; exit 3; }
 id="${CLAUDE_CODE_SESSION_ID:-}"
-[[ "$id" =~ ^[A-Za-z0-9-]+$ ]] || die "CLAUDE_CODE_SESSION_ID is not set: not running inside Claude Code?"
+[[ "$id" =~ ^[A-Za-z0-9-]+$ ]] || manual "CLAUDE_CODE_SESSION_ID is not set, so the session to resume is unknown."
 pid="${CLAUDE_PID:-}"
-[[ "$pid" =~ ^[0-9]+$ && "$(ps -o comm= -p "$pid" 2>/dev/null)" == claude ]] ||
-  die "CLAUDE_PID ($pid) is not a running claude process."
+if [[ -n "$pid" ]]; then
+  is_claude "$pid" || die "CLAUDE_PID ($pid) is not a running claude process."
+else
+  # Claude Code versions that do not export CLAUDE_PID: the nearest claude ancestor.
+  pid=$PPID
+  while [[ "$pid" =~ ^[0-9]+$ ]] && ((pid > 1)) && ! is_claude "$pid"; do
+    pid="$(ps -o ppid= -p "$pid" 2>/dev/null | tr -d ' ')"
+  done
+  is_claude "$pid" || manual "No claude process among this script's parents."
+fi
 
 mkdir -p "$(dirname "$file")"
 printf '%s\n%s\n' "$id" "$prompt" >"$file"

@@ -8,7 +8,7 @@
 #    so Claude Code can restart itself in place (reasoning/relaunch-claude.sh).
 #
 #   setup-claude.sh [--name chrome-devtools] [--scope user|project|local] [--update]
-#                   [--no-shell-wrapper]
+#                   [--no-shell-wrapper | --shell-wrapper]
 #   setup-claude.sh --remove
 #
 # Uses chrome-devtools-mcp (puppeteer-core, no bundled Chromium, native
@@ -18,6 +18,8 @@
 # the default, user, writes ~/.claude.json and applies to every project.
 # Hook entries end in " #local-offload"; a re-run replaces exactly those and keeps
 # every other hook. A changed settings.json is first copied aside (the path is printed).
+# --name, --scope and the wrapper choice are saved next to reasoning.env
+# (setup-claude.choices); later runs without them, as self-update.sh makes, reuse them.
 # --remove (uninstall) only drops every hook entry ending in " #local-offload" and the
 # shell wrapper, and leaves the MCP server (remove it with: claude mcp remove -s user chrome-devtools).
 # The last line is CLAUDE_RESTART=needed when the MCP server or the hooks changed (a running
@@ -35,6 +37,19 @@ WRAPPER=1
 PKG=chrome-devtools-mcp
 changed=0
 
+# The choices of the last run (--name, --scope, --[no-]shell-wrapper), so a plain re-run
+# (self-update.sh runs it after every update) keeps them.
+CHOICES="${LOCAL_OFFLOAD_ENV%/*}/setup-claude.choices"
+if [[ -f "$CHOICES" ]]; then
+  while IFS='=' read -r key value; do
+    case "$key" in
+      NAME) [[ "$value" =~ ^[A-Za-z0-9._-]+$ ]] && NAME="$value" ;;
+      SCOPE) SCOPE="$value" ;;
+      WRAPPER) [[ "$value" =~ ^[01]$ ]] && WRAPPER="$value" ;;
+    esac
+  done <"$CHOICES"
+fi
+
 usage() { sed -n '2,/^set /{/^set /d; s/^# \{0,1\}//p}' "${BASH_SOURCE[0]}"; exit "${1:-2}"; }
 while (($#)); do
   case "$1" in
@@ -43,11 +58,16 @@ while (($#)); do
     --update) UPDATE=1; shift ;;
     --remove) REMOVE=1; shift ;;
     --no-shell-wrapper) WRAPPER=0; shift ;;
+    --shell-wrapper) WRAPPER=1; shift ;;
     -h|--help) usage 0 ;;
     *) err "Unknown argument: $1"; usage ;;
   esac
 done
 [[ "$SCOPE" =~ ^(user|project|local)$ ]] || die "--scope must be user, project or local."
+if ((!REMOVE)); then
+  mkdir -p "${CHOICES%/*}" && printf 'NAME=%s\nSCOPE=%s\nWRAPPER=%s\n' "$NAME" "$SCOPE" "$WRAPPER" >"$CHOICES" ||
+    warn "cannot save these choices to $CHOICES; a plain re-run uses the defaults."
+fi
 
 # ------------------------------------------------------------------ hooks
 # The commands always point at the installed skill, never at a development checkout.

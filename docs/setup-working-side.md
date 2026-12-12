@@ -61,7 +61,7 @@ pwsh -NoProfile -File .\working\init-config.ps1          # 显示当前值；缺
 | `reasoningDevRoot` | 是 | 推理端开发目录（Linux 绝对路径） |
 | `projects` | 否 | 已配对的项目：`{ "name", "workingPath", "reasoningPath" }`，可选 `devServerPort`、`tasks`（覆盖顶层同名任务）。由 `pair.sh` 维护；旧版顶层的 `reasoningProjectPath` / `workingProjectPath` 读作单个项目 |
 | `sshReversePort` | 否 | 推理端 `127.0.0.1` 上转发到工作端 22 端口的端口，默认 `2222` |
-| `rescueReversePort` | 否 | 重启桥接时救援隧道在推理端使用的端口（只转发 SSH），默认 `sshReversePort` + 100 |
+| `rescueReversePort` | 否 | 重启桥接时救援隧道在推理端使用的端口（只转发 SSH），默认 `sshReversePort` + 100（被扩展占用时顺延到下一个空闲端口）。显式设置后，扩展不能再使用这个端口 |
 | `cdpPort` | 否 | Chrome CDP 端口（两端相同），默认 `9222` |
 | `devServerPort` | 否 | Vite 端口，默认 `5173`（可按项目设置） |
 | `chromePath` | 否 | 留空时自动查找 Chrome |

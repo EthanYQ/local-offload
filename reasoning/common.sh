@@ -68,6 +68,10 @@ require_env() {
   fi
 }
 
+# value_of KEY TEXT: the last KEY=value of TEXT (the KEY=value results the scripts print),
+# without a carriage return the working side may add.
+value_of() { sed -n "s/^$1=//p" <<<"$2" | tr -d '\r' | tail -n 1; }
+
 # base64url (no padding) of a string: how run-task.ps1 takes paths and URLs, since
 # cmd.exe on the working side passes these characters through untouched.
 b64url() { printf '%s' "$1" | base64 -w0 | tr '+/' '-_' | tr -d '='; }

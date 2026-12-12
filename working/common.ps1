@@ -163,7 +163,9 @@ function Read-LocalOffloadConfig {
         workingProjectPath   = if ($first) { $first.workingPath } else { '' }
         sshReversePort       = $sshReversePort
         # The rescue tunnel (bridge-restart.ps1): SSH only, while the main tunnel restarts.
+        # Without an explicit value, Get-RescueReversePort steps past extension ports.
         rescueReversePort    = [int](Get-ConfigProperty $raw 'rescueReversePort' ($sshReversePort + 100))
+        rescuePortExplicit   = $null -ne (Get-ConfigProperty $raw 'rescueReversePort' $null)
         cdpPort              = [int](Get-ConfigProperty $raw 'cdpPort' 9222)
         globalDevServerPort  = $devServerPort
         devServerPort        = if ($first -and $first.devServerPort) { $first.devServerPort } else { $devServerPort }
@@ -1140,7 +1142,8 @@ function Get-Extensions {
     $reserved = @{}
     $reserved[[int]$Config.sshReversePort] = 'the main tunnel (sshReversePort)'
     $reserved[[int]$Config.cdpPort] = 'the main tunnel (cdpPort)'
-    if ($Config.PSObject.Properties['rescueReversePort']) { $reserved[[int]$Config.rescueReversePort] = 'the rescue tunnel (rescueReversePort)' }
+    # Only a configured rescue port is reserved; the default one moves out of the way.
+    if ($Config.PSObject.Properties['rescuePortExplicit'] -and $Config.rescuePortExplicit) { $reserved[[int]$Config.rescueReversePort] = 'the rescue tunnel (rescueReversePort)' }
     $taken = @{}
     foreach ($dir in @(Get-ChildItem -LiteralPath $root -Directory | Sort-Object Name)) {
         $manifest = Join-Path $dir.FullName 'extension.json'
@@ -1283,7 +1286,7 @@ function Clear-ReasoningListeners {
     }
     foreach ($line in ($capture.Output -split "`r?`n")) {
         if ($line -match '^MISSING=') {
-            Write-Host "警告：推理端没有 reasoning/clear-stale-listeners.sh（版本较旧），无法清理残留的端口监听。更新推理端：ssh $($Config.reasoningHost) ~/.claude/skills/local-offload/reasoning/self-update.sh" -ForegroundColor Yellow
+            Write-Host "警告：推理端没有 reasoning/clear-stale-listeners.sh（版本较旧），无法清理残留的端口监听。更新推理端：ssh $($Config.reasoningHost) ~/.claude/skills/local-offload/reasoning/self-update.sh --only reasoning" -ForegroundColor Yellow
             return $result
         }
         if ($line -match '^ERROR=(.*)$') {
@@ -1491,13 +1494,37 @@ function Get-BridgeCodeHash {
     }
 }
 
+# The reasoning-side port of the rescue tunnel: rescueReversePort when configured, else the
+# first port from sshReversePort + 100 up that no extension forwards (extensions written
+# before v1.3.0 may already use the default).
+function Get-RescueReversePort {
+    param([Parameter(Mandatory)]$Config)
+    $port = [int]$Config.rescueReversePort
+    if ($Config.PSObject.Properties['rescuePortExplicit'] -and $Config.rescuePortExplicit) { return $port }
+    $used = @{}
+    try {
+        foreach ($ext in @(Get-Extensions -Config $Config)) {
+            foreach ($forward in @($ext.forwards)) { $used[[int]$forward.reasoningPort] = $true }
+        }
+    } catch { Write-Verbose $_.Exception.Message }
+    foreach ($other in @($Config.sshReversePort, $Config.cdpPort)) { $used[[int]$other] = $true }
+    while ($used.ContainsKey($port)) { $port++ }
+    return $port
+}
+
 # Whether the running bridge runs older code than the checkout holds: bridge.json (written
 # by start-bridge.ps1 when it starts the main tunnel) records the code hash it started with.
-# Returns current (same code), stale (other code, or a bridge started before bridge.json
-# existed) or down (no main tunnel runs: nothing to restart).
+# Returns current (same code), stale (other code, a bridge started before bridge.json
+# existed, or with -Config an untracked main tunnel) or down (no main tunnel runs).
 function Get-BridgeCodeState {
+    param($Config)
     $tunnel = Get-TrackedProcess -State (Read-StateJson -Name 'ssh-tunnel.json')
-    if (-not $tunnel) { return 'down' }
+    if (-not $tunnel) {
+        # A main tunnel this checkout does not track (left by an interrupted start, or
+        # started from another checkout) runs unknown code.
+        if ($Config -and @(Find-UntrackedBridgeProcess -Kind main -Config $Config).Count) { return 'stale' }
+        return 'down'
+    }
     $state = Read-StateJson -Name 'bridge.json'
     if (-not $state -or -not $state.PSObject.Properties['codeHash'] -or [int]$state.pid -ne $tunnel.Id) { return 'stale' }
     if ($state.codeHash -ne (Get-BridgeCodeHash)) { return 'stale' }

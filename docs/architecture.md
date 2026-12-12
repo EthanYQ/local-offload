@@ -13,15 +13,15 @@
 | `run-task.ps1` | 推理端调用工作端功能的统一入口 | 自定义协议 |
 | `reasoning/work-task.sh` | 封装 `ssh working-side … run-task.ps1`：临时命令以 Base64 传输，并附带调用方所在的项目目录 | 在推理端执行构建 |
 | `reasoning/pair.sh` | 将推理端项目目录与工作端目录配对：准备空的工作端目录（原内容移到备份目录）、登记、创建会话 | 删除任何一端的内容 |
-| `chrome-devtools-mcp` | 推理端 Claude Code 通过 `--browserUrl http://127.0.0.1:9222` 控制工作端的 Chrome | 在推理端下载或启动浏览器 |
-| `SKILL.md` | 约束推理端 Claude Code：禁止在推理端运行重负载，规定编辑→同步→验证流程 | 部署步骤 |
+| `chrome-devtools-mcp` | 推理端的 agent 通过 `--browserUrl http://127.0.0.1:9222` 控制工作端的 Chrome | 在推理端下载或启动浏览器 |
+| `SKILL.md` | 约束推理端的 agent：禁止在推理端运行重负载，规定编辑→同步→验证流程 | 部署步骤 |
 
 ## 数据流
 
-1. 推理端 Claude Code 修改推理端的项目目录。
+1. 推理端的 agent 修改推理端的项目目录。
 2. Mutagen 将改动同步到工作端的项目目录（`projects[].workingPath`）。
 3. 工作端的 Vite（由 `dev-start` 启动）热更新；工作端桌面会话中的 Chrome 加载 `http://127.0.0.1:5173`。
-4. 推理端 Claude Code 通过 `chrome-devtools` MCP（连接 `127.0.0.1:9222` 的 CDP）控制该 Chrome：截图、检查控制台、验证 WebGL。
+4. 推理端的 agent 通过 `chrome-devtools` MCP（连接 `127.0.0.1:9222` 的 CDP）控制该 Chrome：截图、检查控制台、验证 WebGL。
 5. 推理端通过 `reasoning/work-task.sh`（`ssh working-side`，即 `127.0.0.1:2222`）调用工作端的 `run-task.ps1`，执行类型检查、构建、重启等任务。
 
 ## 多项目与配对
@@ -145,7 +145,7 @@ Windows 服务（包括 OpenSSH Server 的 `sshd`）运行在 Session 0。Sessio
 
 ## 威胁模型
 
-**信任边界。** 控制推理端的人（推理端账户、其连接工作端的 SSH 私钥、在推理端运行的 Claude Code）可以在工作端以桥接用户（推理端登录工作端所用的 Windows 账户）的身份运行任意命令；该账户是管理员时，命令同样具有管理员权限。这包括写入项目文件（经 Mutagen 同步，之后由 `npm` 脚本在工作端执行），以及通过 CDP 操作调试 Chrome。推理端 `127.0.0.1` 上的 CDP 端口和扩展端口没有认证，推理端的任何本机用户都能连接。反方向上，工作端保存着登录推理端的密钥（隧道和 Mutagen 使用）。
+**信任边界。** 控制推理端的人（推理端账户、其连接工作端的 SSH 私钥、在推理端运行的 agent）可以在工作端以桥接用户（推理端登录工作端所用的 Windows 账户）的身份运行任意命令；该账户是管理员时，命令同样具有管理员权限。这包括写入项目文件（经 Mutagen 同步，之后由 `npm` 脚本在工作端执行），以及通过 CDP 操作调试 Chrome。推理端 `127.0.0.1` 上的 CDP 端口和扩展端口没有认证，推理端的任何本机用户都能连接。反方向上，工作端保存着登录推理端的密钥（隧道和 Mutagen 使用）。
 
 **保护推理端。** 推理端是这套环境中最需要保护的机器：
 
@@ -161,7 +161,7 @@ Windows 服务（包括 OpenSSH Server 的 `sshd`）运行在 Session 0。Sessio
 - 调试 Chrome 使用独立的 profile（`chromeProfileDir`），不要在其中登录个人账户。
 - 可选加固：Windows 的 sshd 默认监听所有网卡、允许密码登录，OpenSSH 安装程序通常还会自行添加 22 端口入站防火墙规则（如 `OpenSSH-Server-In-TCP`），因此局域网内的其他主机可能连接到工作端的 sshd。桥接只需要回环地址上的 sshd（隧道经 `127.0.0.1` 进入），可在 `%ProgramData%\ssh\sshd_config` 中设置 `ListenAddress 127.0.0.1` 后重启 sshd 服务，或禁用该安装程序添加的入站规则；也可设置 `PasswordAuthentication no`。`setup-host.ps1` 不修改这些设置。
 
-**数据流。** 项目文件、命令输出、截图和控制台消息会到达推理端，并经 Claude Code 发送给模型提供方。只对允许离开工作站的代码使用桥接。
+**数据流。** 项目文件、命令输出、截图和控制台消息会到达推理端，并经 agent 发送给模型提供方。只对允许离开工作站的代码使用桥接。
 
 **桥接不做的事。**
 

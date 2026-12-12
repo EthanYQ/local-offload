@@ -1,9 +1,9 @@
 # Deploying the bridge from the working side
 
-You are Claude Code on the **working side**: the user's Windows workstation. Goal: take
-this machine and the **reasoning side** (the Linux host where the other Claude Code will
+You are the agent on the **working side**: the user's Windows workstation. Goal: take
+this machine and the **reasoning side** (the Linux host where the other agent will
 run) from whatever state they are in to a verified bridge, then hand the user one message
-for Claude Code on the reasoning side. Run it as a workflow, not a conversation. Call the
+for the agent on the reasoning side. Run it as a workflow, not a conversation. Call the
 two machines by these names when you talk to the user, never "local" and "remote".
 
 `$SKILL` below is the directory this file's SKILL.md was loaded from. It must be the

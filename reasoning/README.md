@@ -1,6 +1,6 @@
 # reasoning/
 
-推理端（运行 Claude Code 的 Linux 主机）的脚本。机器相关的值（Windows 用户名、`pwsh.exe` 与 `run-task.ps1` 的路径、默认项目目录）由 `setup-ssh-alias.sh` 写入 `~/.config/local-offload/reasoning.env`，不纳入仓库。
+推理端（运行 agent 的 Linux 主机）的脚本。机器相关的值（Windows 用户名、`pwsh.exe` 与 `run-task.ps1` 的路径、默认项目目录）由 `setup-ssh-alias.sh` 写入 `~/.config/local-offload/reasoning.env`，不纳入仓库。
 
 | 脚本 | 作用 |
 | --- | --- |

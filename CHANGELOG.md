@@ -2,7 +2,7 @@
 
 Notable changes, newest first. Each entry lists what changed and the steps an existing
 install needs. The **working side** is the user's workstation (Windows); the **reasoning
-side** is the host where Claude Code runs (Linux).
+side** is the host where the agent runs (Linux).
 
 Entries from v1.0.0 on are headed by the release tag: `## vX.Y.Z — <date>`. A protocol change
 (`PROTOCOL`) raises the minor version while at 1.x and is named in its entry.
@@ -13,7 +13,7 @@ Protocol 5: `run-task.ps1` has the new tasks `bridge-restart` (with `-IfStale`) 
 
 ### Added
 
-- One-step update: `reasoning/self-update.sh` updates both sides. After this side's checkout it runs the updated scripts for the rest: the working side's checkout, `setup-claude.sh`, a bridge restart when the bridge's code changed, and `probe.sh`. It ends with `KEY=value` results (`REASONING=`, `WORKING=`, `*_FROM=`/`*_TO=` versions, `CLAUDE_RESTART=`, `BRIDGE=`, `PROBE=`). `--only reasoning|working` updates one checkout and does nothing else. SKILL.md tells Claude to run it when the user asks to update.
+- One-step update: `reasoning/self-update.sh` updates both sides. After this side's checkout it runs the updated scripts for the rest: the working side's checkout, `setup-claude.sh`, a bridge restart when the bridge's code changed, and `probe.sh`. It ends with `KEY=value` results (`REASONING=`, `WORKING=`, `*_FROM=`/`*_TO=` versions, `CLAUDE_RESTART=`, `BRIDGE=`, `PROBE=`). `--only reasoning|working` updates one checkout and does nothing else. SKILL.md tells the agent to run it when the user asks to update.
 - Bridge restart without the user: `reasoning/bridge-restart.sh` (`--if-stale`, `--via <port>`). The working side restarts in its desktop session through the scheduled task `LocalOffload-BridgeRestart` (`working/bridge-restart.ps1`). The restart succeeds only when the bridge then runs the new code (an old tunnel that could not be stopped counts as failed). A rescue tunnel (SSH only, on `rescueReversePort`, default `sshReversePort` + 100 or the next port no extension uses) opens first and closes by itself after 10 minutes. The reasoning side follows the restart through it and, after a failure, reads the log and repairs through it. Project sync and the debug Chrome keep running; no window appears.
 - `start-bridge.ps1` records the code the bridge runs (`working/.state/bridge.json`), so a restart happens only when that code changed. `-Headless` starts the tunnel with no window of any kind.
 - `stop-bridge.ps1 -KeepSync` leaves the projects' Mutagen sessions running.
@@ -327,7 +327,7 @@ follow README "Moving the working-side checkout" on the working side.
 
 ### Upgrade
 
-Nothing to update. To start the notes, ask Claude on each side to create them from the
+Nothing to update. To start the notes, ask the agent on each side to create them from the
 template.
 
 ## No console window from background processes — 2026-12-09
@@ -424,7 +424,7 @@ them with `init-config.ps1 -WorkingDevRoot … -ReasoningDevRoot …` on the wor
 ## Git on both sides — 2026-12-09
 
 Each side keeps its own `.git` for the project (Mutagen syncs files, not `.git`), so the
-user can commit on the working side (IDE, SourceTree) and Claude on the reasoning side.
+user can commit on the working side (IDE, SourceTree) and the agent on the reasoning side.
 
 ### Added
 
@@ -452,7 +452,7 @@ user can commit on the working side (IDE, SourceTree) and Claude on the reasonin
 
 ## Working side / reasoning side names — 2026-12-09
 
-"Local" and "remote" mean opposite machines to the user and to Claude. The two machines are
+"Local" and "remote" mean opposite machines to the user and to the agent. The two machines are
 now named by role everywhere: docs, SKILL.md, files and folders, script variables, config
 keys and probe check IDs.
 

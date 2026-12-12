@@ -92,7 +92,7 @@ claude mcp add --scope user <name> -- <command> [args]     # 例如 uvx mcp-for-
    ```
 3. **推理端**：运行 `$WORK ext-reload`；`ss -ltn | grep :9876` 应显示监听。
 4. **推理端**：注册 MCP（仅需一次）：`claude mcp add --scope user blender -- uvx mcp-for-blender`，然后重启 Claude Code。
-5. 在推理端的 Claude Code 中调用 `get_addon_status`，应返回 Blender 版本。
+5. 让推理端的 agent 调用 `get_addon_status`，应返回 Blender 版本。
 
 排错：
 

@@ -1,10 +1,10 @@
 # Finishing or repairing the bridge from the reasoning side
 
-You are Claude Code on the **reasoning side** (the Linux host). Usually the **working
+You are the agent on the **reasoning side** (the Linux host). Usually the **working
 side** (the user's Windows workstation) has already done
 most of the work (references/deploy-working.md, phases 1-6) and the user pasted its handoff
 message. Your job: confirm everything from inside this session, including the browser MCP,
-which only a Claude Code session on this host can test.
+which only an agent session on this host can test.
 
 `$SKILL` is `~/.claude/skills/local-offload`; `WORK=$SKILL/reasoning/work-task.sh`.
 Never run builds, `vite`, `tsc` or a browser on this host while doing this.

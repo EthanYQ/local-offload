@@ -1,6 +1,6 @@
 # 工作端配置
 
-[README 的快速开始](../README.md#快速开始)给出最短路径；本文说明每一步的细节和参数。由 Claude Code 自动部署时，[references/deploy-working.md](../references/deploy-working.md) 调用的也是这些脚本。
+[README 的快速开始](../README.md#快速开始)给出最短路径；本文说明每一步的细节和参数。由 agent 自动部署时，[references/deploy-working.md](../references/deploy-working.md) 调用的也是这些脚本。
 
 ## 0. 前提条件
 
@@ -137,7 +137,7 @@ pwsh -NoProfile -File .\working\stop-bridge.ps1 -TerminateMutagen  # 删除 Muta
 pwsh -NoProfile -File .\working\probe.ps1                       # 只读：本机组件、配置、免密 SSH、隧道、Mutagen、CDP
 pwsh -NoProfile -File .\working\probe.ps1 -Reasoning            # 另经一次 SSH 检查推理端：工具、Claude Code、skill 版本、reasoning.env、端口、推理端到工作端的免密登录、MCP
 pwsh -NoProfile -File .\working\run-task.ps1 -Task chrome-gpu   # 调试 Chrome 的 WebGL 是否使用硬件 GPU（0 硬件 / 2 软件渲染）
-pwsh -NoProfile -File .\working\handoff.ps1                     # 给推理端 Claude Code 的交接消息
+pwsh -NoProfile -File .\working\handoff.ps1                     # 给推理端 agent 的交接消息
 pwsh -NoProfile -File .\working\handoff.ps1 -Format env         # reasoning.env 的内容，可经 ssh 直接写入推理端
 pwsh -NoProfile -File .\working\handoff.ps1 -Format args        # reasoning/setup-ssh-alias.sh 的参数
 ```

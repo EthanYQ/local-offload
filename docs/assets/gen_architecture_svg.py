@@ -15,7 +15,7 @@ L = {
   "zh": dict(
     title="local-offload 工作原理",
     win="工作端 · Windows 工作站", win_sub="独显 · 大内存 · 真实桌面会话",
-    lin="推理端 · Linux", lin_sub="Claude Code 在这里思考、编辑代码",
+    lin="推理端 · Linux", lin_sub="agent 在这里思考、编辑代码",
     proj="项目目录", proj_win="D:\\…\\my-app", proj_lin="~/projects/my-app",
     sshd="OpenSSH Server", sshd_sub="执行 run-task.ps1 任务",
     vite="Vite · tsc · build", vite_sub="由 run-task 在后台启动，脱离 SSH 会话",
@@ -27,13 +27,13 @@ L = {
     claude="Claude Code + SKILL.md", claude_sub="编辑 → 同步 → 在工作端验证",
     mutagen="Mutagen 双向同步", mutagen_sub="约 1–2 秒",
     tunnel="SSH 反向隧道", tunnel_sub1="只绑定推理端", tunnel_sub2="127.0.0.1",
-    proj_win_sub="node_modules 只在这里安装", proj_lin_sub="Claude Code 在这里改代码",
+    proj_win_sub="node_modules 只在这里安装", proj_lin_sub="agent 在这里改代码",
     spawns="启动", loads="访问 :5173", opens="建立",
   ),
   "en": dict(
     title="How local-offload works",
     win="Working side · Windows workstation", win_sub="discrete GPU · plenty of RAM · real desktop",
-    lin="Reasoning side · Linux", lin_sub="Claude Code thinks and edits code here",
+    lin="Reasoning side · Linux", lin_sub="The agent thinks and edits code here",
     proj="Project folder", proj_win="D:\\…\\my-app", proj_lin="~/projects/my-app",
     sshd="OpenSSH Server", sshd_sub="runs run-task.ps1 tasks",
     vite="Vite · tsc · build", vite_sub="started by run-task, detached from SSH",
@@ -45,7 +45,7 @@ L = {
     claude="Claude Code + SKILL.md", claude_sub="edit → sync → verify on the working side",
     mutagen="Mutagen two-way sync", mutagen_sub="~1–2 s",
     tunnel="SSH reverse tunnel", tunnel_sub1="reasoning side's", tunnel_sub2="127.0.0.1 only",
-    proj_win_sub="node_modules is installed only here", proj_lin_sub="Claude Code edits files here",
+    proj_win_sub="node_modules is installed only here", proj_lin_sub="The agent edits files here",
     spawns="spawns", loads="loads :5173", opens="opens",
   ),
 }

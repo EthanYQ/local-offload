@@ -2,23 +2,23 @@
 
 简体中文 | [English](README.en.md)
 
-让运行在小内存 Linux 服务器上的 Claude Code（**推理端**）使用 Windows 工作站（**工作端**）的 GPU 与内存：Vite、`tsc` 和构建在工作端执行，页面与 WebGL 在工作端的 GPU Chrome 中验证，推理端只负责推理和编辑代码。工作端仅支持 Windows。
+让小内存 Linux 服务器（**推理端**）上的 agent（Claude Code）使用 Windows 工作站（**工作端**）的 GPU 与内存：Vite、`tsc` 和构建在工作端执行，页面与 WebGL 在工作端的 GPU Chrome 中验证，推理端只负责推理和编辑代码。工作端仅支持 Windows。
 
 本仓库同时是：
 
 - **部署工具**：`working/`（工作端脚本，PowerShell 7）与 `reasoning/`（推理端脚本，bash）。
-- **Claude Code skill**：仓库根目录即 skill 目录，克隆到 `~/.claude/skills/local-offload` 即完成安装。推理端的 Claude Code 依据 `SKILL.md` 把重负载交给工作端；工作端的 Claude Code 用它部署和修复桥接。
+- **Claude Code skill**：仓库根目录即 skill 目录，克隆到 `~/.claude/skills/local-offload` 即完成安装。推理端的 agent 依据 `SKILL.md` 把重负载交给工作端；工作端的 Claude Code 用它部署和修复桥接。
 
 仅使用现有组件，不引入自定义代理：Windows OpenSSH Server、SSH 反向隧道、Mutagen、Chrome DevTools Protocol、Windows 计划任务和 [chrome-devtools-mcp](https://github.com/ChromeDevTools/chrome-devtools-mcp)。
 
 ### 术语
 
-“本地”和“远程”对用户和对 Claude 指向相反的机器，因此本项目按角色命名两台机器：
+“本地”和“远程”对用户和对 agent 指向相反的机器，因此本项目按角色命名两台机器：
 
 | 名称 | 说明 | 平台 | 仓库目录 | 脚本中的名称 |
 | --- | --- | --- | --- | --- |
 | **工作端**（working side） | 工作站：运行构建、开发服务器、GPU Chrome 等工具，并建立隧道 | Windows | `working/` | `$WORK`、`WORK_*`、`workingDevRoot`、`workingPath` |
-| **推理端**（reasoning side） | Claude Code 编写代码和命令的主机 | Linux（小服务器） | `reasoning/` | `REASONING_*`、`reasoningHost`、`reasoningDevRoot`、`reasoningPath` |
+| **推理端**（reasoning side） | agent 编写代码和命令的主机 | Linux（小服务器） | `reasoning/` | `REASONING_*`、`reasoningHost`、`reasoningDevRoot`、`reasoningPath` |
 
 仅在描述平台本身（PowerShell、Windows 桌面、cmd.exe）时使用 Windows / Linux。旧名称的迁移见 [CHANGELOG.md](CHANGELOG.md)。
 
@@ -30,7 +30,7 @@
 
 ## 快速开始
 
-### 方式一：由工作端的 Claude Code 部署（推荐）
+### 方式一：由工作端的 agent 部署（推荐）
 
 前提：
 
@@ -50,7 +50,7 @@ pwsh -NoProfile -File $env:USERPROFILE\.claude\skills\local-offload\working\run-
 4. 以管理员权限（一次 UAC 确认）安装 OpenSSH Server、Mutagen 和 Chrome，注册计划任务，授权推理端公钥。
 5. 启动桥接，确认 Chrome 使用硬件 GPU。
 6. 通过 SSH 配置推理端（`reasoning.env`、`Host working-side`、浏览器 MCP）并完成验证。
-7. 输出交接消息。在推理端的项目目录中运行 `claude` 并粘贴该消息，推理端的 Claude Code 会检查浏览器 MCP 并配对项目。
+7. 输出交接消息。在推理端的项目目录中运行 `claude` 并粘贴该消息，推理端的 agent 会检查浏览器 MCP 并配对项目。
 
 需要用户完成的操作：确认 UAC；没有密钥时输入一次推理端密码；首次在推理端登录 Claude Code。
 
@@ -104,13 +104,13 @@ reasoning/probe.sh                                       # 推理端
 
 设置 `tunnelIdleHours` 后，桥接在空闲该时长后自动停止（默认关闭），判断方法与限制见 [docs/setup-working-side.md](docs/setup-working-side.md#4-启动与停止)。
 
-只有工作端能建立隧道，隧道是推理端访问工作端的唯一通道。桥接是全局环境，不涉及任何项目。隧道建立后，其余维护（Chrome 启动与重启、Vite 启停、各项目 Mutagen 会话的创建与恢复）由推理端的 Claude Code 完成；隧道断开时，它会提示用户重新运行快捷方式。这些操作都在后台执行，不打开窗口、不抢占焦点；调试 Chrome 被其他窗口遮挡时仍正常渲染。
+只有工作端能建立隧道，隧道是推理端访问工作端的唯一通道。桥接是全局环境，不涉及任何项目。隧道建立后，其余维护（Chrome 启动与重启、Vite 启停、各项目 Mutagen 会话的创建与恢复）由推理端的 agent 完成；隧道断开时，它会提示用户重新运行快捷方式。这些操作都在后台执行，不打开窗口、不抢占焦点；调试 Chrome 被其他窗口遮挡时仍正常渲染。
 
 ### 多个项目
 
 每个项目由推理端和工作端各一个目录组成，每个项目有独立的 Mutagen 会话。
 
-在推理端的 git 仓库中调用 `/local-offload` 时，Claude 先做项目初始化：运行 `reasoning/pair.sh --init`。已配对的项目由它恢复（或创建）该项目的 Mutagen 会话；未配对时按结果处理：
+在推理端的 git 仓库中调用 `/local-offload` 时，agent 先做项目初始化：运行 `reasoning/pair.sh --init`。已配对的项目由它恢复（或创建）该项目的 Mutagen 会话；未配对时按结果处理：
 
 | 情况 | 处理方式 |
 | --- | --- |
@@ -142,7 +142,7 @@ Mutagen 双向同步每个项目目录，排除 `node_modules`、`.git`、`dist`
 
 ### 更新
 
-对 Claude 说“更新 local-offload”即可。Claude 运行一条命令，完成两端的更新与检查：
+对 agent 说“更新 local-offload”即可。agent 运行一条命令，完成两端的更新与检查：
 
 ```bash
 ~/.claude/skills/local-offload/reasoning/self-update.sh   # --channel main：跟踪 main 的最新提交（用于测试）
@@ -153,12 +153,12 @@ Mutagen 双向同步每个项目目录，排除 `node_modules`、`.git`、`dist`
 1. 推理端副本更新到最新的发布版本；之后的步骤都由更新后的脚本执行。
 2. 工作端副本更新到同一版本（`work-task.sh self-update`）。
 3. 重新运行 `setup-claude.sh`（hook、浏览器 MCP、`claude` 的 shell 包装函数）。
-4. 桥接代码有变化时重启桥接：工作端在桌面会话中先开一条救援隧道（只转发 SSH，10 分钟后自动关闭），再停止并重新启动隧道、空闲看门狗和扩展隧道。项目同步和调试 Chrome 不中断，不出现窗口。重启失败时，Claude 通过救援隧道读取日志并处理。
+4. 桥接代码有变化时重启桥接：工作端在桌面会话中先开一条救援隧道（只转发 SSH，10 分钟后自动关闭），再停止并重新启动隧道、空闲看门狗和扩展隧道。项目同步和调试 Chrome 不中断，不出现窗口。重启失败时，agent 通过救援隧道读取日志并处理。
 5. 运行 `probe.sh`。
 
-最后几行是 `KEY=value` 结果（`REASONING=`、`WORKING=`、`CLAUDE_RESTART=`、`BRIDGE=`、`PROBE=` 等），含义见脚本开头的说明。hook 或浏览器 MCP 有变化时（`CLAUDE_RESTART=needed`），Claude 在当前终端里重启 Claude Code 并继续同一对话：需要通过 `setup-claude.sh` 加入 `~/.bashrc` 的 `claude` 包装函数启动；未通过它启动时，由用户重启一次。只有需要提权的升级步骤（UAC 确认）需要用户操作，见 [CHANGELOG.md](CHANGELOG.md) 中对应版本的 Upgrade。
+最后几行是 `KEY=value` 结果（`REASONING=`、`WORKING=`、`CLAUDE_RESTART=`、`BRIDGE=`、`PROBE=` 等），含义见脚本开头的说明。hook 或浏览器 MCP 有变化时（`CLAUDE_RESTART=needed`），agent 在当前终端里重启 Claude Code 并继续同一对话：需要通过 `setup-claude.sh` 加入 `~/.bashrc` 的 `claude` 包装函数启动；未通过它启动时，由用户重启一次。只有需要提权的升级步骤（UAC 确认）需要用户操作，见 [CHANGELOG.md](CHANGELOG.md) 中对应版本的 Upgrade。
 
-会话开始时，hook 每天最多在后台取回一次标签；安装落后于最新发布版本时，会话开始的状态行会注明，由 Claude 询问用户是否更新。
+会话开始时，hook 每天最多在后台取回一次标签；安装落后于最新发布版本时，会话开始的状态行会注明，由 agent 询问用户是否更新。
 
 每一端的更新规则：
 
@@ -203,8 +203,8 @@ skill 仓库只包含对所有安装都成立的内容：行为、默认值和�
 | git 备份 | `%USERPROFILE%\.local-offload\git-backups\`（`project-detach-git` 移出的工作端 `.git`） | 无 | 无 |
 | 配对前的旧文件 | 项目目录旁的 `<目录>.local-offload-bak-<时间>`（配对时移出的原有内容） | 无 | 无 |
 
-- **本机笔记**：仅对该机器成立的信息，包括工具安装位置、安全软件及其允许列表、已知问题与解决方法、用户的决定。Claude 在排查该机器前读取，获得新信息后补充并告知用户；用户也可直接编辑。
-- **开发者笔记**：仅在修改 skill 本身时使用，记录约定、测试方法和备忘。Claude 修改 skill 前读取。
+- **本机笔记**：仅对该机器成立的信息，包括工具安装位置、安全软件及其允许列表、已知问题与解决方法、用户的决定。agent 在排查该机器前读取，获得新信息后补充并告知用户；用户也可直接编辑。
+- **开发者笔记**：仅在修改 skill 本身时使用，记录约定、测试方法和备忘。agent 修改 skill 前读取。
 - **git 备份与配对前的旧文件**：桥接从不删除它们。其中可能有在其他地方都不存在的提交或文件；删除前先确认需要的内容已推送或复制到别处。
 - 这些文件中不得存放密码、私钥或令牌。
 
@@ -218,17 +218,17 @@ skill 仓库只包含对所有安装都成立的内容：行为、默认值和�
 | `docs/troubleshooting.md` | 用户 | 故障排查 |
 | `docs/architecture.md` | 用户 | 设计说明 |
 | `docs/extending.md` | 用户 | 扩展：为其他工具（如 Blender MCP）转发端口；示例见 `examples/extensions/` |
-| `examples/notes.md` | 用户与 Claude | 本机笔记模板 |
+| `examples/notes.md` | 用户与 agent | 本机笔记模板 |
 | `reasoning/README.md` | 用户 | 推理端脚本一览 |
 | `CHANGELOG.md` | 用户 | 重要变化与升级步骤 |
-| `SKILL.md` | Claude | 术语、角色判断、推理端规则、编辑→同步→验证流程、任务列表、配对、git、扩展 |
-| `references/deploy-working.md` | Claude（工作端） | 从工作端部署的完整流程 |
-| `references/deploy-reasoning.md` | Claude（推理端） | 推理端收尾、MCP 冒烟测试、推理端先行时的交接 |
-| `references/quoting-and-tasks.md` | Claude、用户 | `run-task.ps1` 任务、参数、退出码、Base64 |
-| `references/webgl-verification.md` | Claude | Three.js / WebGL 硬件 GPU 验证 |
-| `references/projects.md` | Claude、用户 | 多项目与配对（`pair.sh`） |
-| `references/recovery.md` | Claude | 恢复手册：推理端的故障现象与处理 |
-| `references/user-files.md` | Claude | 用户文件：设置、扩展、本机笔记、开发者笔记 |
+| `SKILL.md` | agent | 术语、角色判断、推理端规则、编辑→同步→验证流程、任务列表、配对、git、扩展 |
+| `references/deploy-working.md` | agent（工作端） | 从工作端部署的完整流程 |
+| `references/deploy-reasoning.md` | agent（推理端） | 推理端收尾、MCP 冒烟测试、推理端先行时的交接 |
+| `references/quoting-and-tasks.md` | agent、用户 | `run-task.ps1` 任务、参数、退出码、Base64 |
+| `references/webgl-verification.md` | agent | Three.js / WebGL 硬件 GPU 验证 |
+| `references/projects.md` | agent、用户 | 多项目与配对（`pair.sh`） |
+| `references/recovery.md` | agent | 恢复手册：推理端的故障现象与处理 |
+| `references/user-files.md` | agent | 用户文件：设置、扩展、本机笔记、开发者笔记 |
 
 ## 安全
 

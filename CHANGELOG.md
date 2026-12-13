@@ -7,6 +7,12 @@ side** is the host where the agent runs (Linux).
 Entries from v1.0.0 on are headed by the release tag: `## vX.Y.Z — <date>`. A protocol change
 (`PROTOCOL`) raises the minor version while at 1.x and is named in its entry.
 
+## Unreleased
+
+### Fixed
+
+- The working side no longer leaves `lo-ssh-*.out` / `lo-ssh-*.err` files in `%TEMP%` when an SSH call to the reasoning side is stopped after a timeout.
+
 ## v1.3.0 — 2026-12-13
 
 Protocol 5: `run-task.ps1` has the new tasks `bridge-restart` (with `-IfStale`) and `bridge-restart-status`.

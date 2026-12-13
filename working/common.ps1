@@ -575,7 +575,16 @@ function Invoke-SshCapture {
         $exitCode = if ($process.HasExited) { $process.ExitCode } else { -1 }
     } finally {
         $process.Dispose()
-        foreach ($path in $outPath, $errPath) { Remove-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue }
+        # A child of the killed ssh.exe may hold the files open for a moment after Kill
+        # (WaitForExit waits for ssh.exe only), so a single Remove-Item can fail.
+        $removeDeadline = (Get-Date).AddSeconds(3)
+        foreach ($path in $outPath, $errPath) {
+            while ($true) {
+                Remove-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+                if (-not (Test-Path -LiteralPath $path) -or (Get-Date) -ge $removeDeadline) { break }
+                Start-Sleep -Milliseconds 100
+            }
+        }
     }
     if (-not $Sentinel) { $output = (($output -split "`r?`n") -join "`n") }
     $ok = if ($Sentinel) { $sawSentinel } else { -not $timedOut -and $exitCode -eq 0 }

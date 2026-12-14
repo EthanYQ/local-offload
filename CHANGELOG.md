@@ -12,11 +12,18 @@ Entries from v1.0.0 on are headed by the release tag: `## vX.Y.Z — <date>`. A 
 ### Added
 
 - MIT license.
+- Network proxy, set per side; the default stays a direct connection. On the working side, `working\proxy.ps1 set` routes every connection through it: tasks, `--cmd`, `self-update`, downloads, and the tunnel, Mutagen and every ssh call to the reasoning side (a `ProxyCommand` block in `~/.ssh/config` using Git for Windows' `connect.exe`). On the reasoning side, `reasoning/proxy.sh set` covers its own `git fetch` and `npm install -g`. URLs: `http`, `socks5`, `socks5h`. Both probes show only `direct`, `set` or `invalid`.
+- The proxy details are private: a new `guard-private` hook refuses reading `proxy.url`, printing proxy variables and reading git or npm proxy settings unless the user allowed it.
 - For maintainers: `tools/release.sh` skips the Pester run on the working side when `tools/test-working.sh` passed on the same working-side code in the last 7 days; `--retest` runs it anyway.
 
 ### Changed
 
 - Install instructions clone over HTTPS, so no GitHub SSH key is needed.
+
+### Upgrade
+
+- Reasoning side: `self-update.sh` re-runs `setup-claude.sh`, which registers the `guard-private` hook; restart Claude Code when it prints `CLAUDE_RESTART=needed`.
+- Nothing changes until a proxy is set. After `working\proxy.ps1 set` or `clear`, restart the bridge so the tunnel and Mutagen reconnect.
 
 ### Fixed
 

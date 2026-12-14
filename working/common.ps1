@@ -719,6 +719,7 @@ function Start-DetachedCommand {
 [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new(`$false)
 `$OutputEncoding = [System.Text.UTF8Encoding]::new(`$false)
 $envBlock
+$(Get-ProxyLauncherLines)
 Set-Location -LiteralPath '$($WorkingDirectory.Replace("'", "''"))'
 & {
 $Command
@@ -1563,4 +1564,165 @@ function New-BridgeShortcutFile {
         $path
     }
     return ($paths -join ', ')
+}
+
+# ---------------------------------------------------------------- network proxy
+# Optional proxy for every connection of this side: HTTP(S)_PROXY / ALL_PROXY for tasks,
+# --cmd, self-update and downloads, and an ssh ProxyCommand (proxy-connect.cmd with Git for
+# Windows' connect.exe) for the tunnel, Mutagen and every ssh call to the reasoning side.
+# One URL, scheme://host:port (http, socks5, socks5h), in $env:LOCAL_OFFLOAD_PROXY_FILE,
+# default %USERPROFILE%\.local-offload\proxy.url, written by working/proxy.ps1. No file or
+# an empty one: direct connections (the default). The URL is private: nothing here prints
+# it or copies it into another file (ssh config, launchers); readers open the file itself.
+$script:SshProxyBegin = '# >>> local-offload proxy >>>'
+$script:SshProxyEnd = '# <<< local-offload proxy <<<'
+$script:ProxyVariables = @('HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'http_proxy', 'https_proxy', 'all_proxy')
+
+# %USERPROFILE%, else the profile folder .NET reports (sessions without the variable).
+function Get-UserProfileDir {
+    if ($env:USERPROFILE) { return $env:USERPROFILE }
+    return [Environment]::GetFolderPath('UserProfile')
+}
+
+function Get-ProxyFilePath {
+    if ($env:LOCAL_OFFLOAD_PROXY_FILE) { return $env:LOCAL_OFFLOAD_PROXY_FILE }
+    return (Join-Path (Get-UserProfileDir) '.local-offload\proxy.url')
+}
+
+# scheme://host:port; host a name or IPv4 address; no credentials, no IPv6 literals.
+function Test-ProxyUrl {
+    param([AllowEmptyString()][string]$Url)
+    if ($Url -notmatch '^(http|socks5|socks5h)://([A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?):([0-9]{1,5})/?$') { return $false }
+    $port = [int]$Matches[4]
+    return ($port -ge 1 -and $port -le 65535)
+}
+
+# The URL ('' for direct). Throws, without the contents, when the file is not a valid URL.
+function Get-ProxyUrl {
+    $path = Get-ProxyFilePath
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return '' }
+    $url = [string](Get-Content -LiteralPath $path -TotalCount 1 -ErrorAction Stop)
+    $url = $url -replace '\s', ''
+    if (-not $url) { return '' }
+    if (-not (Test-ProxyUrl $url)) {
+        throw "代理文件 $path 不是合法的代理 URL（scheme://host:port，http、socks5 或 socks5h；内容不显示）。请用户运行 working/proxy.ps1 set 修正，或 working/proxy.ps1 clear 改回直连。"
+    }
+    return $url
+}
+
+# direct, set or invalid. Safe to print.
+function Get-ProxyState {
+    try { if (Get-ProxyUrl) { return 'set' } else { return 'direct' } } catch { return 'invalid' }
+}
+
+# Sets the proxy variables in this process (children inherit them); clears them for direct
+# so a stale value from the parent never applies. Throws on an invalid file: a silent direct
+# connection would send the traffic another way than the user chose.
+function Set-ProxyEnvironment {
+    $url = Get-ProxyUrl
+    foreach ($name in $script:ProxyVariables) {
+        if ($url) { Set-Item -Path "env:$name" -Value $url } else { Remove-Item -Path "env:$name" -ErrorAction SilentlyContinue }
+    }
+    if ($url) {
+        $env:NO_PROXY = 'localhost,127.0.0.1,::1'
+        $env:no_proxy = $env:NO_PROXY
+    }
+}
+
+# PowerShell lines for a detached launcher (Start-DetachedCommand) that set the proxy
+# variables from the file when the launcher runs, so the URL is not written into it.
+function Get-ProxyLauncherLines {
+    if ((Get-ProxyState) -ne 'set') { return '' }
+    $path = (Get-ProxyFilePath).Replace("'", "''")
+    $names = ($script:ProxyVariables | ForEach-Object { "'$_'" }) -join ', '
+    return @"
+`$__proxy = ([string](Get-Content -LiteralPath '$path' -TotalCount 1 -ErrorAction SilentlyContinue)) -replace '\s', ''
+if (`$__proxy) { foreach (`$__n in @($names)) { Set-Item -Path "env:`$__n" -Value `$__proxy }; `$env:NO_PROXY = 'localhost,127.0.0.1,::1'; `$env:no_proxy = `$env:NO_PROXY }
+Remove-Variable __proxy -ErrorAction SilentlyContinue
+"@
+}
+
+# connect.exe for the ssh ProxyCommand: $env:LOCAL_OFFLOAD_CONNECT, else the one Git for
+# Windows ships, else one on PATH. $null when none is found.
+function Get-ConnectExecutable {
+    if ($env:LOCAL_OFFLOAD_CONNECT) {
+        if (Test-Path -LiteralPath $env:LOCAL_OFFLOAD_CONNECT -PathType Leaf) { return $env:LOCAL_OFFLOAD_CONNECT }
+        return $null
+    }
+    $git = Get-Command git -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($git) {
+        $root = Split-Path -Parent (Split-Path -Parent $git.Source)
+        foreach ($relative in 'mingw64\bin\connect.exe', 'usr\bin\connect.exe') {
+            $candidate = Join-Path $root $relative
+            if (Test-Path -LiteralPath $candidate -PathType Leaf) { return $candidate }
+        }
+    }
+    $onPath = Get-Command connect.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($onPath) { return $onPath.Source }
+    return $null
+}
+
+function Get-SshConfigPath {
+    if ($env:LOCAL_OFFLOAD_SSH_CONFIG) { return $env:LOCAL_OFFLOAD_SSH_CONFIG }
+    return (Join-Path (Get-UserProfileDir) '.ssh\config')
+}
+
+# The ssh config text without the local-offload proxy block.
+function Remove-SshProxyBlockText {
+    param([AllowEmptyString()][string]$Text)
+    $pattern = '(?ms)^' + [regex]::Escape($script:SshProxyBegin) + '.*?^' + [regex]::Escape($script:SshProxyEnd) + '[^\n]*(\r?\n)?'
+    return [regex]::Replace($Text, $pattern, '')
+}
+
+# Whether ~/.ssh/config holds the proxy block.
+function Test-SshProxyBlock {
+    $path = Get-SshConfigPath
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return $false }
+    return ((Get-Content -LiteralPath $path -Raw) -match ('(?m)^' + [regex]::Escape($script:SshProxyBegin)))
+}
+
+# Puts the proxy block at the top of ~/.ssh/config while a proxy is configured (set or
+# invalid: the wrapper refuses an invalid one instead of connecting directly), and removes
+# it for direct. The first value ssh reads wins, so the block goes first; its trailing
+# `Host *` returns the lines after it to every host. The block names only the wrapper and
+# connect.exe. A changed file is first copied aside (the path is printed); its ACL stays.
+# Returns unchanged, added, updated, removed or no-connect.
+function Sync-SshProxyBlock {
+    param([Parameter(Mandatory)][string]$ReasoningHost, [switch]$Quiet)
+    $path = Get-SshConfigPath
+    $old = if (Test-Path -LiteralPath $path -PathType Leaf) { [System.IO.File]::ReadAllText($path) } else { '' }
+    $base = Remove-SshProxyBlockText $old
+    $hadBlock = ($base -ne $old)
+    $new = $base
+    if ((Get-ProxyState) -ne 'direct') {
+        $connect = Get-ConnectExecutable
+        if (-not $connect) {
+            if (-not $Quiet) { Write-Host '错误：已配置代理，但找不到 connect.exe（Git for Windows 自带）。安装 Git for Windows，或设置 LOCAL_OFFLOAD_CONNECT。' -ForegroundColor Red }
+            return 'no-connect'
+        }
+        $nl = if ($old -match "`r`n") { "`r`n" } else { "`n" }
+        $sshHost = ($ReasoningHost -split '@')[-1]
+        $wrapper = Join-Path (Get-LocalOffloadDir) 'proxy-connect.cmd'
+        $block = @(
+            $script:SshProxyBegin,
+            '# Written by local-offload (working/proxy.ps1); the proxy itself is in proxy.url.',
+            "Host $sshHost",
+            "  ProxyCommand `"$wrapper`" `"$connect`" %h %p",
+            'Host *',
+            $script:SshProxyEnd
+        ) -join $nl
+        $new = $block + $nl + $base
+    }
+    if ($new -eq $old) { return 'unchanged' }
+    if ($old) {
+        $backup = '{0}.local-offload-bak-{1:yyyyMMdd-HHmmss}' -f $path, (Get-Date)
+        Copy-Item -LiteralPath $path -Destination $backup -Force
+        if (-not $Quiet) { Write-Host "已备份 ssh 配置：$backup" }
+    } else {
+        New-Item -ItemType Directory -Path (Split-Path -Parent $path) -Force | Out-Null
+    }
+    [System.IO.File]::WriteAllText($path, $new, [System.Text.UTF8Encoding]::new($false))
+    $result = if ($new -eq $base) { 'removed' } elseif ($hadBlock) { 'updated' } else { 'added' }
+    if (-not $Quiet) { Write-Host "ssh 配置 $path：代理块 $result。" }
+    return $result
 }

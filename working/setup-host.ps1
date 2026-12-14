@@ -36,6 +36,8 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'common.ps1')
 Initialize-Utf8Console
 Sync-SessionPath
+# Downloads (Mutagen) go through the proxy when one is configured (working/proxy.ps1).
+Set-ProxyEnvironment
 
 if ($Elevate -and -not (Test-IsElevated)) {
     $log = Join-Path (Get-StateDirectory) 'setup-host-elevated.log'

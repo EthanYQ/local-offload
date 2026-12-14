@@ -76,6 +76,13 @@ else
   add env ok "$WORK_USER@$WORK_ALIAS"
 fi
 
+# The proxy of this side's own internet calls. Only its state: the details are private.
+case "$(proxy_state)" in
+  direct) add proxy info "direct (default)" ;;
+  set) add proxy info "set (details withheld; reasoning/proxy.sh)" ;;
+  *) add proxy fail "$(proxy_file) is not a valid proxy URL (contents withheld)" "ask the user to run reasoning/proxy.sh set (or clear)" ;;
+esac
+
 # The project checked below: the one this directory is in, else the default from reasoning.env.
 if [[ -n "${LOCAL_OFFLOAD_PROJECT_DIR:-}" ]] || git rev-parse --show-toplevel >/dev/null 2>&1; then
   PROJECT_DIR="$(caller_project_dir)"
@@ -200,7 +207,7 @@ fi
 # ------------------------------------------------------------------ hooks
 # The entries setup-claude.sh writes: marked " #local-offload", pointing at the installed skill.
 missing_hooks=()
-for entry in PreToolUse:guard-bash.sh PreToolUse:guard-chrome.sh SessionStart:session-start.sh; do
+for entry in PreToolUse:guard-bash.sh PreToolUse:guard-chrome.sh PreToolUse:guard-private.sh SessionStart:session-start.sh; do
   if ! jq -e --arg e "${entry%%:*}" --arg s "/.claude/skills/local-offload/reasoning/hooks/${entry#*:}" \
       'any(.hooks[$e][]?.hooks[]?.command // ""; contains($s) and endswith(" #local-offload"))' \
       "$HOME/.claude/settings.json" >/dev/null 2>&1; then
@@ -208,7 +215,7 @@ for entry in PreToolUse:guard-bash.sh PreToolUse:guard-chrome.sh SessionStart:se
   fi
 done
 if ((${#missing_hooks[@]} == 0)); then
-  add hooks ok "guard-bash, guard-chrome, session-start in ~/.claude/settings.json"
+  add hooks ok "guard-bash, guard-chrome, guard-private, session-start in ~/.claude/settings.json"
 else
   add hooks warn "not installed: ${missing_hooks[*]%.sh}" "reasoning/setup-claude.sh, then restart Claude Code"
 fi

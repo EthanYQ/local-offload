@@ -5,7 +5,7 @@
 | 脚本 | 作用 |
 | --- | --- |
 | `setup-ssh-alias.sh` | 幂等写入 `~/.ssh/config` 中的 `Host working-side` 托管块和 `reasoning.env`，并验证免密登录。公钥未授权时，输出调用工作端 `setup-host.ps1 -AuthorizedKeyPath … -FixAuthorizedKeysAcl` 的命令并暂停（指定 `--yes` 时直接失败）。省略的参数从已有的 `reasoning.env` 读取，因此工作端可先将 `handoff.ps1 -Format env` 的输出写入 `reasoning.env`，再无参数运行本脚本。`--print-pubkey` 仅输出（必要时生成）连接工作端所用的公钥。`--reasoning-dev-root` 写入推理端开发目录 `REASONING_DEV_ROOT`（SessionStart hook 使用） |
-| `setup-claude.sh` | 全局安装 `chrome-devtools-mcp`（跳过浏览器下载），以 `--browserUrl http://127.0.0.1:9222` 注册为 Claude Code 的 MCP 服务器；并在 `~/.claude/settings.json` 中注册 `hooks/` 下的三个 hook（命令指向已安装的 skill，末尾带 `#local-offload` 标记，重复运行只替换这些条目，其他 hook 保留；修改前备份原文件）。配置一致时不做修改。`--remove`（卸载用）只删除带 `#local-offload` 标记的 hook 条目（先备份），不删除 MCP 服务器。旧名 `setup-mcp.sh` 仍可用 |
+| `setup-claude.sh` | 全局安装 `chrome-devtools-mcp`（跳过浏览器下载），以 `--browserUrl http://127.0.0.1:9222` 注册为 Claude Code 的 MCP 服务器；并在 `~/.claude/settings.json` 中注册 `hooks/` 下的四个 hook（命令指向已安装的 skill，末尾带 `#local-offload` 标记，重复运行只替换这些条目，其他 hook 保留；修改前备份原文件）。配置一致时不做修改。`--remove`（卸载用）只删除带 `#local-offload` 标记的 hook 条目（先备份），不删除 MCP 服务器。旧名 `setup-mcp.sh` 仍可用 |
 | `probe.sh` | 只读探针（约 5 秒）：skill 安装与版本、工具、Claude Code、`reasoning.env`、`Host working-side`、隧道端口、`ssh working-side` → `run-task.ps1`、两端协议版本（`protocol`）、当前项目是否已配对（`paired`）、工作端项目目录中是否遗留 `.git`（`working-git`）、CDP、浏览器 MCP、hook 是否已注册（`hooks`）。失败项附带修复命令；`--json` 输出机器可读结果 |
 | `chrome-ready.sh` | 按需启动调试 Chrome：CDP 已可用时立即返回；否则运行 `work-task.sh chrome-start` 并等待 `/json/version` 响应，`--timeout`（默认 30 秒）同时涵盖两者（退出码 0 就绪 / 1 超时 / 3 隧道断开）。在首次调用浏览器 MCP 前运行 |
 | `verify-bridge.sh` | 五步检查：隧道端口、`run-task.ps1 chrome-status`（必要时 `chrome-start`）、CDP 版本、Mutagen 双向往返（当前目录所属的已配对项目，否则 `REASONING_PROJECT`）、`chrome-gpu` 确认硬件 GPU。任一步失败即以非零码退出；`--no-gpu` 跳过第 5 步 |
@@ -16,6 +16,8 @@
 | `hooks/guard-chrome.sh` | Claude Code PreToolUse hook（`chrome-devtools` MCP）：拒绝 `bringToFront`；每个会话首次调用浏览器前运行 `chrome-ready.sh` |
 | `hooks/session-start.sh` | Claude Code SessionStart hook：当前目录位于推理端开发目录（`REASONING_DEV_ROOT`，未设置时取 `REASONING_PROJECT` 的上级目录）下时，在上下文中加入一行状态：隧道与 CDP 端口是否监听、目录是否已配对（读取 `pair.sh` 写入的 `~/.cache/local-offload/paired-projects`）。不使用 SSH，1 秒内完成 |
 | `clear-stale-listeners.sh` | 由工作端经自己的 SSH 登录调用（`ssh <reasoningHost> ~/.claude/skills/local-offload/reasoning/clear-stale-listeners.sh <端口>...`），在建立 `ssh -R` 前结束仍占用这些端口的残留 sshd 会话。只结束同一用户、监听 `127.0.0.1:<端口>`、SSH 对端 IP 等于调用方（`SSH_CLIENT`）、且不是调用方自身会话或其上级的 sshd 会话进程。输出 `KEY=value` 行：`CALLER=`、`FREE=`、`CLEARED=`、`KEPT=`（未处理及原因）、`BUSY=`；退出码 0 全部空闲 / 1 仍有端口被占用 / 2 用法错误、没有 `SSH_CLIENT` 或 `ss` 不可用（`ERROR=`） |
+| `proxy.sh` | 推理端网络代理：`status`（只输出 `PROXY=direct`、`set` 或 `invalid`）、`set [URL]`（不带 URL 时不回显读取）、`clear`。保存在 `~/.config/local-offload/proxy.url`（权限 600），默认直连；见 [README.md 的“网络代理”](../README.md#网络代理) |
+| `hooks/guard-private.sh` | Claude Code PreToolUse hook（Bash、Read、Grep、Edit、Write）：拒绝读取或修改 `proxy.url`、输出代理变量或 git、npm 代理设置的命令；用户同意后，以 `LOCAL_OFFLOAD_ALLOW_PROXY_READ=1 ` 开头的 Bash 命令放行 |
 | `common.sh` | 以上脚本共用的函数，仅供 `source` |
 
 环境变量：

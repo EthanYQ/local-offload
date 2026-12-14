@@ -296,10 +296,17 @@ try {
     }
     if (-not $ConfigPath) { $ConfigPath = $config.configPath }
     Assert-BridgeConfig -Config $config
+    # A configured proxy carries every connection of this side, the tunnel and Mutagen
+    # included (ssh ProxyCommand). An invalid proxy file stops here, before any connection.
+    Set-ProxyEnvironment
+    if ((Sync-SshProxyBlock -ReasoningHost $config.reasoningHost -Quiet) -eq 'no-connect') {
+        throw '已配置代理，但找不到 connect.exe（Git for Windows 自带）：隧道不能经代理连接。安装 Git for Windows，或运行 working/proxy.ps1 clear 改回直连。'
+    }
 
     Write-Host ''
     Write-Host '=== LocalOffload 桥接启动 ===' -ForegroundColor Cyan
     Write-Host "推理端主机 : $($config.reasoningHost)"
+    Write-Host "网络代理   : $(if ((Get-ProxyState) -eq 'set') { '已设置（详情不显示）' } else { '直连' })"
     Write-Host ''
 
     $warnings = @()

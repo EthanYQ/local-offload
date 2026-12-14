@@ -140,6 +140,21 @@ Mutagen 双向同步每个项目目录，排除 `node_modules`、`.git`、`dist`
 
 其他工具（如 Blender MCP）通过扩展接入。每个工具的 `extension.json` 应放在工作端的扩展目录中（默认 `%USERPROFILE%\.local-offload\extensions`，可用 `config.local.json` 的 `extensionsPath` 修改），声明要转发的端口；然后在推理端运行 `reasoning/work-task.sh ext-reload`。扩展使用独立隧道，主隧道不受影响。本地扩展不受 skill 更新影响。格式、校验规则和 Blender 示例见 [docs/extending.md](docs/extending.md)。
 
+### 网络代理
+
+两端可分别设置网络代理，默认直连。代理地址保存在各自的用户文件 `proxy.url` 中，格式为 `scheme://host:port`（`http`、`socks5` 或 `socks5h`，不含用户名和密码）。
+
+| 端 | 经代理的连接 | 命令 |
+| --- | --- | --- |
+| 工作端 | 全部连接：任务、`--cmd`、`self-update` 和下载（`HTTP(S)_PROXY`、`ALL_PROXY`）；隧道、Mutagen 和到推理端的所有 SSH 连接（`~/.ssh/config` 顶部的 `ProxyCommand` 托管块，经 Git for Windows 自带的 `connect.exe`） | `pwsh -File working\proxy.ps1 set`、`clear`、`status`、`apply`；设置或清除后重启桥接 |
+| 推理端 | 本端发起的外网连接：`self-update.sh`、`release.sh` 和 SessionStart 检查中的 `git fetch`，`setup-claude.sh` 中的 `npm install -g`。不包括 Claude Code 自身的连接和到工作端的调用（经 127.0.0.1 上的隧道） | `reasoning/proxy.sh set`、`clear`、`status` |
+
+- 代理信息属于高一级的隐私信息。agent 未经用户明确同意，不读取、不显示、不修改代理设置，也不把代理或其他网络信息（主机、IP 地址、端口）写入笔记、任务系统、提交或回复。`guard-private` hook 拒绝读取 `proxy.url` 和输出代理变量的命令。
+- `status` 命令和两端探针只显示 `direct`、`set` 或 `invalid`，不显示地址。
+- 代理由用户本人设置：不带 URL 参数运行 `set` 时以不回显方式读取地址。
+- `proxy.url` 内容无效时，使用代理的调用直接失败（退出码 1，提示中不含文件内容），不会改为直连。
+- npm 不支持 `socks5` 代理；需要 npm 经代理时使用 `http`。
+
 ### 更新
 
 对 agent 说“更新 local-offload”即可。agent 运行一条命令，完成两端的更新与检查：
@@ -202,11 +217,13 @@ Skill 仓库只包含预装内容：行为、默认值和模板。属于某台�
 | 开发者笔记 | `%USERPROFILE%\.local-offload\dev-notes.md` | `~/.config/local-offload/dev-notes.md` | 无 |
 | git 备份 | `%USERPROFILE%\.local-offload\git-backups\`（`project-detach-git` 移出的工作端 `.git`） | 无 | 无 |
 | 配对前的旧文件 | 项目目录旁的 `<目录>.local-offload-bak-<时间>`（配对时移出的原有内容） | 无 | 无 |
+| 网络代理（隐私） | `%USERPROFILE%\.local-offload\proxy.url` | `~/.config/local-offload/proxy.url` | 无；由 `working\proxy.ps1`、`reasoning/proxy.sh` 写入，见[网络代理](#网络代理) |
 
 - **本机笔记**：skill 在该机器上工作所需的信息，包括工具安装位置、安全软件及其允许列表、已知问题与解决方法、用户的决定。Agent 在排查该机器前读取，获得新信息后补充并告知用户；用户也可直接编辑。
 - **开发者笔记**：仅在修改 skill 本身时使用，记录约定、测试方法和备忘。Agent 修改 skill 前读取。
 - **Git 备份与配对前的旧文件**：桥接从不删除它们。其中可能有在其他地方都不存在的提交或文件；删除前先确认需要的内容已推送或复制到别处。
 - 这些文件中不得存放密码、私钥或令牌。
+- 代理信息只保存在 `proxy.url` 中，不写入其他文件。
 
 ## 文档索引
 

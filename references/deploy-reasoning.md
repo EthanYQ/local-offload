@@ -54,9 +54,9 @@ $SKILL/reasoning/setup-claude.sh             # chrome-devtools-mcp (user scope, 
   the working side. Pass it to the user (or the working-side agent) and wait; then re-run.
 - `setup-claude.sh` installs `chrome-devtools-mcp` with `npm install -g` if it is missing.
   Ask first if the user has not approved it.
-- `setup-claude.sh` also registers three hooks in `~/.claude/settings.json`: a Bash guard
-  against heavy commands, a browser guard (starts Chrome, refuses `bringToFront`) and a
-  session-start status line. Other hooks there are kept. Ask the user to restart Claude Code
+- `setup-claude.sh` also registers four hooks in `~/.claude/settings.json`: a Bash guard
+  against heavy commands, a browser guard (starts Chrome, refuses `bringToFront`), a privacy
+  guard for the proxy details (`guard-private`) and a session-start status line. Other hooks there are kept. Ask the user to restart Claude Code
   afterwards.
 - Recommend shorter keepalive limits for this host's sshd, for example
   `ClientAliveInterval 30` and `ClientAliveCountMax 3` in a file under

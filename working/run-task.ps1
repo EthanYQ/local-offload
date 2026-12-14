@@ -1275,6 +1275,9 @@ function Invoke-NamedTask {
 try {
     # The reasoning side's probe asks this first: it needs no project and no config.
     if ($PSCmdlet.ParameterSetName -eq 'Task' -and $Task -eq '__version__') { exit (Show-ProtocolVersion) }
+    # Every task, --cmd and self-update reach the internet through the proxy when one is
+    # configured (working/proxy.ps1). An invalid proxy file stops the call here.
+    Set-ProxyEnvironment
     if ($WatchCaller -or $TimeoutSec -gt 0) {
         $callerInput = if ($WatchCaller) { Disconnect-StandardInput } else { [IntPtr]::Zero }
         if ($callerInput -ne [IntPtr]::Zero -or $TimeoutSec -gt 0) {

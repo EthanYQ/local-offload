@@ -182,3 +182,55 @@ default_identity() {
   done
   printf '%s' "$HOME/.ssh/id_ed25519"
 }
+
+# ------------------------------------------------------------------ network proxy
+# Optional proxy for this side's own internet calls (git fetch in self-update, release.sh
+# and the SessionStart check; npm and the Claude Code installer in setup-claude.sh). One
+# URL, scheme://host:port with http, socks5 or socks5h, in $LOCAL_OFFLOAD_PROXY_FILE
+# (default ~/.config/local-offload/proxy.url, mode 600), written by reasoning/proxy.sh.
+# No file or an empty one: direct connections (the default). Calls to the working side go
+# through the reverse tunnel on 127.0.0.1 and never use it. The URL is private: nothing
+# here prints it, and errors name the file, not its contents.
+proxy_file() { printf '%s' "${LOCAL_OFFLOAD_PROXY_FILE:-$HOME/.config/local-offload/proxy.url}"; }
+
+# proxy_valid URL: whether URL is scheme://host:port (http, socks5, socks5h; host a name or
+# IPv4 address; port 1-65535; optional trailing /). No credentials, no IPv6 literals.
+proxy_valid() {
+  [[ "$1" =~ ^(http|socks5|socks5h)://([A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?):([0-9]{1,5})/?$ ]] || return 1
+  ((10#${BASH_REMATCH[4]} >= 1 && 10#${BASH_REMATCH[4]} <= 65535))
+}
+
+# The configured proxy URL on stdout, empty for direct. Exit 2 when the file holds
+# something that is not a valid URL (the caller decides; nothing is printed about it).
+proxy_url() {
+  local file url=""
+  file="$(proxy_file)"
+  [[ -f "$file" ]] || return 0
+  IFS= read -r url <"$file" || true
+  url="${url//[[:space:]]/}"
+  [[ -z "$url" ]] && return 0
+  proxy_valid "$url" || return 2
+  printf '%s' "$url"
+}
+
+# proxy_state: direct, set or invalid. Safe to print.
+proxy_state() {
+  local url rc=0
+  url="$(proxy_url)" || rc=$?
+  if ((rc)); then echo invalid; elif [[ -n "$url" ]]; then echo set; else echo direct; fi
+}
+
+# Export the proxy variables for this process and its children (git, curl, npm). Does
+# nothing for direct. An invalid file stops the script: falling back to a direct connection
+# would send the traffic another way than the user chose.
+proxy_apply() {
+  local url rc=0
+  url="$(proxy_url)" || rc=$?
+  ((rc == 0)) || die "The proxy file $(proxy_file) is not a valid URL (scheme://host:port; http, socks5 or socks5h). Ask the user to fix it with reasoning/proxy.sh set, or clear it with reasoning/proxy.sh clear."
+  [[ -n "$url" ]] || return 0
+  export http_proxy="$url" https_proxy="$url" all_proxy="$url"
+  export HTTP_PROXY="$url" HTTPS_PROXY="$url" ALL_PROXY="$url"
+  local keep="${no_proxy:-${NO_PROXY:-}}"
+  export no_proxy="localhost,127.0.0.1,::1${keep:+,$keep}"
+  export NO_PROXY="$no_proxy"
+}

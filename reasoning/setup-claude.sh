@@ -3,7 +3,8 @@
 # 1. a browser MCP server that drives the working side's GPU Chrome through the tunnelled
 #    CDP port (no browser is ever downloaded onto this host);
 # 2. the local-offload hooks in ~/.claude/settings.json: PreToolUse Bash -> guard-bash.sh,
-#    PreToolUse chrome-devtools MCP -> guard-chrome.sh, SessionStart -> session-start.sh;
+#    PreToolUse chrome-devtools MCP -> guard-chrome.sh, PreToolUse Bash|Read|Grep|Edit|Write
+#    -> guard-private.sh (the proxy details stay private), SessionStart -> session-start.sh;
 # 3. a `claude` shell wrapper sourced from ~/.bashrc (reasoning/shell/claude-relaunch.bash),
 #    so Claude Code can restart itself in place (reasoning/relaunch-claude.sh).
 #
@@ -134,6 +135,7 @@ command -v jq >/dev/null || die "jq not found (apt-get install -y jq)."
 export PUPPETEER_SKIP_DOWNLOAD=1 PUPPETEER_SKIP_CHROMIUM_DOWNLOAD=1 PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1
 
 # ------------------------------------------------------------------ install
+proxy_apply  # npm install -g goes through the proxy when one is set (reasoning/proxy.sh)
 bin="$(command -v "$PKG" || true)"
 if [[ -z "$bin" || $UPDATE -eq 1 ]]; then
   info "Installing $PKG globally (no browser download)..."
@@ -215,17 +217,18 @@ fi
 # ------------------------------------------------------------------ register hooks
 current="$(read_settings)"
 desired="$(jq --arg bash "$(hook_cmd guard-bash.sh)" --arg chrome "$(hook_cmd guard-chrome.sh)" \
-  --arg start "$(hook_cmd session-start.sh)" "$STRIP_OURS"'
+  --arg start "$(hook_cmd session-start.sh)" --arg private "$(hook_cmd guard-private.sh)" "$STRIP_OURS"'
   | .hooks.PreToolUse += [
       {matcher: "Bash", hooks: [{type: "command", command: $bash, timeout: 10}]},
-      {matcher: "^mcp__chrome-devtools__.*$", hooks: [{type: "command", command: $chrome, timeout: 60}]}
+      {matcher: "^mcp__chrome-devtools__.*$", hooks: [{type: "command", command: $chrome, timeout: 60}]},
+      {matcher: "Bash|Read|Grep|Edit|Write", hooks: [{type: "command", command: $private, timeout: 10}]}
     ]
   | .hooks.SessionStart += [{hooks: [{type: "command", command: $start, timeout: 5}]}]
   ' <<<"$current")"
 
 if write_settings "$current" "$desired"; then
   changed=1
-  ok "Registered the local-offload hooks in $SETTINGS (guard-bash, guard-chrome, session-start)."
+  ok "Registered the local-offload hooks in $SETTINGS (guard-bash, guard-chrome, guard-private, session-start)."
 else
   ok "local-offload hooks already registered in $SETTINGS."
 fi

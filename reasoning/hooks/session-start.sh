@@ -67,7 +67,8 @@ update_note() {
   stamp="${XDG_CACHE_HOME:-$HOME/.cache}/local-offload/last-fetch"
   if [[ -z $(find "$stamp" -mmin -1440 2>/dev/null) ]]; then
     mkdir -p "$(dirname "$stamp")" 2>/dev/null && touch "$stamp" 2>/dev/null
-    (setsid git -C "$repo" fetch --tags --quiet origin </dev/null >/dev/null 2>&1 &)
+    # Through the proxy when one is set; an invalid proxy file skips the fetch.
+    (proxy_apply >/dev/null 2>&1 || exit 0; setsid git -C "$repo" fetch --tags --quiet origin </dev/null >/dev/null 2>&1 &)
   fi
   branch=$(git -C "$repo" symbolic-ref --short -q HEAD)
   if [[ $branch == main ]]; then

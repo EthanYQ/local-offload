@@ -19,6 +19,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd -P)"
 source "$ROOT/reasoning/common.sh"
 source "$ROOT/tools/pester-cache.sh"
+proxy_apply
 INSTALLED="${LOCAL_OFFLOAD_INSTALLED:-$HOME/.claude/skills/local-offload}"
 
 version=""

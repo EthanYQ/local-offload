@@ -111,9 +111,9 @@ write_hooks_settings() {
   [[ "$(hooks_line)" != *"guard-bash"* ]]
 }
 
-@test "all three hooks installed: [ OK ] hooks" {
+@test "all four hooks installed: [ OK ] hooks" {
   export FAKE_VERSION_OUT=$'PROTOCOL='"$LOCAL_PROTOCOL"
-  write_hooks_settings guard-bash.sh guard-chrome.sh session-start.sh
+  write_hooks_settings guard-bash.sh guard-chrome.sh guard-private.sh session-start.sh
   run "$PROBE"
   [[ "$output" == *"[ OK ] hooks"* ]]
 }

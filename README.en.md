@@ -34,6 +34,7 @@ Manual deployment, daily use, projects, extensions, updating and uninstalling: [
 - Start the bridge with the desktop shortcut **local-offload bridge** on the working side; stop it with **local-offload bridge (stop)**.
 - On the reasoning side, the agent runs working-side tasks through `reasoning/work-task.sh` and looks at pages through the `chrome-devtools` MCP. Tasks and exit codes: [references/quoting-and-tasks.md](references/quoting-and-tasks.md).
 - Check either side with its read-only probe: `working/probe.ps1 -Reasoning`, `reasoning/probe.sh`.
+- Optional network proxy per side, default direct: `working\proxy.ps1 set` (every working-side connection, the tunnel and Mutagen included), `reasoning/proxy.sh set` (the reasoning side's own git and npm calls). The proxy details are private: the agent reads them only with the user's permission. Details: [README.md](README.md#网络代理).
 
 ## User files
 

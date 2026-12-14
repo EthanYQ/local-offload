@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# setup-claude.sh: the browser MCP entry and the three hooks in ~/.claude/settings.json.
+# setup-claude.sh: the browser MCP entry and the four hooks in ~/.claude/settings.json.
 
 load helpers
 
@@ -28,16 +28,18 @@ hook_entries() {
     '[.hooks[$e][]? | . as $g | .hooks[] | select(.command | contains($s)) | {matcher: $g.matcher, command, timeout, type}]' "$SETTINGS"
 }
 
-@test "the first run registers the three hooks with the marker and the installed path" {
+@test "the first run registers the four hooks with the marker and the installed path" {
   run "$SETUP"
   [ "$status" -eq 0 ]
   [ "$(hook_entries PreToolUse guard-bash.sh)" = \
     "$(jq -cn --arg c "\"$HOOKS/guard-bash.sh\" #local-offload" '[{matcher:"Bash",command:$c,timeout:10,type:"command"}]')" ]
   [ "$(hook_entries PreToolUse guard-chrome.sh)" = \
     "$(jq -cn --arg c "\"$HOOKS/guard-chrome.sh\" #local-offload" '[{matcher:"^mcp__chrome-devtools__.*$",command:$c,timeout:60,type:"command"}]')" ]
+  [ "$(hook_entries PreToolUse guard-private.sh)" = \
+    "$(jq -cn --arg c "\"$HOOKS/guard-private.sh\" #local-offload" '[{matcher:"Bash|Read|Grep|Edit|Write",command:$c,timeout:10,type:"command"}]')" ]
   [ "$(hook_entries SessionStart session-start.sh)" = \
     "$(jq -cn --arg c "\"$HOOKS/session-start.sh\" #local-offload" '[{matcher:null,command:$c,timeout:5,type:"command"}]')" ]
-  [ "$(jq '[.. | .command? // empty | select(endswith(" #local-offload"))] | length' "$SETTINGS")" -eq 3 ]
+  [ "$(jq '[.. | .command? // empty | select(endswith(" #local-offload"))] | length' "$SETTINGS")" -eq 4 ]
 }
 
 @test "a second run leaves settings.json byte-identical and makes no backup" {
@@ -88,7 +90,7 @@ JSON
   run "$SETUP"
   [ "$status" -eq 0 ]
   ! grep -q /old/dev "$SETTINGS"
-  [ "$(jq '.hooks.PreToolUse | length' "$SETTINGS")" -eq 2 ]
+  [ "$(jq '.hooks.PreToolUse | length' "$SETTINGS")" -eq 3 ]
   [ "$(jq '.hooks.SessionStart | length' "$SETTINGS")" -eq 1 ]
   [ "$(hook_entries SessionStart session-start.sh | jq -r '.[0].timeout')" -eq 5 ]
 }

@@ -37,6 +37,7 @@
 set -euo pipefail
 HERE="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
 source "$HERE/common.sh"
+proxy_apply
 REPO="$(cd "$HERE/.." && pwd -P)"
 
 channel=release

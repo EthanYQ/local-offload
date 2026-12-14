@@ -19,7 +19,7 @@ The machines are named by role, never "local" and "remote", because those words 
 Prerequisites: Git and Claude Code on the working side, and SSH access from the working side to the reasoning side (password or key).
 
 ```powershell
-git clone git@github.com:EthanYQ/local-offload.git $env:USERPROFILE\.claude\skills\local-offload
+git clone https://github.com/EthanYQ/local-offload.git $env:USERPROFILE\.claude\skills\local-offload
 pwsh -NoProfile -File $env:USERPROFILE\.claude\skills\local-offload\working\run-task.ps1 -Task self-update   # the newest release
 ```
 
@@ -56,3 +56,7 @@ The skill repository holds only what ships with the skill: behaviour, defaults a
 ## Security
 
 Whoever controls the reasoning side controls the working side. Read the threat model before deploying: [docs/architecture.md](docs/architecture.md#威胁模型) (Chinese). In short: protect the reasoning side as the most valuable machine, run the bridge under a standard Windows account where possible, close the tunnel when it is not in use, and use the bridge only for code that may leave the workstation.
+
+## License
+
+[MIT](LICENSE)

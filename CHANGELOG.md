@@ -9,6 +9,14 @@ Entries from v1.0.0 on are headed by the release tag: `## vX.Y.Z — <date>`. A 
 
 ## Unreleased
 
+### Added
+
+- MIT license.
+
+### Changed
+
+- Install instructions clone over HTTPS, so no GitHub SSH key is needed.
+
 ### Fixed
 
 - The working side no longer leaves `lo-ssh-*.out` / `lo-ssh-*.err` files in `%TEMP%` when an SSH call to the reasoning side is stopped after a timeout.

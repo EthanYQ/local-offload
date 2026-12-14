@@ -38,7 +38,7 @@
 - 工作端可以通过 SSH 登录推理端（密码或密钥均可）。
 
 ```powershell
-git clone git@github.com:EthanYQ/local-offload.git $env:USERPROFILE\.claude\skills\local-offload
+git clone https://github.com/EthanYQ/local-offload.git $env:USERPROFILE\.claude\skills\local-offload
 pwsh -NoProfile -File $env:USERPROFILE\.claude\skills\local-offload\working\run-task.ps1 -Task self-update   # 切换到最新的发布版本
 ```
 
@@ -74,7 +74,7 @@ pwsh -NoProfile -File .\working\handoff.ps1 -Format args            # 输出 set
 推理端：
 
 ```bash
-git clone git@github.com:EthanYQ/local-offload.git ~/.claude/skills/local-offload
+git clone https://github.com/EthanYQ/local-offload.git ~/.claude/skills/local-offload
 ~/.claude/skills/local-offload/reasoning/self-update.sh --only reasoning   # 切换到最新的发布版本
 cd ~/.claude/skills/local-offload
 reasoning/setup-ssh-alias.sh <handoff.ps1 -Format args 输出的参数>
@@ -259,3 +259,7 @@ claude mcp remove -s user chrome-devtools
 # 删除 ~/.ssh/config 中 "# >>> local-offload working-side >>>" 与 "# <<< local-offload working-side <<<" 之间的内容
 rm -rf ~/.config/local-offload ~/.claude/skills/local-offload   # 同时删除推理端的本机笔记，如需保留请先备份
 ```
+
+## 许可证
+
+[MIT](LICENSE)

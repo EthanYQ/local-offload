@@ -20,7 +20,7 @@
 | **工作端**（working side） | 工作站：运行构建、开发服务器、GPU Chrome 等工具，并建立隧道 | Windows | `working/` | `$WORK`、`WORK_*`、`workingDevRoot`、`workingPath` |
 | **推理端**（reasoning side） | agent 编写代码和命令的主机 | Linux（小服务器） | `reasoning/` | `REASONING_*`、`reasoningHost`、`reasoningDevRoot`、`reasoningPath` |
 
-仅在描述平台本身（PowerShell、Windows 桌面、cmd.exe）时使用 Windows / Linux。旧名称的迁移见 [CHANGELOG.md](CHANGELOG.md)。
+仅在描述平台本身（PowerShell、Windows 桌面、cmd.exe）时使用 Windows / Linux。
 
 ## 工作原理
 
@@ -192,7 +192,7 @@ pwsh -NoProfile -File $skill\working\handoff.ps1 -Format env          # 输出�
 
 ## 用户文件
 
-skill 仓库只包含对所有安装都成立的内容：行为、默认值和模板。属于某台机器或某个用户的内容保存在用户文件中，不纳入仓库，也不受 skill 更新影响：
+skill 仓库只包含预装内容：行为、默认值和模板。属于某台机器或某个用户的内容保存在用户文件中，不纳入仓库，也不受 skill 更新影响：
 
 | 内容 | 工作端 | 推理端 | 仓库中的模板 |
 | --- | --- | --- | --- |

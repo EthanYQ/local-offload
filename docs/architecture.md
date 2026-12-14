@@ -168,4 +168,4 @@ Windows 服务（包括 OpenSSH Server 的 `sshd`）运行在 Session 0。Sessio
 - 不为隧道开放入站端口：隧道由工作端向外建立，只监听推理端的 `127.0.0.1`；`setup-host.ps1` 仅在 `-OpenFirewall` 时创建 22 端口入站规则。OpenSSH 安装程序自己添加的入站规则和 sshd 的默认监听不受桥接控制，见上文“可选加固”。
 - 只转发列出的端口：`sshReversePort` → 工作端 22、`cdpPort`，以及扩展在 `extension.json` 中声明的端口。
 - 只结束自己的残留会话：建立隧道前，工作端经自己的 SSH 登录运行 `reasoning/clear-stale-listeners.sh`，它只结束同时满足以下条件的进程：属于同一用户的 sshd 会话进程、监听 `127.0.0.1:<待转发端口>`、其 SSH 连接的对端 IP 与调用方相同、不是调用方自己的会话或其上级进程。其他监听者保持不变并被报告。被结束的也可能是本工作站一条仍在运行、但没有状态文件的隧道（例如非提升的启动看不到的、经 SSH 启动的隧道）；它在工作端的 `ssh.exe` 随之退出。
-- 不绕过或隐藏于安全软件。需要放行时，由用户和 IT 管理员按 [setup-working-side.md 第 7 节](setup-working-side.md#7-安全软件) 加入允许列表。
+- 工作端脚本运行时可能被本机安全软件误报为恶意程序；用户可能需要按 [setup-working-side.md 第 7 节](setup-working-side.md#7-安全软件) 将其加入允许列表。

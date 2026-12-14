@@ -3,7 +3,7 @@
 Read this before troubleshooting a machine, when you learn a fact about one, and before
 editing a checkout of this skill.
 
-The skill checkout holds only what is true for every install: behaviour, defaults,
+The skill checkout holds only what ships with the skill: behaviour, defaults,
 templates. Whatever belongs to one machine or one person lives in the user's own files,
 outside the repository; skill updates do not affect them.
 
@@ -18,8 +18,9 @@ outside the repository; skill updates do not affect them.
 
 ## Machine notes
 
-- They record what is true of that machine only: where tools are installed, its security
-  software and what has been allowlisted, quirks and their fixes, decisions the user made.
+- They record what the skill needs to work on that machine: where tools are installed, its
+  security software and what has been allowlisted, quirks and their fixes, decisions the
+  user made.
 - Read them before troubleshooting that machine; the working side's from the reasoning side
   with `$WORK --cmd 'Get-Content -Raw "$HOME\.local-offload\notes.md" -ErrorAction Ignore' -NoFlush`.
 - When you learn such a fact, add it there (start from `examples/notes.md` if the file is

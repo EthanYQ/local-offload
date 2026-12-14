@@ -1,14 +1,16 @@
 #!/usr/bin/env bash
 # Publish a release of local-offload and move both installs to it. For maintainers.
 #
-#   tools/release.sh vX.Y.Z [--dry-run]
+#   tools/release.sh vX.Y.Z [--dry-run] [--retest]
 #
 # Stops at the first failed step; nothing is tagged before every check and test passed.
 #   1. checks: this checkout is on main, clean and equal to origin/main; vX.Y.Z is a new
 #      semver tag above the newest one; CHANGELOG.md starts with "## vX.Y.Z — <date>"; a
 #      PROTOCOL change since the last release raises at least the minor version.
 #   2. tests: bats tests/reasoning, shellcheck, tests/run-working-portable.sh (pwsh here) and
-#      tools/test-working.sh (the full Pester suite on the working side).
+#      tools/test-working.sh (the full Pester suite on the working side). That last run is
+#      skipped when test-working.sh passed on the same working-side code (working/,
+#      tests/working/, PROTOCOL, the script itself) in the last 7 days; --retest runs it anyway.
 #   3. git tag -a vX.Y.Z, git push origin vX.Y.Z (--dry-run stops before this).
 #   4. the installed skill's reasoning/self-update.sh: both installs, Claude Code's setup,
 #      the bridge, the probe; both sides must end at vX.Y.Z.
@@ -16,13 +18,16 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd -P)"
 source "$ROOT/reasoning/common.sh"
+source "$ROOT/tools/pester-cache.sh"
 INSTALLED="${LOCAL_OFFLOAD_INSTALLED:-$HOME/.claude/skills/local-offload}"
 
 version=""
 dry=0
+retest=0
 while (($#)); do
   case "$1" in
     --dry-run) dry=1; shift ;;
+    --retest) retest=1; shift ;;
     -h|--help) sed -n '2,/^set /{/^set /d; s/^# \{0,1\}//p}' "${BASH_SOURCE[0]}"; exit 0 ;;
     v*) [[ -z "$version" ]] || die "one version only"; version="$1"; shift ;;
     *) die "Unknown argument: $1 (give the version as vX.Y.Z)" ;;
@@ -66,7 +71,11 @@ else
 fi
 "$ROOT/tests/run-working-portable.sh" >/dev/null || die "tests/run-working-portable.sh failed (run it to see why)"
 ok "PowerShell checks here"
-"$ROOT/tools/test-working.sh" || die "Pester on the working side failed"
+if ((!retest)) && reused="$(pester_reusable "$ROOT")"; then
+  ok "Pester on the working side: reusing the pass from $reused"
+else
+  "$ROOT/tools/test-working.sh" || die "Pester on the working side failed"
+fi
 
 if ((dry)); then
   ok "dry run: $version would be tagged now"

@@ -3,6 +3,7 @@
 # from a throwaway copy of this checkout's working/, tests/working/ and PROTOCOL in
 # %TEMP%\lo-test-<random>. The installed skill is never touched; the copy is removed
 # afterwards, also on failure or Ctrl-C. For maintainers; needs the bridge up.
+# A pass on committed code is recorded (tools/pester-cache.sh) so tools/release.sh can reuse it.
 #
 #   tools/test-working.sh [--timeout <seconds>]   (default 900)
 #
@@ -10,6 +11,7 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd -P)"
 source "$ROOT/reasoning/common.sh"
+source "$ROOT/tools/pester-cache.sh"
 load_env
 require_env WORK_ALIAS
 WORK="${LOCAL_OFFLOAD_WORK_TASK:-$HOME/.claude/skills/local-offload/reasoning/work-task.sh}"
@@ -52,3 +54,4 @@ passed="$(sed -n 's/^PESTER_PASSED=//p' <<<"$out" | tr -d '\r')"
 failed="$(sed -n 's/^PESTER_FAILED=//p' <<<"$out" | tr -d '\r')"
 [[ -n "$passed" && "$failed" == 0 ]] || { err "Pester on the working side: ${failed:-no result} failed"; exit 1; }
 ok "Pester on the working side: $passed passed"
+pester_record "$ROOT" "$passed"

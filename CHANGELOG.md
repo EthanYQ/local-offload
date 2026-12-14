@@ -12,6 +12,7 @@ Entries from v1.0.0 on are headed by the release tag: `## vX.Y.Z — <date>`. A 
 ### Added
 
 - MIT license.
+- For maintainers: `tools/release.sh` skips the Pester run on the working side when `tools/test-working.sh` passed on the same working-side code in the last 7 days; `--retest` runs it anyway.
 
 ### Changed
 

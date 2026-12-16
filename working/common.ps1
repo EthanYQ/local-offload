@@ -136,7 +136,7 @@ function Read-LocalOffloadConfig {
         $reasoningPath = [string](Get-ConfigProperty $entry 'reasoningPath' '')
         if (-not $workingPath -or -not $reasoningPath) { continue }
         $name = [string](Get-ConfigProperty $entry 'name' (Split-Path -Leaf $workingPath.TrimEnd('\')))
-        $projects.Add((New-ProjectEntry $name $workingPath $reasoningPath ([int](Get-ConfigProperty $entry 'devServerPort' 0)) (Get-ConfigProperty $entry 'tasks' $null)))
+        $projects.Add((New-ProjectEntry $name $workingPath $reasoningPath ([int](Get-ConfigProperty $entry 'devServerPort' 0)) (Get-ConfigProperty $entry 'tasks' $null) (Get-ConfigProperty $entry 'services' $null)))
     }
     if ($projects.Count -eq 0 -and $legacyWorking -and $legacyReasoning) {
         # Single-project config from before the project list: it becomes the first project.
@@ -176,18 +176,23 @@ function Read-LocalOffloadConfig {
         # User extensions live outside this checkout (docs/extending.md).
         extensionsPath       = [Environment]::ExpandEnvironmentVariables([string](Get-ConfigProperty $raw 'extensionsPath' (Join-Path $env:USERPROFILE '.local-offload\extensions')))
         globalTasks          = $globalTasks
+        # Long-running programs (dev servers, APIs, watchers), top level and per project like
+        # tasks; working/services.ps1. maxServices: how many may run at once; 0 = no limit.
+        globalServices       = Get-ConfigProperty $raw 'services' $null
+        maxServices          = [Math]::Max(0, [int](Get-ConfigProperty $raw 'maxServices' 0))
         tasks                = Merge-TaskTables $globalTasks $(if ($first) { $first.tasks } else { $null })
     }
 }
 
 function New-ProjectEntry {
-    param([string]$Name, [string]$WorkingPath, [string]$ReasoningPath, [int]$DevServerPort = 0, $Tasks = $null)
+    param([string]$Name, [string]$WorkingPath, [string]$ReasoningPath, [int]$DevServerPort = 0, $Tasks = $null, $Services = $null)
     return [pscustomobject]@{
         name          = $Name
         workingPath   = $WorkingPath.TrimEnd('\')
         reasoningPath = $(if ($ReasoningPath -eq '/') { '/' } else { $ReasoningPath.TrimEnd('/') })
         devServerPort = $DevServerPort
         tasks         = $Tasks
+        services      = $Services
     }
 }
 
@@ -241,6 +246,7 @@ function Save-ConfigProjects {
             $entry = [ordered]@{ name = $project.name; workingPath = $project.workingPath; reasoningPath = $project.reasoningPath }
             if ($project.devServerPort) { $entry.devServerPort = $project.devServerPort }
             if ($null -ne $project.tasks) { $entry.tasks = $project.tasks }
+            if ($project.PSObject.Properties['services'] -and $null -ne $project.services) { $entry.services = $project.services }
             [pscustomobject]$entry
         })
     foreach ($legacy in 'reasoningProjectPath', 'workingProjectPath', 'remoteProjectPath', 'localProjectPath') {

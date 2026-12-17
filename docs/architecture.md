@@ -140,6 +140,7 @@ Windows 服务（包括 OpenSSH Server 的 `sshd`）运行在 Session 0。Sessio
 | CDP 端口 | `cdpPort` | `CDP_PORT`（直接编辑 `reasoning.env`） |
 | Vite（`dev` 服务）端口 | `devServerPort` | `DEV_SERVER_PORT`（同上） |
 | 开发目录 | `workingDevRoot`、`reasoningDevRoot` | 不需要 |
+| 交付目录（`deliver.sh`） | 不需要 | `WORK_DELIVER_DIR`（直接编辑 `reasoning.env`；默认工作端 `%USERPROFILE%\Downloads`） |
 | 已配对的项目 | `projects[]`（`name`、`workingPath`、`reasoningPath`，可选 `devServerPort`、`tasks`、`services`），由 `pair.sh` 维护 | 不需要：按调用方所在目录选择项目 |
 | 默认项目（在项目目录外运行脚本时） | 第一个项目 | `REASONING_PROJECT`、`WORK_PROJECT`（`--reasoning-project`、`--working-project`） |
 

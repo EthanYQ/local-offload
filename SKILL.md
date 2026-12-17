@@ -33,6 +33,16 @@ Bridge health is never stored: probe it (`probe.ps1` / `probe.sh`, read-only, se
 4. **A project's dev server is `http://127.0.0.1:<port>` as seen from the working side** (its port: last column of `$WORK projects`; 5173 unless set). Open it in the MCP browser; never `curl` it here. `new_page` / `navigate_page` with that URL starts the service on the port (the `guard-chrome` hook runs `svc-start -Port`); `reload` does not: on `net::ERR_CONNECTION_REFUSED` run `$WORK svc-start` (or `-Service <name>`), then retry. Services of several projects, and several per project (config `services`: web, api, watcher), run side by side; `$WORK svc-list` shows them. Their ports are not forwarded here: call an API with `$WORK --cmd 'Invoke-RestMethod http://127.0.0.1:<port>/…'`.
 5. **The network proxy is private, a higher tier than other machine facts.** Never read, print or change the proxy of either side (`proxy.url`, proxy variables, git or npm proxy settings) without the user's explicit permission, and never copy proxy details or other network details (proxy, hosts, IP addresses, ports) into issue trackers, notes, commits, docs or replies unless the user asked. The state alone (direct / set / invalid) is fine: `reasoning/proxy.sh status`, `working\proxy.ps1 status`, the probes. The `guard-private` hook refuses the rest; with the user's OK, start the Bash command with `LOCAL_OFFLOAD_ALLOW_PROXY_READ=1`. Only the user sets the proxy: ask them to run `reasoning/proxy.sh set` or `working\proxy.ps1 set` themselves (the URL is read without echo). Default: direct. [references/user-files.md](references/user-files.md#network-proxy).
 
+## Showing files to the user
+
+When you make a static file the user should look at right away (an image, an SVG, a video, a rendered page as PDF), copy it to the working side as soon as it is written, without being asked:
+
+```bash
+~/.claude/skills/local-offload/reasoning/deliver.sh <file>...   # prints DELIVERED=<working-side path> per file
+```
+
+Then give the user the `DELIVERED=` path. The folder is `WORK_DELIVER_DIR` in `reasoning.env` (default: the working side's `%USERPROFILE%\Downloads`); a file of the same name is never overwritten (`name (1).ext`). Screenshots taken only for you to check a page are not delivered. Exit 255 or 1: the tunnel is down or the copy failed, see [references/recovery.md](references/recovery.md); give the user the path here instead.
+
 ## Edit → sync → verify loop
 
 Two channels, very different costs: the browser MCP takes ~0.1-0.5 s a call; `$WORK` (SSH + PowerShell) ~1-1.5 s before the command runs. **Iterate through the browser, not `$WORK`.**

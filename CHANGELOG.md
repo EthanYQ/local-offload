@@ -7,6 +7,16 @@ side** is the host where the agent runs (Linux).
 Entries from v1.0.0 on are headed by the release tag: `## vX.Y.Z — <date>`. A protocol change
 (`PROTOCOL`) raises the minor version while at 1.x and is named in its entry.
 
+## v1.6.0 — 2026-12-17
+
+### Added
+
+- `reasoning/deliver.sh <file>...` copies files made on the reasoning side (images, SVGs, videos) to a delivery folder on the working side and prints `DELIVERED=<path>` per file. The folder is `WORK_DELIVER_DIR` in `reasoning.env`, by default `%USERPROFILE%\Downloads`; it is created when missing, and a file of the same name is kept (the copy gets a ` (1)` suffix). The agent delivers a static file the user should look at right after making it.
+
+### Upgrade
+
+- Optional: set `WORK_DELIVER_DIR=<Windows path>` in `~/.config/local-offload/reasoning.env` to deliver somewhere other than Downloads.
+
 ## v1.5.0 — 2026-12-17
 
 Protocol 6.

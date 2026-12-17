@@ -136,6 +136,10 @@ Mutagen 双向同步每个项目目录，排除 `node_modules`、`.git`、`dist`
 
 推理端通过 `reasoning/work-task.sh <任务>` 调用工作端，临时 PowerShell 命令用 `--cmd`；出现问题时先运行 `reasoning/verify-bridge.sh`。全部任务、参数和退出码见 [references/quoting-and-tasks.md](references/quoting-and-tasks.md)（英文）。
 
+### 把文件交给用户
+
+推理端生成、需要用户马上查看的静态文件（图片、SVG、视频等），由 agent 运行 `reasoning/deliver.sh <文件>...` 复制到工作端的交付目录，并告知用户输出的 `DELIVERED=` 路径。交付目录由推理端 `reasoning.env` 的 `WORK_DELIVER_DIR` 指定（Windows 路径），未设置时为工作端的 `%USERPROFILE%\Downloads`；目录不存在时自动创建。目录中已有同名文件时，新文件改名为 `名称 (1).扩展名`，不覆盖原文件。
+
 ### 扩展
 
 其他工具（如 Blender MCP）通过扩展接入。每个工具的 `extension.json` 应放在工作端的扩展目录中（默认 `%USERPROFILE%\.local-offload\extensions`，可用 `config.local.json` 的 `extensionsPath` 修改），声明要转发的端口；然后在推理端运行 `reasoning/work-task.sh ext-reload`。扩展使用独立隧道，主隧道不受影响。本地扩展不受 skill 更新影响。格式、校验规则和 Blender 示例见 [docs/extending.md](docs/extending.md)。

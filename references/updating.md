@@ -6,11 +6,11 @@ Run one command; it updates both sides and checks everything:
 ~/.claude/skills/local-offload/reasoning/self-update.sh          # --channel main: follow the main tip (testing)
 ```
 
-It updates this side, then the working side, re-runs `setup-claude.sh`, restarts the bridge when its code changed, and runs `probe.sh`. Read the `KEY=value` lines at the end:
+It updates this side, then the working side, re-runs `setup-claude.sh`, restarts the bridge when its code changed, and runs `probe.sh`. Read the `KEY=value` lines at the end. Several rows can apply: handle them top to bottom, `CLAUDE_RESTART` always last.
 
 | Result | Do this |
 | --- | --- |
-| exit 0 | Read the CHANGELOG entries after `REASONING_FROM` up to `REASONING_TO`. Do their Upgrade steps the script does not do; ask the user only for what needs them (a UAC prompt). |
+| exit 0 | Read `~/.claude/skills/local-offload/CHANGELOG.md`: the entries after `REASONING_FROM` up to `REASONING_TO`. Do their Upgrade steps the script does not do; ask the user only for what needs them (a UAC prompt). |
 | `REASONING=dirty` / `WORKING=dirty` (exit 2) | That checkout has uncommitted changes, listed above. Tell the user; never overwrite them. |
 | `WORKING=unreachable` | The tunnel is down: [recovery.md](recovery.md), first row; then run the update again. |
 | `BRIDGE=failed` / `BRIDGE=stale` | [recovery.md](recovery.md), the `BRIDGE=` rows. |

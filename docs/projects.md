@@ -1,16 +1,12 @@
-# Projects and pairing
+# 项目与配对
 
-How pairing, project selection and project sync work, for people who maintain or debug the bridge (English). The agent reads the short version, [references/projects.md](../references/projects.md).
+本文说明配对、项目选择和项目同步的工作方式，供维护和排查桥接的人阅读。agent 读取精简版 [references/projects.md](../references/projects.md)。
 
-The bridge serves any number of projects. A project is a folder on the reasoning side
-**paired** with a folder on the working side. Each pair has its own Mutagen session
-(`local-offload-<hash of the working path>`). The git repository lives only on the
-reasoning side; the working-side folder is a build mirror without `.git` (see "Git" in
-[SKILL.md](../SKILL.md)).
+桥接可服务任意数量的项目。一个项目是推理端的一个目录与工作端的一个目录**配对**而成，每对目录有独立的 Mutagen 会话（`local-offload-<工作端路径的哈希>`）。git 仓库只在推理端；工作端目录是不含 `.git` 的构建镜像（见 [SKILL.md](../SKILL.md) 和 [architecture.md](architecture.md#git只在推理端)）。
 
-## Where projects live
+## 项目列表
 
-`working/config.local.json` on the working side holds the list:
+工作端的 `working/config.local.json` 保存项目列表：
 
 ```json
 {
@@ -26,117 +22,62 @@ reasoning side; the working-side folder is a build mirror without `.git` (see "G
 }
 ```
 
-- `workingDevRoot` / `reasoningDevRoot`: the dev folders chosen at deployment. A new
-  project's working-side folder defaults to `workingDevRoot\<folder name>`.
-- `devServerPort`, `tasks` and `services` per project are optional; project `tasks` and
-  `services` override the top-level ones with the same name. `pair.sh` (`project-add`)
-  gives a new project a `devServerPort` that no other project or service uses.
-- `maxServices` (top level, optional): how many services may run at once; unset or 0: no
-  limit. Services: [tasks.md](tasks.md#services).
-- `pair.sh` edits the list (through `project-add`); nothing else needs to. To remove a
-  pair: `work-task.sh project-remove -Project <name>` (ends its session; both folders stay).
+- `workingDevRoot` / `reasoningDevRoot`：部署时选定的两端开发目录。新项目在工作端的目录默认为 `workingDevRoot\<目录名>`。
+- 每个项目的 `devServerPort`、`tasks` 和 `services` 均为可选；项目内的 `tasks`、`services` 覆盖顶层的同名条目。`pair.sh`（经 `project-add`）为新项目分配一个其他项目和服务都未使用的 `devServerPort`。
+- `maxServices`（顶层，可选）：同时运行的服务数上限；未设置或为 0 时不限制。服务见 [tasks.md](tasks.md#服务)。
+- 项目列表由 `pair.sh`（经 `project-add`）维护，无需手动编辑。解除配对：`work-task.sh project-remove -Project <name>`（结束其同步会话，两端目录保留）。
 
-## Which project a call uses
+## 任务在哪个项目中运行
 
-`work-task.sh` sends the git top level of the current directory (or the directory). The
-working side runs project tasks (`--cmd`, config tasks, `svc-*`, `dev-*`, `sync-*`) in the
-paired project containing it. `--project <name>` (or `LOCAL_OFFLOAD_PROJECT=<name>`) picks
-one by name. A folder in no paired project gives exit 4 and `UNPAIRED=<folder>`; `--cmd`
-then runs in the user's home folder instead, so nothing lands in the wrong project.
+`work-task.sh` 发送当前目录的 git 顶层目录（不是 git 仓库时发送当前目录）。工作端在包含该目录的已配对项目中运行项目任务（`--cmd`、配置任务、`svc-*`、`dev-*`、`sync-*`）。`--project <name>`（或 `LOCAL_OFFLOAD_PROJECT=<name>`）按名称指定项目。目录不属于任何已配对项目时，退出码为 4 并输出 `UNPAIRED=<目录>`；此时 `--cmd` 改在用户主目录中运行，避免文件落入错误的项目。
 
-Services of all projects run side by side (`svc-list`). Two services on the same port
-replace each other: projects paired before v1.5.0 share the top-level `devServerPort`, so
-their dev servers still take turns until one gets its own port.
+所有项目的服务可以同时运行（`svc-list`）。同一端口上的两个服务互相替换：v1.5.0 之前配对的项目共用顶层 `devServerPort`，在其中一个获得独立端口之前，它们的开发服务器仍轮流运行。
 
-## Pairing: `reasoning/pair.sh`
+## 配对：`reasoning/pair.sh`
 
-Run it in the project folder on the reasoning side.
+在推理端的项目目录中运行。
 
-| Command | Does |
+| 命令 | 作用 |
 | --- | --- |
-| `pair.sh --init` | project init, run when the skill starts work in the project: paired → resume its Mutagen session, or create it (two-way-safe first, as below) when there is none; exit 0 once it watches, 13 conflicts, 1 error. Not paired → exactly as `--status`. Starting the bridge starts no project session |
-| `pair.sh --status` | exit 0 paired / 10 not paired, a non-empty folder of the same name exists under `workingDevRoot` (`pair.sh --copy` is the default then) / 11 not paired, no such folder or an empty one. Prints what the working-side folder holds (a git repository? uncommitted changes?). When paired and the working-side folder still has a `.git`, prints the `project-detach-git` command |
-| `pair.sh --clone` | pair with `workingDevRoot\<name>` |
-| `pair.sh --with '<path>'` | pair with that working-side folder |
-| `pair.sh --copy` | pair with a new folder `<name>-mirror`, copying `node_modules` and `dist` (below); `--large-ok` copies more than 1 GiB |
-| `--name <name>` | project name when the folder name is taken or has characters other than `A-Z a-z 0-9 . _ -` |
+| `pair.sh --init` | 项目初始化，skill 开始在该项目中工作时运行。已配对：恢复项目的 Mutagen 会话，没有会话时创建（首次同步方式同下）；会话进入 watching 后退出码 0，冲突 13，错误 1。未配对：与 `--status` 相同。启动桥接不会启动任何项目的会话 |
+| `pair.sh --status` | 0 已配对 / 10 未配对，`workingDevRoot` 下有同名的非空目录（此时默认 `pair.sh --copy`）/ 11 未配对，没有同名目录或为空。同时输出工作端目录的内容概况（是否为 git 仓库、有无未提交改动）。已配对但工作端目录仍有 `.git` 时，输出 `project-detach-git` 命令 |
+| `pair.sh --clone` | 与 `workingDevRoot\<name>` 配对 |
+| `pair.sh --with '<path>'` | 与指定的工作端目录配对 |
+| `pair.sh --copy` | 与新目录 `<name>-mirror` 配对，并复制 `node_modules` 和 `dist`（见下文）；`--large-ok` 允许复制超过 1 GiB |
+| `--name <name>` | 目录名已被占用，或含 `A-Z a-z 0-9 . _ -` 以外的字符时，指定项目名 |
 
-`--keep` is gone and exits 2. The reasoning-side folder need not be a git repository or have
-commits.
+`--keep` 已移除，使用时退出码为 2。推理端目录不必是 git 仓库，也不必有提交。
 
-What the agent does with the result is in [references/projects.md](../references/projects.md):
-exit 10 and exit 11 are pairings the agent announces and runs (`--copy`, `--clone`); exit 14 is the user's decision.
+agent 对各退出码的处理见 [references/projects.md](../references/projects.md)：退出码 10 和 11 由 agent 告知用户后直接配对（`--copy`、`--clone`）；退出码 14 由用户决定。
 
-### What pairing does
+### 配对的步骤
 
-1. `project-prepare` on the working side. A missing folder is created. A folder that holds
-   anything (files, a `.git`) is moved as a whole to the sibling
-   `<path>.local-offload-bak-<yyyyMMdd-HHmmss>`, and an empty folder takes its place;
-   `pair.sh` prints the backup path: "moved the folder's old contents to <folder>
-   (nothing deleted)", or "the folder's old contents are in <folder>" when pairing then fails. Services running in that
-   folder are stopped first. Nothing is deleted: tell the user where the old files went.
-2. `project-add` registers the pair in `config.local.json`.
-3. First sync (below), then the session runs as `two-way-resolved`.
-4. The `npm install` hint, when the project has a `package.json` (with `--copy`, only when
-   no `node_modules` was copied).
+1. 工作端执行 `project-prepare`。目录不存在时创建。目录中有任何内容（文件、`.git`）时，整个目录移到同级的 `<path>.local-offload-bak-<yyyyMMdd-HHmmss>`，原位置换成空目录；`pair.sh` 输出备份路径：“moved the folder's old contents to <folder> (nothing deleted)”，配对随后失败时输出 “the folder's old contents are in <folder>”。先停止在该目录中运行的服务。不删除任何内容：须告知用户旧文件的位置。
+2. `project-add` 在 `config.local.json` 中登记这对目录。
+3. 首次同步（见下文），之后会话以 `two-way-resolved` 模式运行。
+4. 项目有 `package.json` 时提示运行 `npm install`（使用 `--copy` 时，只在没有复制 `node_modules` 时提示）。
 
-### Pairing with a copy (`--copy`)
+### 复制配对（`--copy`）
 
-For a working-side checkout the user keeps using (its own `.git`, its own `node_modules`):
-`pair.sh --copy` pairs with a new folder `<workingDevRoot>\<name>-mirror` (or `--with
-'<path>'`); `--copy-from '<path>'` names another checkout to copy from. Nothing is moved:
-the new folder must be missing or empty (`REFUSED=` otherwise). `project-prepare
--CopyFromB64` creates it and copies the checkout's `node_modules` and `dist` folders (at any
-depth, never inside `.git`) to the same places with `robocopy`; links (pnpm, workspaces) stay
-links. A link whose absolute target lies inside the checkout (pnpm's junctions) is pointed at
-the same place in the new folder; other links still point where the originals point. A link
-that cannot be changed is counted in `COPY_WARNING=`. It prints `COPIED=` (the folders, `;`
-between them) and `COPY_WARNING=` (folders copied only in part; pairing goes on and
-`pair.sh` suggests `npm install`).
+适用于用户仍在使用的工作端检出（有自己的 `.git` 和 `node_modules`）：`pair.sh --copy` 与新目录 `<workingDevRoot>\<name>-mirror`（或 `--with '<path>'` 指定的目录）配对；`--copy-from '<path>'` 指定另一个复制来源。不移动任何内容：新目录必须不存在或为空（否则输出 `REFUSED=`）。`project-prepare -CopyFromB64` 创建该目录，并用 `robocopy` 把检出中任意深度（`.git` 内除外）的 `node_modules` 和 `dist` 复制到相同位置；链接（pnpm、workspaces）保持为链接。目标位于检出内部的绝对链接（pnpm 的 junction）改为指向新目录中的相同位置；其他链接仍指向原目标。无法修改的链接计入 `COPY_WARNING=`。输出 `COPIED=`（复制的目录，以 `;` 分隔）和 `COPY_WARNING=`（只复制了一部分的目录；配对继续，`pair.sh` 提示运行 `npm install`）。
 
-Before anything is created, `project-prepare` adds up the size of those folders
-(`COPY_BYTES=`; links are not followed). `pair.sh` passes `-CopyLimitBytes` 1 GiB: over
-it, `project-prepare` prints `COPY_TOO_LARGE=` (the folders) and exits 3, and `pair.sh`
-prints the size and exits 14 with nothing created. `pair.sh --copy --large-ok` copies anyway. Everything else, the sources included, comes from this
-side in the first sync, so a stale checkout never syncs files back here. The checkout
-itself is read only: it stays a normal git repository.
+创建任何内容之前，`project-prepare` 先统计这些目录的大小（`COPY_BYTES=`；不跟随链接）。`pair.sh` 传入 `-CopyLimitBytes` 1 GiB：超过时，`project-prepare` 输出 `COPY_TOO_LARGE=`（相关目录）并以退出码 3 退出，`pair.sh` 输出大小并以退出码 14 退出，不创建任何内容。`pair.sh --copy --large-ok` 照常复制。其余内容（包括源代码）在首次同步时从推理端传入，因此过时的检出不会把文件同步回推理端。检出本身只被读取，仍是普通的 git 仓库。
 
-Exit codes: 0 paired; 2 refused (the folder is a file, overlaps a paired project's folder,
-this reasoning-side folder is already paired, or the name is taken); 14 the copy is over
-1 GiB (`--large-ok`); 13 first-sync
-conflicts; 1 an error, for example a file in the old folder held open by an editor or a dev
-server (`project-prepare` prints `ERROR=…`; close that program and rerun).
+退出码：0 已配对；2 拒绝（目标是文件、与已配对项目的目录重叠、该推理端目录已配对，或名称已占用）；14 复制量超过 1 GiB（`--large-ok`）；13 首次同步有冲突；1 错误，例如旧目录中的文件被编辑器或开发服务器占用（`project-prepare` 输出 `ERROR=…`；关闭该程序后重新运行）。
 
-### First sync
+### 首次同步
 
-The session is created in Mutagen `two-way-safe` mode and flushed once. The working-side
-folder starts empty, so conflicts are rare; a file that exists on both sides with different
-contents is reported instead of letting the working side win. `pair.sh` then exits 13 and
-lists them: `(alpha)` is the working side's copy, `(beta)` the reasoning side's. Ask the user
-which to keep, delete the other, then `work-task.sh --project <name> sync-create`. Without
-conflicts `pair.sh` recreates the session as `two-way-resolved` (the mode every project
-runs in).
+会话先以 Mutagen `two-way-safe` 模式创建并刷新一次。工作端目录起初为空，冲突很少；两端都存在且内容不同的文件会被报告，而不是由工作端覆盖。此时 `pair.sh` 以退出码 13 退出并列出冲突：`(alpha)` 是工作端的副本，`(beta)` 是推理端的副本。由用户决定保留哪一份，删除另一份，再运行 `work-task.sh --project <name> sync-create`。没有冲突时，`pair.sh` 把会话重建为 `two-way-resolved`（所有项目的运行模式）。
 
-### A working-side `.git` from an earlier version
+### 旧版本遗留的工作端 `.git`
 
-Projects paired before single-repository pairing still have a `.git` in the working-side
-folder. `probe.sh` warns `working-git` for the current project. First check that the
-working-side repository holds nothing missing on this side (commits not pushed anywhere);
-push those first. Then `work-task.sh --project <name> project-detach-git` moves that `.git`
-to `%USERPROFILE%\.local-offload\git-backups\<name>-<yyyyMMdd-HHmmss>\.git` and prints the
-path (`MOVED_TO`).
+单仓库配对之前配对的项目，工作端目录中可能仍有 `.git`。`probe.sh` 对当前项目发出 `working-git` 警告。先确认工作端仓库中没有推理端缺少的内容（未推送到任何地方的提交），有则先推送。然后运行 `work-task.sh --project <name> project-detach-git`，它把该 `.git` 移到 `%USERPROFILE%\.local-offload\git-backups\<name>-<yyyyMMdd-HHmmss>\.git` 并输出路径（`MOVED_TO`）。
 
-`node_modules` and `dist` are never synced: after pairing, install dependencies on the
-working side (`work-task.sh --project <name> --cmd 'npm install'`).
+`node_modules` 和 `dist` 不同步：配对后在工作端安装依赖（`work-task.sh --project <name> --cmd 'npm install'`）。
 
-## Sessions
+## 同步会话
 
-- The bridge is global: `start-bridge.ps1` (the desktop double-click) starts only the Mutagen
-  daemon (in the desktop session, so sessions created over SSH work), never a project's
-  session. `stop-bridge.ps1` (and the idle close) pauses every project's session.
-- `pair.sh --init` in the project folder (project init) resumes the project's session, or
-  creates it when there is none (`sync-resume` prints `SESSION=missing` then).
-- From the reasoning side: `sync-status`, `sync-resume`, `sync-flush`, `sync-pause`,
-  `sync-create` (recreates; `-SyncMode two-way-safe` for a cautious resync).
-- `probe.ps1` shows one `sync:<name>` check per project; a paused or missing session is
-  `info` (normal until that project's next init).
+- 桥接是全局的：`start-bridge.ps1`（桌面双击）只启动 Mutagen 守护进程（在桌面会话中启动，使经 SSH 创建的会话可用），不启动任何项目的会话。`stop-bridge.ps1`（以及空闲自动关闭）暂停所有项目的会话。
+- 在项目目录中运行 `pair.sh --init`（项目初始化）恢复该项目的会话，没有会话时创建（此时 `sync-resume` 输出 `SESSION=missing`）。
+- 推理端可用的命令：`sync-status`、`sync-resume`、`sync-flush`、`sync-pause`、`sync-create`（重建；谨慎重新同步时加 `-SyncMode two-way-safe`）。
+- `probe.ps1` 为每个项目显示一项 `sync:<name>` 检查；会话暂停或不存在时为 `info`（在该项目下次初始化之前属于正常）。

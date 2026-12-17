@@ -50,7 +50,7 @@ pwsh -NoProfile -File .\working\init-config.ps1 -TunnelIdleHours 8              
 pwsh -NoProfile -File .\working\init-config.ps1          # 显示当前值；缺少必填项时退出码为 2 并输出 MISSING
 ```
 
-项目通常由推理端的 `reasoning/pair.sh` 配对和登记（工作端目录原有的文件移到备份目录，再由推理端填充），见 [projects.md](projects.md)（英文）。文件不存在时，`start-bridge.ps1` 会在交互式终端中询问推理端主机和第一个项目的两个目录。
+项目通常由推理端的 `reasoning/pair.sh` 配对和登记（工作端目录原有的文件移到备份目录，再由推理端填充），见 [projects.md](projects.md)。文件不存在时，`start-bridge.ps1` 会在交互式终端中询问推理端主机和第一个项目的两个目录。
 
 推理端 SSH 端口不是 22 时，先在工作端的 `~/.ssh/config` 中定义 `Host` 别名，再将别名填入 `reasoningHost`：Mutagen 和隧道原样使用 `reasoningHost`，无法附带端口。
 

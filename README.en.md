@@ -2,7 +2,7 @@
 
 English | [简体中文](README.md)
 
-A short English overview. The full user documentation is in Chinese, starting with [README.md](README.md); the agent docs ([SKILL.md](SKILL.md), [references/](references/)) and the full task and pairing references ([docs/tasks.md](docs/tasks.md), [docs/projects.md](docs/projects.md)) are in English.
+A short English overview. The full user documentation is in Chinese, starting with [README.md](README.md); the agent docs ([SKILL.md](SKILL.md), [references/](references/)) are in English.
 
 Lets an agent (Claude Code) on a small Linux server (the **reasoning side**) use the GPU and memory of a Windows workstation (the **working side**). Vite, `tsc` and builds run on the working side; pages and WebGL are checked in a GPU-accelerated Chrome there; the reasoning side only reasons and edits code. The working side supports Windows only.
 

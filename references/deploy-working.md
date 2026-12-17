@@ -28,7 +28,7 @@ pwsh -NoProfile -File "$SKILL/working/probe.ps1" -Reasoning      # read-only, ~1
 | 0 Orient | (reads all) |
 | 1 Config | `config` |
 | 2 Working → reasoning SSH | `reasoning-ssh` |
-| 3 Reasoning-side prerequisites | `reasoning-tools`, `reasoning-claude`, `reasoning-skill` |
+| 3 Reasoning-side prerequisites | `reasoning-tools`, `reasoning-claude`, `reasoning-skill`, `protocol` |
 | 4 Working-side host | `pwsh`, `sshd`, `mutagen`, `chrome`, `schtask`, `skill`, the reasoning side's key |
 | 5 Bridge | `tunnel`, `sync`, `cdp`, `reasoning-listen` |
 | 6 Reasoning-side config | `reasoning-env`, `reasoning-to-working`, `reasoning-mcp` |
@@ -42,7 +42,7 @@ pwsh -NoProfile -File "$SKILL/working/probe.ps1" -Reasoning      # read-only, ~1
    - **Reasoning host** as this machine reaches it: an alias from `~/.ssh/config` (offer the `Host` entries) or `user@host` plus port.
    - **Dev folders**: where projects live on the working side (offer the parent of the current directory if it holds projects) and on the reasoning side (absolute path). Projects are paired later, from the reasoning side.
    - Optionally a **first project** to pair now (both paths). If its working-side folder already holds files, do not pass it here: it is paired from the reasoning side after phase 6.
-   - **Permissions** for what the probe says is missing: OpenSSH Server / Mutagen / Chrome here (winget, one UAC prompt), packages or Claude Code on the reasoning side, `npm install -g chrome-devtools-mcp` there.
+   - **Permissions** for what the probe says is missing: OpenSSH Server / Mutagen / Chrome here (winget, one UAC prompt), packages or Claude Code on the reasoning side, `npm install -g chrome-devtools-mcp` there (`setup-claude.sh`, phase 6). While `reasoning-ssh` fails the reasoning-side checks cannot run: ask for those permissions now anyway.
 
 ## 1. Config
 

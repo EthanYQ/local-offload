@@ -43,7 +43,7 @@ The command is sent as Base64, so no quoting layer touches it. It is **PowerShel
 
 ```bash
 $WORK --cmd 'Get-ChildItem src -Recurse -Filter *.tsx | Measure-Object | % Count'
-$WORK --cmd - <<'PS'          # single quotes or several lines: quoted heredoc on stdin
+$WORK --cmd - -NoFlush <<'PS'  # single quotes or several lines: quoted heredoc on stdin
 Get-Content 'a b.txt' | Select-String "x"
 PS
 ```

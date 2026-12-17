@@ -7,11 +7,11 @@ side** is the host where the agent runs (Linux).
 Entries from v1.0.0 on are headed by the release tag: `## vX.Y.Z — <date>`. A protocol change
 (`PROTOCOL`) raises the minor version while at 1.x and is named in its entry.
 
-## Unreleased
+## v1.6.1 — 2026-12-17
 
 ### Changed
 
-- The agent docs are shorter: `SKILL.md` keeps only what the agent needs every time, and each file under `references/` keeps only the steps the agent carries out. The full `run-task.ps1` contract (tasks, parameters, output, exit codes) moved to `docs/tasks.md`, how pairing works to `docs/projects.md`; `references/updating.md` holds the update steps. No script changed.
+- The agent docs are shorter: `SKILL.md` keeps only what the agent needs every time, and each file under `references/` keeps only the steps the agent carries out. The full `run-task.ps1` contract (tasks, parameters, output, exit codes) moved to `docs/tasks.md`, how pairing works to `docs/projects.md`, both now in Chinese; `references/updating.md` holds the update steps. No script changed.
 
 ## v1.6.0 — 2026-12-17
 

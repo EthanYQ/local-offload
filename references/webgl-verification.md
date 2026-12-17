@@ -40,12 +40,18 @@ $WORK chrome-gpu       # quick check of the browser: 0 hardware, 2 software
 
 | Result | Do this |
 | --- | --- |
-| `ANGLE (<vendor>, <GPU> … Direct3D11 …)`, `software: false` | Hardware GPU. Go on. A GPU model other than the one in the working side's machine notes is worth a second look (laptop with two GPUs). |
+| `ANGLE (<vendor>, <GPU> … Direct3D11 …)`, `software: false` | Hardware GPU. Go on. A GPU model other than the one in the working side's machine notes ([user-files.md](user-files.md)) is worth a second look (laptop with two GPUs). |
 | `renderer` contains `SwiftShader` | `$WORK chrome-restart`, re-check; still software: tell the user. |
 | `webgl: false` | `$WORK chrome-restart`. |
 | `canvases` empty or `[300,150]` | The app has not mounted its canvas or crashed: read the console. |
 
-The app's own context: `() => { const gl = document.querySelector('canvas').getContext('webgl2'); return gl && gl.getParameter(gl.getExtension('WEBGL_debug_renderer_info').UNMASKED_RENDERER_WEBGL); }`.
+The app's own context (same renderer unless something is wrong):
+
+```js
+() => { const c = document.querySelector('canvas'); const gl = c && (c.getContext('webgl2') || c.getContext('webgl'));
+  const ext = gl && gl.getExtension('WEBGL_debug_renderer_info');
+  return gl ? gl.getParameter(ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER) : null; }
+```
 
 ## 4. Console
 

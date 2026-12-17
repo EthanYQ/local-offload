@@ -1,153 +1,108 @@
-# run-task.ps1: tasks, parameters and exit codes
+# run-task.ps1：任务、参数与退出码
 
-The full contract of `working/run-task.ps1`, for people who maintain or debug the bridge (English). The agent reads the short version, [references/quoting-and-tasks.md](../references/quoting-and-tasks.md).
+`working/run-task.ps1` 的完整契约，供维护和排查桥接的人阅读。agent 读取精简版 [references/quoting-and-tasks.md](../references/quoting-and-tasks.md)。
 
-`working/run-task.ps1` (PowerShell 7, on the working side) is the only entry point the reasoning side
-calls. `reasoning/work-task.sh` builds the call for you:
+`working/run-task.ps1`（PowerShell 7，在工作端）是推理端调用的唯一入口。`reasoning/work-task.sh` 构造调用：
 
 ```text
 ssh working-side "<WORK_PWSH>" -NoProfile -NonInteractive -File "<WORK_RUN_TASK>" <args>
 ```
 
-`WORK_PWSH` and `WORK_RUN_TASK` come from `~/.config/local-offload/reasoning.env`
-(written by `reasoning/setup-ssh-alias.sh`). The default shell of Windows OpenSSH is
-`cmd.exe`, so this is the only quoting layer: two quoted paths plus plain tokens.
+`WORK_PWSH` 和 `WORK_RUN_TASK` 来自 `~/.config/local-offload/reasoning.env`（由 `reasoning/setup-ssh-alias.sh` 写入）。Windows OpenSSH 的默认 shell 是 `cmd.exe`，因此只有这一层引号：两个带引号的路径加若干普通参数。
 
-## Parameters
+## 参数
 
-| Parameter | Meaning |
+| 参数 | 含义 |
 | --- | --- |
-| `-Task <name>` | A built-in task or a key of `tasks` in `working/config.local.json` |
-| `-CommandBase64 <b64>` | UTF-8 PowerShell source, Base64-encoded; mutually exclusive with `-Task` |
-| `-Lines <1-5000>` | Lines of log to show (`svc-logs`, and failure output of `svc-start`). Default 50 |
-| `-WaitSec <1-120>` | How long `svc-start` waits for the port (default: the service's `waitSec`, else 20); `chrome-start` waits `max(30, WaitSec)`. Default 20 |
-| `-Service <name>` | `svc-start`, `svc-stop`, `svc-logs`. Default `dev` |
-| `-Port <n>` | `svc-start` without `-Service`: the service configured for that port |
-| `-All` | `svc-stop`: every service of the project |
-| `-ConfigPath <path>` | Alternative config file (rarely needed) |
-| `-Project <name>` | Run a project task in that paired project (`work-task.sh --project <name>`) |
-| `-ReasoningPathB64 <b64url>` | The reasoning-side folder the caller is in; picks the project. `work-task.sh` passes it |
-| `-NoFlush`, `-Isolated` | Skip the Mutagen flush before config tasks and `-CommandBase64`; run the command in its own pwsh |
-| `-WorkingPathB64` | `project-*` tasks (pairing, driven by `reasoning/pair.sh`) |
-| `-SyncMode two-way-resolved\|two-way-safe` | `sync-create`. Default `two-way-resolved` |
-| `-Extension <name>` | `ext-start`, `ext-stop` |
-| `-Channel release\|main` | `self-update`: the newest release tag, or the `main` tip (for testing). Default `release` |
-| `-IfStale` | `bridge-restart`: restart only when the running bridge holds older code than the checkout |
+| `-Task <name>` | 内置任务，或 `working/config.local.json` 中 `tasks` 的键 |
+| `-CommandBase64 <b64>` | Base64 编码的 UTF-8 PowerShell 代码；与 `-Task` 互斥 |
+| `-Lines <1-5000>` | 显示的日志行数（`svc-logs`，以及 `svc-start` 失败时的输出）。默认 50 |
+| `-WaitSec <1-120>` | `svc-start` 等待端口的时长（默认取服务的 `waitSec`，否则 20）；`chrome-start` 等待 `max(30, WaitSec)`。默认 20 |
+| `-Service <name>` | `svc-start`、`svc-stop`、`svc-logs`。默认 `dev` |
+| `-Port <n>` | 不带 `-Service` 的 `svc-start`：按端口选择服务 |
+| `-All` | `svc-stop`：项目的所有服务 |
+| `-ConfigPath <path>` | 另一个配置文件（很少需要） |
+| `-Project <name>` | 在指定的已配对项目中运行项目任务（`work-task.sh --project <name>`） |
+| `-ReasoningPathB64 <b64url>` | 调用方所在的推理端目录，用于选择项目。由 `work-task.sh` 传入 |
+| `-NoFlush`、`-Isolated` | 配置任务和 `-CommandBase64` 运行前不刷新 Mutagen；命令在独立的 pwsh 进程中运行 |
+| `-WorkingPathB64` | `project-*` 任务（配对，由 `reasoning/pair.sh` 驱动） |
+| `-SyncMode two-way-resolved\|two-way-safe` | `sync-create`。默认 `two-way-resolved` |
+| `-Extension <name>` | `ext-start`、`ext-stop` |
+| `-Channel release\|main` | `self-update`：最新的发布标签，或 `main` 的最新提交（测试用）。默认 `release` |
+| `-IfStale` | `bridge-restart`：仅当运行中的桥接代码比工作副本旧时才重启 |
 
-Paths travel as base64url without padding (`b64url` in `reasoning/common.sh`),
-because `cmd.exe` passes `[-A-Za-z0-9_]` through untouched. `work-task.sh <task> [args…]`
-only forwards extra arguments made of `[-A-Za-z0-9_.:/]`, so `-Lines 200` and
-`-WaitSec 60` work; anything else must go through `--cmd`.
+路径以不带填充的 base64url 传递（`reasoning/common.sh` 中的 `b64url`），因为 `cmd.exe` 原样传递 `[-A-Za-z0-9_]`。`work-task.sh <task> [args…]` 只转发由 `[-A-Za-z0-9_.:/]` 组成的额外参数，因此 `-Lines 200`、`-WaitSec 60` 可用；其他内容须经 `--cmd` 传递。
 
-## Which project a task runs in
+## 任务在哪个项目中运行
 
-Project tasks are config tasks, `-CommandBase64`, `svc-*` (except `svc-list`), `dev-*` and `sync-*`. They run
-in `-Project <name>` if given, else in the paired project whose `reasoningPath` contains
-`-ReasoningPathB64` (longest match), else (an older caller that passes neither) in the
-first project of `projects`. `work-task.sh` passes `-Project` for `--project <name>` or
-`$LOCAL_OFFLOAD_PROJECT`, otherwise the git top level of the current directory (or the
-directory itself; `$LOCAL_OFFLOAD_PROJECT_DIR` overrides it).
+项目任务包括配置任务、`-CommandBase64`、`svc-*`（`svc-list` 除外）、`dev-*` 和 `sync-*`。运行位置依次为：`-Project <name>` 指定的项目；`reasoningPath` 包含 `-ReasoningPathB64` 的已配对项目（最长匹配）；两者都未传入时（旧版调用方），`projects` 中的第一个项目。`work-task.sh` 在指定 `--project <name>` 或 `$LOCAL_OFFLOAD_PROJECT` 时传入 `-Project`，否则传入当前目录的 git 顶层目录（不是 git 仓库时传入当前目录；`$LOCAL_OFFLOAD_PROJECT_DIR` 可覆盖）。
 
-When the folder is in no paired project, project tasks print `UNPAIRED=<folder>` and a
-hint, and exit **4**; run `reasoning/pair.sh` there. `-CommandBase64` still runs, in the
-user's home folder, after the same `UNPAIRED=` line. The other tasks (`chrome-*`,
-`self-update`, `bridge-restart*`, `__version__`, `host-repair`, `projects`, `project-*`, `ext-*`, `svc-list`) need no project.
-`svc-start -Port <n>` falls back to every project's services when the caller's has none on that port.
-`LOCAL_OFFLOAD_PROJECT` and `--project <name>` also apply to `project-*` tasks: `work-task.sh` passes the name as `-Project` unless the arguments already contain `-Project`.
+目录不属于任何已配对项目时，项目任务输出 `UNPAIRED=<目录>` 和提示，退出码为 **4**；在该目录运行 `reasoning/pair.sh`。`-CommandBase64` 输出同样的 `UNPAIRED=` 行后仍会运行，位置为用户主目录。其他任务（`chrome-*`、`self-update`、`bridge-restart*`、`__version__`、`host-repair`、`projects`、`project-*`、`ext-*`、`svc-list`）不需要项目。调用方项目在该端口上没有服务时，`svc-start -Port <n>` 在所有项目的服务中查找。`LOCAL_OFFLOAD_PROJECT` 和 `--project <name>` 同样作用于 `project-*` 任务：参数中没有 `-Project` 时，`work-task.sh` 把名称作为 `-Project` 传入。
 
-## Built-in tasks
+## 内置任务
 
-| Task | What it does | Exit code |
+| 任务 | 作用 | 退出码 |
 | --- | --- | --- |
-| `chrome-start` | If CDP answers on `cdpPort`, prints its version and returns. Otherwise runs the `LocalOffload-ChromeCDP` scheduled task (interactive desktop session, so the GPU is used) and waits for CDP. | 0 ready / 1 task missing, `schtasks` failed, or timeout (prints `chrome-cdp.log` tail) |
-| `chrome-restart` | Stops only the Chrome processes using the debug `chromeProfileDir`, then `chrome-start`. The user's everyday Chrome is untouched. | as `chrome-start`; 1 if stopping failed |
-| `chrome-status` | Prints profile, executable, PIDs and `CDP : healthy` or `CDP : not available …`. | always 0: parse the text |
-| `chrome-gpu` | Opens a background `about:blank` tab over CDP, reads `WEBGL_debug_renderer_info`, closes the tab. Prints `WebGL`, `Vendor`, `Renderer`, `GPU : hardware` or `GPU : software …`. | 0 hardware / 2 SwiftShader or no WebGL / 1 CDP unreachable |
-| `svc-start` | `-Service <name>` (default `dev`) of the project. Already running: returns. Another service on the same port is stopped first (projects sharing the default port replace each other's dev server). A port that something else listens on is left alone. At `maxServices` running services prints `SERVICES_FULL=<max>` and `RUNNING=<project/service,…>`. Otherwise launches the command through WMI so it survives the SSH session, logging to `working/logs/<project>/<service>.log`, and waits up to `-WaitSec` for the port (no port: the process must still run after 1 s). `-Port <n>` instead of `-Service`: the caller's project's service on that port (several there: the running one, else `dev`, else the first by name), else the only one in any project, else the running one among several; none: `NO_SERVICE=<port>`. | 0 listening, already running, still compiling (process alive), or port held by another program / 1 process exited (prints log tail), unknown service / 3 `SERVICES_FULL` / 5 `NO_SERVICE` |
-| `svc-stop` | `-Service <name>` (default `dev`): stops the tracked process tree, then anything else on its port whose command line mentions the project path or `vite`, unless another service owns that port. `-All`: every service of the project. | 0 stopped or nothing to stop / 1 port held by an unknown process, or still listening |
-| `svc-logs` | `-Service <name>` (default `dev`): the last `-Lines` lines of its log. | 0 |
-| `svc-list` | Needs no project. One `SERVICE=<project>/<service>⇥<port or ->⇥running\|stopped\|invalid: …⇥<pid or ->` line per defined service and per other running one, then `MAX_SERVICES=` (0: no limit), `RUNNING=<count>` and `PORT_CONFLICT=<port>⇥<project/service,…>` for each port several defined services share. | 0 |
-| `dev-start`, `dev-stop`, `dev-logs` | `svc-start`, `svc-stop`, `svc-logs` for the `dev` service. | as those |
-| `sync-status` | `mutagen sync list` for this project's session; with conflicts, also the conflicting paths (`(alpha)` = working side, `(beta)` = reasoning side). | 0 watching / 2 conflicts / 1 paused, erroring, or no session |
-| `sync-resume` | `mutagen sync resume` + `flush` for that session, then as `sync-status`. Without a session prints `SESSION=missing` (`pair.sh --init` then creates it). | as `sync-status`; 1 with `SESSION=missing` |
-| `sync-create` | Creates the project's session (replacing an existing one) with `-SyncMode`, waits for it to watch, flushes; then as `sync-status`. Works over SSH: the Mutagen daemon that `start-bridge` starts in the desktop session makes the connection. | as `sync-status` |
-| `sync-pause` | `mutagen sync pause` for that session. | 0 / 1 |
-| `sync-flush` | `mutagen sync flush` for that session (20 s timeout): edits made on the reasoning side reach the working side now instead of at Mutagen's next 10 s rescan. | 0 synced / 1 paused, missing session, or timeout |
-| `host-repair` | Re-registers `LocalOffload-ChromeCDP` for this checkout, started through `conhost --headless` so no console flashes or takes focus; re-creates the desktop shortcuts (start and stop); rewrites config keys from before the working/reasoning rename. Old name: `chrome-task-repair`. Needs no admin rights over SSH. | 0 / 1 registration failed |
-| `self-update` | Updates the working-side checkout that holds `run-task.ps1` to the newest release: fetches the tags and fast-forwards the branch `release` to the newest `vX.Y.Z` tag, creating the branch or switching to it from `main`. Before the first tag exists, and with `-Channel main` (for testing), `git pull --ff-only` of `main`. Needs no config. `reasoning/self-update.sh` does the same for the reasoning-side install. | 0 updated or already current / 2 uncommitted changes there (lists them, touches nothing) / 1 git failed, the checkout is on another branch, the local `release` has diverged from the tag (stays on its branch), or a detached HEAD before the first tag |
-| `bridge-restart` | Restarts the bridge (main tunnel, idle watchdog, extension tunnel) so it runs the checkout's code; project sync and the debug Chrome keep running. Re-registers the scheduled task `LocalOffload-BridgeRestart` and runs it: `bridge-restart.ps1` runs in the desktop session, waits 3 s, opens a rescue tunnel (`rescueReversePort`, default `sshReversePort` + 100, SSH only; it closes by itself after 10 minutes), then `stop-bridge.ps1 -KeepSync` and `start-bridge.ps1 -Headless` (retried once). Returns at once with `BRIDGE_CODE=current\|stale\|down`, `BRIDGE_RESTART=started` and `RESCUE_PORT=`; with `-IfStale` and a bridge that is not stale, `BRIDGE_RESTART=not-needed`. `reasoning/bridge-restart.sh` drives it and waits. | 0 started or not needed / 1 `BRIDGE_RESTART=busy` (a restart runs), or `failed` (`schtasks` failed: no interactive login) |
-| `bridge-restart-status` | The last restart: `STATUS=requested\|running\|rescue-failed\|done`, `OK=True\|False`, `STOP_EXIT=`, `START_EXIT=`, `ERROR=`, `BRIDGE_CODE=`, then the last `-Lines` lines of `working\.state\bridge-restart.log`. Ask it through the rescue tunnel while the main one is down: `LOCAL_OFFLOAD_SSH_PORT=<port> $WORK bridge-restart-status`. | 0 |
-| `__version__` | Prints `PROTOCOL=<n>` (the `PROTOCOL` file) and `REV=<git describe: v1.0.0, v1.0.0-2-gabc1234, or a short sha before the first release; unknown>`. Needs no project and no config. `probe.sh` calls it. | 0 |
-| `projects` | Prints `WORKING_DEV_ROOT=`, `REASONING_DEV_ROOT=` and one `PROJECT=<name>⇥<reasoning path>⇥<working path>⇥<port>` line per project. | 0 |
-| `project-lookup` | `-ReasoningPathB64 [-WorkingPathB64]`: `PAIRED=` (project containing that folder), the candidate working-side folder (`-WorkingPathB64`, else `workingDevRoot\<folder name>`) and what it holds: `EXISTS`, `EMPTY`, `IS_GIT`, `ORIGIN`, `HEAD`, `BRANCH`, `DIRTY`, `USED_BY`, `NAME_TAKEN`; `PAIRED_HAS_GIT=1\|0` says whether the paired project's working-side folder contains `.git`. | 0 |
-| `project-prepare` | `-WorkingPathB64 -ReasoningPathB64`: makes the folder an empty one. A missing folder is created; a non-empty one is moved whole to `<path>.local-offload-bak-<yyyyMMdd-HHmmss>` (services running in it are stopped first). With `-CopyFromB64 <checkout>` (`pair.sh --copy`) nothing is moved: the folder must be missing or empty, and the checkout's `node_modules` and `dist` folders are copied in (`COPIED=`, `COPY_WARNING=`; the checkout is unchanged). It prints their size first (`COPY_BYTES=`); with `-CopyLimitBytes <n>` and more than that, `COPY_TOO_LARGE=<folders>` and exit 3, nothing created. Prints `PREPARED=<path>`, `MOVED_TO=<backup or empty>`; refusals print `REFUSED=<reason>`, failures `ERROR=<message>`. | 0 / 2 refused (a file, overlaps a paired project's folder, the reasoning-side folder is already paired; with `-CopyFromB64`: a non-empty folder, a missing checkout, or the two overlap) / 3 copy over `-CopyLimitBytes` / 1 error (nothing half-moved) |
-| `project-detach-git` | `-Project <name>` (`work-task.sh --project <name> project-detach-git`): moves `<workingPath>\.git` to `%USERPROFILE%\.local-offload\git-backups\<name>-<yyyyMMdd-HHmmss>\.git`. Prints `MOVED_TO=<path>` (empty when there was no `.git`). | 0 / 4 unknown project / 1 error |
-| `project-add` | `-Project <name> -WorkingPathB64 -ReasoningPathB64`: adds the pair to `projects` in `config.local.json` with a `devServerPort` no other project or service uses and nothing listens on (from the top-level port up; prints `DEV_SERVER_PORT=`). | 0 added or already there / 1 conflicts with another project |
-| `project-remove` | `-Project <name>`: stops its services, terminates its Mutagen session and removes it from the config; both folders stay. | 0 / 1 |
-| `ext-list` | `EXTENSIONS_PATH=`, `EXT_TUNNEL=running pid …: <forwards>` or `stopped`, and one `EXT=<name>⇥<status>⇥forwards: …⇥start\|no start⇥<description>` line per extension (status: `enabled, up` / `enabled, down` / `disabled` / `invalid: <reason>`). See [extending.md](extending.md). | 0 |
-| `ext-reload` | Restarts the extension tunnel (a second SSH tunnel, through WMI so it outlives the call) with the forwards of every enabled, valid extension; the main tunnel is untouched. | 0 / 1 failed (prints `working/ext-tunnel.log`) |
-| `ext-start` | `-Extension <name>`: makes sure the extension tunnel runs; if the tool's health port is not listening, runs its `start` command detached (no window) and waits `waitSec`. | 0 up / 2 not running and no `start` (the user starts it) / 1 failed |
-| `ext-stop` | `-Extension <name>`: runs its `stop` command, else stops what `ext-start` started. | 0 / the stop command's code |
+| `chrome-start` | CDP 在 `cdpPort` 上响应时，输出其版本后返回。否则运行计划任务 `LocalOffload-ChromeCDP`（在交互式桌面会话中运行，从而使用 GPU）并等待 CDP。 | 0 就绪 / 1 计划任务不存在、`schtasks` 失败或超时（输出 `chrome-cdp.log` 末尾） |
+| `chrome-restart` | 只停止使用调试 `chromeProfileDir` 的 Chrome 进程，然后执行 `chrome-start`。用户日常使用的 Chrome 不受影响。 | 同 `chrome-start`；停止失败时为 1 |
+| `chrome-status` | 输出配置目录、可执行文件、PID，以及 `CDP : healthy` 或 `CDP : not available …`。 | 始终为 0：须解析文本 |
+| `chrome-gpu` | 经 CDP 打开一个后台 `about:blank` 标签页，读取 `WEBGL_debug_renderer_info` 后关闭。输出 `WebGL`、`Vendor`、`Renderer`，以及 `GPU : hardware` 或 `GPU : software …`。 | 0 硬件 / 2 SwiftShader 或无 WebGL / 1 CDP 不可达 |
+| `svc-start` | 启动项目的 `-Service <name>`（默认 `dev`）。已在运行则直接返回。先停止同一端口上的其他服务（共用默认端口的项目互相替换开发服务器）。其他程序占用的端口不受影响。运行中的服务数达到 `maxServices` 时输出 `SERVICES_FULL=<max>` 和 `RUNNING=<project/service,…>`。否则经 WMI 启动命令（SSH 会话结束后继续运行），日志写入 `working/logs/<project>/<service>.log`，并最多等待 `-WaitSec` 秒直到端口监听（没有端口的服务：1 秒后进程仍在运行即可）。用 `-Port <n>` 代替 `-Service` 时，选择调用方项目中使用该端口的服务（有多个时依次取运行中的、`dev`、按名称排序的第一个）；调用方项目没有时，取所有项目中唯一的那个，有多个时取运行中的；都没有时输出 `NO_SERVICE=<port>`。 | 0 已监听、已在运行、仍在编译（进程存活）或端口被其他程序占用 / 1 进程退出（输出日志末尾）或服务未知 / 3 `SERVICES_FULL` / 5 `NO_SERVICE` |
+| `svc-stop` | `-Service <name>`（默认 `dev`）：停止跟踪的进程树，再停止该端口上命令行含项目路径或 `vite` 的其他进程（端口属于另一个服务时除外）。`-All`：项目的所有服务。 | 0 已停止或无需停止 / 1 端口被未知进程占用，或仍在监听 |
+| `svc-logs` | `-Service <name>`（默认 `dev`）：其日志的最后 `-Lines` 行。 | 0 |
+| `svc-list` | 不需要项目。每个已定义的服务和其他运行中的服务各输出一行 `SERVICE=<project>/<service>⇥<端口或 ->⇥running\|stopped\|invalid: …⇥<PID 或 ->`，然后输出 `MAX_SERVICES=`（0 表示不限制）、`RUNNING=<数量>`，以及多个已定义服务共用的每个端口的 `PORT_CONFLICT=<port>⇥<project/service,…>`。 | 0 |
+| `dev-start`、`dev-stop`、`dev-logs` | `dev` 服务的 `svc-start`、`svc-stop`、`svc-logs`。 | 同对应任务 |
+| `sync-status` | 本项目会话的 `mutagen sync list`；有冲突时同时列出冲突路径（`(alpha)` = 工作端，`(beta)` = 推理端）。 | 0 watching / 2 冲突 / 1 暂停、出错或没有会话 |
+| `sync-resume` | 对该会话执行 `mutagen sync resume` 和 `flush`，然后同 `sync-status`。没有会话时输出 `SESSION=missing`（之后由 `pair.sh --init` 创建）。 | 同 `sync-status`；`SESSION=missing` 时为 1 |
+| `sync-create` | 以 `-SyncMode` 创建项目的会话（替换已有会话），等待进入 watching 并刷新，然后同 `sync-status`。可经 SSH 运行：连接由 `start-bridge` 在桌面会话中启动的 Mutagen 守护进程建立。 | 同 `sync-status` |
+| `sync-pause` | 对该会话执行 `mutagen sync pause`。 | 0 / 1 |
+| `sync-flush` | 对该会话执行 `mutagen sync flush`（超时 20 秒）：推理端的改动立即到达工作端，不必等 Mutagen 下一次 10 秒扫描。 | 0 已同步 / 1 暂停、会话不存在或超时 |
+| `host-repair` | 为本工作副本重新注册 `LocalOffload-ChromeCDP`（经 `conhost --headless` 启动，不闪控制台、不抢焦点）；重建桌面快捷方式（启动和停止）；改写 working/reasoning 改名之前的配置键。旧名 `chrome-task-repair`。经 SSH 运行时不需要管理员权限。 | 0 / 1 注册失败 |
+| `self-update` | 把包含 `run-task.ps1` 的工作端工作副本更新到最新发布：获取标签，把 `release` 分支快进到最新的 `vX.Y.Z` 标签（必要时创建该分支，或从 `main` 切换过去）。第一个标签出现之前，以及使用 `-Channel main`（测试用）时，对 `main` 执行 `git pull --ff-only`。不需要配置。`reasoning/self-update.sh` 对推理端的安装执行相同操作。 | 0 已更新或已是最新 / 2 有未提交的改动（列出改动，不做修改）/ 1 git 失败、工作副本在其他分支、本地 `release` 与标签分叉（停留在原分支），或第一个标签之前处于分离 HEAD |
+| `bridge-restart` | 重启桥接（主隧道、空闲看门狗、扩展隧道），使其运行工作副本中的代码；项目同步和调试 Chrome 继续运行。重新注册并运行计划任务 `LocalOffload-BridgeRestart`：`bridge-restart.ps1` 在桌面会话中运行，等待 3 秒，打开救援隧道（`rescueReversePort`，默认 `sshReversePort` + 100，只转发 SSH；10 分钟后自动关闭），然后执行 `stop-bridge.ps1 -KeepSync` 和 `start-bridge.ps1 -Headless`（失败重试一次）。立即返回 `BRIDGE_CODE=current\|stale\|down`、`BRIDGE_RESTART=started` 和 `RESCUE_PORT=`；使用 `-IfStale` 且桥接代码不旧时返回 `BRIDGE_RESTART=not-needed`。由 `reasoning/bridge-restart.sh` 驱动并等待。 | 0 已启动或无需重启 / 1 `BRIDGE_RESTART=busy`（已有重启在进行）或 `failed`（`schtasks` 失败：没有交互式登录） |
+| `bridge-restart-status` | 最近一次重启：`STATUS=requested\|running\|rescue-failed\|done`、`OK=True\|False`、`STOP_EXIT=`、`START_EXIT=`、`ERROR=`、`BRIDGE_CODE=`，然后是 `working\.state\bridge-restart.log` 的最后 `-Lines` 行。主隧道断开期间经救援隧道查询：`LOCAL_OFFLOAD_SSH_PORT=<port> $WORK bridge-restart-status`。 | 0 |
+| `__version__` | 输出 `PROTOCOL=<n>`（`PROTOCOL` 文件）和 `REV=<git describe：v1.0.0、v1.0.0-2-gabc1234，第一次发布前为短 SHA；或 unknown>`。不需要项目和配置。由 `probe.sh` 调用。 | 0 |
+| `projects` | 输出 `WORKING_DEV_ROOT=`、`REASONING_DEV_ROOT=`，以及每个项目一行 `PROJECT=<name>⇥<推理端路径>⇥<工作端路径>⇥<端口>`。 | 0 |
+| `project-lookup` | `-ReasoningPathB64 [-WorkingPathB64]`：`PAIRED=`（包含该目录的项目）、候选的工作端目录（`-WorkingPathB64`，否则 `workingDevRoot\<目录名>`）及其内容：`EXISTS`、`EMPTY`、`IS_GIT`、`ORIGIN`、`HEAD`、`BRANCH`、`DIRTY`、`USED_BY`、`NAME_TAKEN`；`PAIRED_HAS_GIT=1\|0` 表示已配对项目的工作端目录是否含 `.git`。 | 0 |
+| `project-prepare` | `-WorkingPathB64 -ReasoningPathB64`：使目标成为空目录。目录不存在时创建；非空目录整体移到 `<path>.local-offload-bak-<yyyyMMdd-HHmmss>`（先停止在其中运行的服务）。带 `-CopyFromB64 <检出>`（`pair.sh --copy`）时不移动任何内容：目标须不存在或为空，并复制检出中的 `node_modules` 和 `dist`（`COPIED=`、`COPY_WARNING=`；检出不变）。先输出其大小（`COPY_BYTES=`）；带 `-CopyLimitBytes <n>` 且超过时，输出 `COPY_TOO_LARGE=<目录>`，退出码 3，不创建任何内容。输出 `PREPARED=<path>`、`MOVED_TO=<备份路径或空>`；拒绝时输出 `REFUSED=<原因>`，失败时输出 `ERROR=<信息>`。 | 0 / 2 拒绝（目标是文件、与已配对项目的目录重叠、推理端目录已配对；带 `-CopyFromB64` 时：目标非空、检出不存在或两者重叠）/ 3 复制量超过 `-CopyLimitBytes` / 1 错误（不会只移动一半） |
+| `project-detach-git` | `-Project <name>`（`work-task.sh --project <name> project-detach-git`）：把 `<workingPath>\.git` 移到 `%USERPROFILE%\.local-offload\git-backups\<name>-<yyyyMMdd-HHmmss>\.git`。输出 `MOVED_TO=<path>`（没有 `.git` 时为空）。 | 0 / 4 项目未知 / 1 错误 |
+| `project-add` | `-Project <name> -WorkingPathB64 -ReasoningPathB64`：把这对目录加入 `config.local.json` 的 `projects`，并分配一个其他项目和服务都未使用、也没有程序监听的 `devServerPort`（从顶层端口往上找；输出 `DEV_SERVER_PORT=`）。 | 0 已添加或已存在 / 1 与其他项目冲突 |
+| `project-remove` | `-Project <name>`：停止其服务，结束其 Mutagen 会话并从配置中删除；两端目录保留。 | 0 / 1 |
+| `ext-list` | `EXTENSIONS_PATH=`、`EXT_TUNNEL=running pid …: <转发>` 或 `stopped`，以及每个扩展一行 `EXT=<name>⇥<状态>⇥forwards: …⇥start\|no start⇥<说明>`（状态：`enabled, up` / `enabled, down` / `disabled` / `invalid: <原因>`）。见 [extending.md](extending.md)。 | 0 |
+| `ext-reload` | 按所有已启用且有效的扩展的转发配置重启扩展隧道（第二条 SSH 隧道，经 WMI 启动，调用结束后继续运行）；主隧道不受影响。 | 0 / 1 失败（输出 `working/ext-tunnel.log`） |
+| `ext-start` | `-Extension <name>`：确保扩展隧道在运行；工具的健康检查端口未监听时，在后台（无窗口）运行其 `start` 命令并等待 `waitSec`。 | 0 已运行 / 2 未运行且没有 `start`（由用户启动）/ 1 失败 |
+| `ext-stop` | `-Extension <name>`：运行其 `stop` 命令，没有时停止 `ext-start` 启动的进程。 | 0 / stop 命令的退出码 |
 
-## Config tasks
+## 配置任务
 
-Any other name is looked up in `tasks` in `working/config.local.json` on the working side
-(the top-level table, overridden by the project's own `tasks`), either
-`"name": "command"` or `"name": { "command": "…", "cwd": "relative/or/absolute" }`.
-The default `cwd` is the project's working-side folder. Placeholders `{{devServerPort}}`,
-`{{workingProjectPath}}` and `{{reasoningProjectPath}}` are expanded for the project.
+其他名称在工作端 `working/config.local.json` 的 `tasks` 中查找（顶层表，被项目自己的 `tasks` 覆盖），格式为 `"name": "command"` 或 `"name": { "command": "…", "cwd": "相对或绝对路径" }`。`cwd` 默认为项目的工作端目录。占位符 `{{devServerPort}}`、`{{workingProjectPath}}` 和 `{{reasoningProjectPath}}` 按项目展开。
 
-The example config defines `typecheck`, `build` and `dev-start` (the command of the `dev`
-service when `services` has no `dev`). An unknown name prints
-every known task and exits 1; `work-task.sh --list` uses that and exits 0.
+示例配置定义了 `typecheck`、`build` 和 `dev-start`（`services` 中没有 `dev` 时作为 `dev` 服务的命令）。名称未知时列出所有已知任务，退出码 1；`work-task.sh --list` 利用这一点，退出码 0。
 
-The command's own exit code is returned (`$LASTEXITCODE`, or 1 if a cmdlet failed).
+返回命令自身的退出码（`$LASTEXITCODE`，cmdlet 失败时为 1）。
 
-Config tasks and `-CommandBase64` first run `mutagen sync flush` (never fatal: a paused
-session prints a warning and the command runs on the files as they are), so a check right
-after an edit on the reasoning side sees that edit. `-NoFlush` skips it. Commands run inside
-run-task's own pwsh process, in a child scope with strict mode off and
-`$ErrorActionPreference = 'Continue'`; `-Isolated` uses a separate pwsh process instead
-(same exit codes; use it when the command changes process-wide state).
-Output is UTF-8, so Chinese text survives; Windows tools may still print ANSI colour codes.
+配置任务和 `-CommandBase64` 先执行 `mutagen sync flush`（失败不致命：会话暂停时输出警告，命令在现有文件上运行），因此推理端改动后立即运行的检查能看到改动。`-NoFlush` 跳过此步。命令在 run-task 自己的 pwsh 进程中运行，位于关闭严格模式、`$ErrorActionPreference = 'Continue'` 的子作用域；`-Isolated` 改用独立的 pwsh 进程（退出码相同；命令会修改进程级状态时使用）。输出为 UTF-8，中文不会乱码；Windows 工具仍可能输出 ANSI 颜色码。
 
-## Services
+## 服务
 
-Long-running programs (dev servers, APIs, watchers) are `services` in
-`working/config.local.json`: a top-level table, overridden by the project's own `services`,
-either `"name": "command"` or
-`"name": { "command": "…", "port": 8080, "cwd": "relative/or/absolute", "waitSec": 60 }`.
-Names use letters, digits and `. _ -`.
+长时间运行的程序（开发服务器、API、watcher）在 `working/config.local.json` 的 `services` 中定义：顶层表，被项目自己的 `services` 覆盖，格式为 `"name": "command"` 或 `"name": { "command": "…", "port": 8080, "cwd": "相对或绝对路径", "waitSec": 60 }`。名称只能使用字母、数字和 `. _ -`。
 
-- Every project has a `dev` service: the `dev` entry if there is one, else the `dev-start`
-  task's command, else `npm run dev -- --port {{port}} --host 127.0.0.1 --strictPort`.
-  Its port is the project's `devServerPort` unless the entry sets `port`.
-- Placeholders: `{{port}}` (the service's port) and those of config tasks.
-- Any number run at once; top-level `maxServices` (default 0: no limit) caps how many.
-  Starting a service stops another service on the same port. `pair.sh` gives each new
-  project its own `devServerPort`.
-- State: `working/.state/services/<project>/<service>.json`; log:
-  `working/logs/<project>/<service>.log`. The single `vite.json` of earlier versions
-  becomes the `dev` service of its project on the first `svc-*` call.
-- On demand: the `guard-chrome` hook runs `svc-start -Port <n>` when `new_page` or
-  `navigate_page` opens `http://127.0.0.1:<n>` or `http://localhost:<n>` (at most every
-  15 s per port and session; output on stderr; never blocks the call).
-- Ports stay on the working side. The debug Chrome reaches them there; call an API with
-  `--cmd 'Invoke-RestMethod http://127.0.0.1:<port>/…'`. To reach a port from the
-  reasoning side, forward it with an extension ([extending.md](extending.md)).
+- 每个项目都有 `dev` 服务：有 `dev` 条目时用它，否则用 `dev-start` 任务的命令，再否则用 `npm run dev -- --port {{port}} --host 127.0.0.1 --strictPort`。端口为项目的 `devServerPort`，条目中设置了 `port` 时除外。
+- 占位符：`{{port}}`（服务的端口），以及配置任务的占位符。
+- 可同时运行任意数量；顶层 `maxServices`（默认 0：不限制）设置上限。启动一个服务会停止同一端口上的其他服务。`pair.sh` 为每个新项目分配独立的 `devServerPort`。
+- 状态：`working/.state/services/<project>/<service>.json`；日志：`working/logs/<project>/<service>.log`。早期版本的单个 `vite.json` 在首次调用 `svc-*` 时转为其项目的 `dev` 服务。
+- 按需启动：`new_page` 或 `navigate_page` 打开 `http://127.0.0.1:<n>` 或 `http://localhost:<n>` 时，`guard-chrome` hook 运行 `svc-start -Port <n>`（每个端口每个会话最多 15 秒一次；输出写到 stderr；不阻塞调用）。
+- 端口只在工作端。调试 Chrome 在工作端访问这些端口；调用 API 用 `--cmd 'Invoke-RestMethod http://127.0.0.1:<port>/…'`。需要从推理端访问某个端口时，用扩展转发（[extending.md](extending.md)）。
 
-## Ad-hoc commands: `-CommandBase64`
+## 临时命令：`-CommandBase64`
 
-Bash → SSH → `cmd.exe` → `pwsh` re-parses quotes at every hop, so a command like
-`Get-Content 'a b.txt' | Select-String "x"` breaks in transit. Base64 has no characters
-any of those layers treat specially.
+Bash → SSH → `cmd.exe` → `pwsh` 每一层都会重新解析引号，因此 `Get-Content 'a b.txt' | Select-String "x"` 这样的命令在传输中会被破坏。Base64 不含任何一层会特殊处理的字符。
 
 ```bash
 reasoning/work-task.sh --cmd 'Get-ChildItem src -Recurse -Filter *.tsx | Measure-Object | % Count'
 ```
 
-A command with single quotes or several lines goes on stdin as a quoted heredoc, which
-bash passes through untouched:
+含单引号或多行的命令，以带引号的 heredoc 从 stdin 传入，bash 不做任何处理：
 
 ```bash
 reasoning/work-task.sh --cmd - <<'PS'
@@ -156,52 +111,30 @@ Get-Content 'a b.txt' | Select-String "x"
 PS
 ```
 
-Either form is the same as:
+两种写法都等同于：
 
 ```bash
-B64=$(printf '%s' "$CMD" | base64 -w0)       # UTF-8 bytes, no line wrapping
+B64=$(printf '%s' "$CMD" | base64 -w0)       # UTF-8 字节，不换行
 ssh working-side "\"$WORK_PWSH\" -NoProfile -NonInteractive -File \"$WORK_RUN_TASK\" -CommandBase64 $B64"
 ```
 
-Notes:
+说明：
 
-- The command is **PowerShell**, not bash: `;` separates statements, `$env:NAME` reads
-  environment variables, `Test-Path`, `Get-Content -Tail`, `Select-String` replace
-  `test`, `tail`, `grep`.
-- It runs in the project's working-side folder (see "Which project"), so relative paths
-  work. Outside a paired project it runs in the user's home folder.
-- `work-task.sh` exits with the command's exit code; `--cmd 'exit 7'` exits 7.
-- Use `printf '%s'`, not `echo`, so no trailing newline is encoded; `-w0` keeps the
-  Base64 on one line (GNU coreutils).
-- Interpolate bash values before encoding: `--cmd "Get-Content -Tail 20 '$file'"`, and
-  keep single quotes out of `$file` or double them (`''`). An unquoted heredoc
-  (`<<PS`) also interpolates, but then escape every PowerShell `$` as `\$`; prefer `<<'PS'`.
-- Never call `ssh` directly in a loop that reads stdin without `ssh -n`: ssh swallows
-  the rest of the input. `work-task.sh` is safe except with `--cmd -`, which reads stdin.
-- When `work-task.sh` goes away before the call returns (killed, a Bash timeout, the
-  connection lost), the working side stops the run and every process it started, and logs
-  that in `working/run-task.log`. Use a service (`svc-start`) for anything that must keep running, or
-  add a config task.
-- Never run `ssh <reasoningHost>` (or anything else that connects back to the reasoning
-  side) inside `--cmd`: from the SSH session the Windows ssh client may never exit.
-  `probe.ps1 -Reasoning` and `start-bridge` run from the working side's desktop.
+- 命令是 **PowerShell**，不是 bash：`;` 分隔语句，`$env:NAME` 读取环境变量，用 `Test-Path`、`Get-Content -Tail`、`Select-String` 代替 `test`、`tail`、`grep`。
+- 在项目的工作端目录中运行（见“任务在哪个项目中运行”），相对路径可用。不在已配对项目中时，在用户主目录中运行。
+- `work-task.sh` 返回命令的退出码；`--cmd 'exit 7'` 返回 7。
+- 用 `printf '%s'` 而不是 `echo`，避免编码末尾换行；`-w0` 使 Base64 保持一行（GNU coreutils）。
+- bash 变量在编码前展开：`--cmd "Get-Content -Tail 20 '$file'"`，`$file` 中不能有单引号，或将其写成两个（`''`）。不带引号的 heredoc（`<<PS`）也会展开变量，但须把每个 PowerShell 的 `$` 写成 `\$`；优先使用 `<<'PS'`。
+- 在读取 stdin 的循环中直接调用 `ssh` 时须加 `ssh -n`，否则 ssh 会读走其余输入。`work-task.sh` 没有这个问题，`--cmd -` 除外（它读取 stdin）。
+- `work-task.sh` 在调用返回前退出时（被结束、Bash 超时、连接断开），工作端停止本次运行及其启动的所有进程，并记录到 `working/run-task.log`。需要持续运行的程序用服务（`svc-start`），或添加配置任务。
+- 不要在 `--cmd` 中运行 `ssh <reasoningHost>` 或其他连回推理端的命令：在 SSH 会话中，Windows 的 ssh 客户端可能永远不退出。`probe.ps1 -Reasoning` 和 `start-bridge` 在工作端桌面上运行。
 
-## Time limits: `--timeout`
+## 时间限制：`--timeout`
 
-`work-task.sh --timeout <s> <task|--cmd …>` (1-604800 seconds) stops the run and every
-process it started after that many seconds and exits **124**, with a
-`[local-offload] 超过 N 秒（--timeout）…` line. Without it there is no limit, so long builds
-are not cut short. Use it for a command that may hang, such as a test runner that waits
-for input or a network call. `--timeout` and `--project` may come in either order before
-the task.
+`work-task.sh --timeout <s> <task|--cmd …>`（1-604800 秒）到时停止本次运行及其启动的所有进程，退出码 **124**，并输出 `[local-offload] 超过 N 秒（--timeout）…`。不指定时没有限制，长时间构建不会被中断。用于可能挂起的命令，例如等待输入的测试运行器或网络调用。`--timeout` 和 `--project` 可以任意顺序写在任务之前。
 
-`work-task.sh` keeps the call's standard input open for as long as it waits (passing
-`-WatchCaller`); commands on the working side get NUL as input instead, so a prompt gets
-end of file at once. A working side before protocol 4 is called again without
-`-WatchCaller` and has neither guard.
+`work-task.sh` 在等待期间保持调用的标准输入打开（传入 `-WatchCaller`）；工作端的命令改为从 NUL 读取输入，因此提示输入会立即得到文件结束。协议 4 之前的工作端会不带 `-WatchCaller` 重新调用一次，两项保护都没有。
 
-## Timing
+## 耗时
 
-Each call costs about 1-1.5 s before your command runs: one reused SSH connection
-(`ControlPersist=30m`) and one pwsh start for `run-task.ps1`; commands run in that process
-unless `-Isolated`. Combine steps into one `--cmd` where you can.
+每次调用在命令运行前约需 1-1.5 秒：一条复用的 SSH 连接（`ControlPersist=30m`）和一次启动 `run-task.ps1` 的 pwsh；命令在该进程中运行，`-Isolated` 除外。能合并的步骤尽量合并到一个 `--cmd` 中。

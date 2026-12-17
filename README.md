@@ -119,7 +119,7 @@ reasoning/probe.sh                                       # 推理端
 
 配对不会删除数据。工作端目录原有的文件整体移到同级的 `<目录>.local-offload-bak-<yyyyMMdd-HHmmss>`，配对输出会给出该路径。推理端目录不必是 git 仓库。
 
-`$WORK` 任务在当前目录所属的项目中执行。各项目的服务（Vite 开发服务器、API、watcher 等）可以同时运行，可用 `maxServices` 限制数量；浏览器打开某个服务的端口时自动启动它。详见 [docs/projects.md](docs/projects.md)（英文）。
+`$WORK` 任务在当前目录所属的项目中执行。各项目的服务（Vite 开发服务器、API、watcher 等）可以同时运行，可用 `maxServices` 限制数量；浏览器打开某个服务的端口时自动启动它。详见 [docs/projects.md](docs/projects.md)。
 
 ### 同步范围
 
@@ -134,7 +134,7 @@ Mutagen 双向同步每个项目目录，排除 `node_modules`、`.git`、`dist`
 
 ### 常用命令（推理端）
 
-推理端通过 `reasoning/work-task.sh <任务>` 调用工作端，临时 PowerShell 命令用 `--cmd`；出现问题时先运行 `reasoning/verify-bridge.sh`。全部任务、参数和退出码见 [docs/tasks.md](docs/tasks.md)（英文）。
+推理端通过 `reasoning/work-task.sh <任务>` 调用工作端，临时 PowerShell 命令用 `--cmd`；出现问题时先运行 `reasoning/verify-bridge.sh`。全部任务、参数和退出码见 [docs/tasks.md](docs/tasks.md)。
 
 ### 把文件交给用户
 
@@ -238,8 +238,8 @@ Skill 仓库只包含预装内容：行为、默认值和模板。属于某台�
 | `docs/setup-working-side.md` | 用户 | 工作端各步骤的细节与参数 |
 | `docs/troubleshooting.md` | 用户 | 故障排查 |
 | `docs/architecture.md` | 用户 | 设计说明 |
-| `docs/tasks.md` | 用户 | `run-task.ps1` 的全部任务、参数、输出与退出码（英文） |
-| `docs/projects.md` | 用户 | 多项目与配对的工作方式（英文） |
+| `docs/tasks.md` | 用户 | `run-task.ps1` 的全部任务、参数、输出与退出码 |
+| `docs/projects.md` | 用户 | 多项目与配对的工作方式 |
 | `docs/extending.md` | 用户 | 扩展：为其他工具（如 Blender MCP）转发端口；示例见 `examples/extensions/` |
 | `examples/notes.md` | 用户与 agent | 本机笔记模板 |
 | `reasoning/README.md` | 用户 | 推理端脚本一览 |

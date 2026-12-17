@@ -19,11 +19,22 @@ Exit 2 (refused: the folder overlaps a paired project, is already paired, or the
 
 ## First-sync conflicts (exit 13)
 
-`pair.sh` lists files that differ on both sides: `(alpha)` is the working side's copy, `(beta)` this side's. Ask the user which to keep, delete the other, then `$WORK --project <name> sync-create`.
+`--init`, `--copy`, `--clone` or `--with` can exit 13. `pair.sh` lists files that differ on both sides: `(alpha)` is the working side's copy, `(beta)` this side's. Ask the user which to keep, then delete the other one where it lives:
+
+- keep the working side's: `rm <file>` here;
+- keep this side's: `$WORK --cmd 'Remove-Item -LiteralPath "<file>"' -NoFlush`.
+
+Then `$WORK sync-create` in the project folder.
 
 ## A working-side `.git` (probe warns `working-git`)
 
-Projects paired by older versions may still have one. First check it holds nothing missing here (commits not pushed anywhere); push those. Then `$WORK --project <name> project-detach-git`: it moves the `.git` to `%USERPROFILE%\.local-offload\git-backups\<name>-<time>\` and prints `MOVED_TO=`. Tell the user the path.
+Projects paired by older versions may still have one. First check, read-only, that it holds nothing missing here:
+
+```bash
+$WORK --cmd 'git log --branches --not --remotes --oneline; git stash list' -NoFlush
+```
+
+If it lists anything, show it to the user and stop: they decide how to keep it. Otherwise `$WORK --project <name> project-detach-git`: it moves the `.git` to `%USERPROFILE%\.local-offload\git-backups\<name>-<time>\` and prints `MOVED_TO=`. Tell the user the path.
 
 ## After pairing
 

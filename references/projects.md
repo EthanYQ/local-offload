@@ -26,21 +26,25 @@ SKILL.md).
 
 - `workingDevRoot` / `reasoningDevRoot`: the dev folders chosen at deployment. A new
   project's working-side folder defaults to `workingDevRoot\<folder name>`.
-- `devServerPort` and `tasks` per project are optional; project `tasks` override the
-  top-level ones with the same name.
+- `devServerPort`, `tasks` and `services` per project are optional; project `tasks` and
+  `services` override the top-level ones with the same name. `pair.sh` (`project-add`)
+  gives a new project a `devServerPort` that no other project or service uses.
+- `maxServices` (top level, optional): how many services may run at once; unset or 0: no
+  limit. Services: [quoting-and-tasks.md](quoting-and-tasks.md#services).
 - `pair.sh` edits the list (through `project-add`); nothing else needs to. To remove a
   pair: `work-task.sh project-remove -Project <name>` (ends its session; both folders stay).
 
 ## Which project a call uses
 
 `work-task.sh` sends the git top level of the current directory (or the directory). The
-working side runs project tasks (`--cmd`, config tasks, `dev-*`, `sync-*`) in the
+working side runs project tasks (`--cmd`, config tasks, `svc-*`, `dev-*`, `sync-*`) in the
 paired project containing it. `--project <name>` (or `LOCAL_OFFLOAD_PROJECT=<name>`) picks
 one by name. A folder in no paired project gives exit 4 and `UNPAIRED=<folder>`; `--cmd`
 then runs in the user's home folder instead, so nothing lands in the wrong project.
 
-Only one project's dev server runs at a time: `dev-start` in another project stops the
-previous one first.
+Services of all projects run side by side (`svc-list`). Two services on the same port
+replace each other: projects paired before v1.5.0 share the top-level `devServerPort`, so
+their dev servers still take turns until one gets its own port.
 
 ## Pairing: `reasoning/pair.sh`
 
@@ -67,8 +71,8 @@ exit 10 and exit 11 are pairings the agent announces and runs (`--copy`, `--clon
    anything (files, a `.git`) is moved as a whole to the sibling
    `<path>.local-offload-bak-<yyyyMMdd-HHmmss>`, and an empty folder takes its place;
    `pair.sh` prints the backup path: "moved the folder's old contents to <folder>
-   (nothing deleted)", or "the folder's old contents are in <folder>" when pairing then fails. A Vite started by `dev-start` in that
-   folder is stopped first. Nothing is deleted: tell the user where the old files went.
+   (nothing deleted)", or "the folder's old contents are in <folder>" when pairing then fails. Services running in that
+   folder are stopped first. Nothing is deleted: tell the user where the old files went.
 2. `project-add` registers the pair in `config.local.json`.
 3. First sync (below), then the session runs as `two-way-resolved`.
 4. The `npm install` hint, when the project has a `package.json` (with `--copy`, only when

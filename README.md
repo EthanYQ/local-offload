@@ -104,7 +104,7 @@ reasoning/probe.sh                                       # 推理端
 
 设置 `tunnelIdleHours` 后，桥接在空闲该时长后自动停止（默认关闭），判断方法与限制见 [docs/setup-working-side.md](docs/setup-working-side.md#4-启动与停止)。
 
-只有工作端能建立隧道，隧道是推理端访问工作端的唯一通道。桥接是全局环境，不涉及任何项目。隧道建立后，其余维护（Chrome 启动与重启、Vite 启停、各项目 Mutagen 会话的创建与恢复）由推理端的 agent 完成；隧道断开时，它会提示用户重新运行快捷方式。这些操作都在后台执行，不打开窗口、不抢占焦点；调试 Chrome 被其他窗口遮挡时仍正常渲染。
+只有工作端能建立隧道，隧道是推理端访问工作端的唯一通道。桥接是全局环境，不涉及任何项目。隧道建立后，其余维护（Chrome 启动与重启、Vite 等服务的启停、各项目 Mutagen 会话的创建与恢复）由推理端的 agent 完成；隧道断开时，它会提示用户重新运行快捷方式。这些操作都在后台执行，不打开窗口、不抢占焦点；调试 Chrome 被其他窗口遮挡时仍正常渲染。
 
 ### 多个项目
 
@@ -119,7 +119,7 @@ reasoning/probe.sh                                       # 推理端
 
 配对不会删除数据。工作端目录原有的文件整体移到同级的 `<目录>.local-offload-bak-<yyyyMMdd-HHmmss>`，配对输出会给出该路径。推理端目录不必是 git 仓库。
 
-`$WORK` 任务在当前目录所属的项目中执行。同一时间只运行一个项目的 Vite 开发服务器。详见 [references/projects.md](references/projects.md)。
+`$WORK` 任务在当前目录所属的项目中执行。各项目的服务（Vite 开发服务器、API、watcher 等）可以同时运行，可用 `maxServices` 限制数量；浏览器打开某个服务的端口时自动启动它。详见 [references/projects.md](references/projects.md)。
 
 ### 同步范围
 

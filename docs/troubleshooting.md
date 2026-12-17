@@ -29,14 +29,16 @@
 | MCP `new_page` 报 `Navigation timeout of 10000 ms exceeded` | Vite 首次启动需要编译依赖，传入 `timeout: 60000` |
 | `/mcp` 中没有 `chrome-devtools` | 重新运行 `reasoning/setup-claude.sh`，然后重启 Claude Code |
 
-## Vite
+## Vite 与其他服务
 
 | 现象 | 处理 |
 | --- | --- |
-| 页面空白、出现 Vite 错误层，或 `dev-start` 报告进程已退出 | `reasoning/work-task.sh dev-logs -Lines 200` |
-| `dev-start` 报告端口已占用，但页面无法打开 | `reasoning/work-task.sh dev-stop`，然后 `dev-start` |
-| `dev-stop` 报告端口被未知进程占用 | 该进程的命令行既不含项目路径也不含 `vite`，脚本不会结束它；需在工作端手动处理 |
-| SSH 断开后 Vite 退出 | `dev-start` 通过 WMI `Win32_Process.Create` 脱离 SSH 会话；若被安全软件拦截，查看返回的 `ReturnValue`。不要用 `--cmd` 启动长期运行的进程 |
+| 页面空白、出现 Vite 错误层，或 `svc-start` 报告进程已退出 | `reasoning/work-task.sh svc-logs -Lines 200`（其他服务加 `-Service <服务>`） |
+| `svc-start` 报告端口已占用，但页面无法打开 | `reasoning/work-task.sh svc-stop`，然后 `svc-start` |
+| `svc-start` 输出 `SERVICES_FULL=` | 已达到 `maxServices`：`svc-list` 查看，停止不再需要的服务，或调大 `maxServices` |
+| 两个项目的 dev server 互相替换 | 它们使用同一个端口（v1.5.0 之前配对的项目共用顶层 `devServerPort`）：在 `config.local.json` 里为其中一个项目设置 `devServerPort` |
+| `svc-stop` 报告端口被未知进程占用 | 该进程的命令行既不含项目路径也不含 `vite`，脚本不会结束它；需在工作端手动处理 |
+| SSH 断开后服务退出 | `svc-start` 通过 WMI `Win32_Process.Create` 脱离 SSH 会话；若被安全软件拦截，查看返回的 `ReturnValue`。不要用 `--cmd` 启动长期运行的进程 |
 
 ## Mutagen
 

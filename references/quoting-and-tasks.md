@@ -17,8 +17,11 @@ ssh working-side "<WORK_PWSH>" -NoProfile -NonInteractive -File "<WORK_RUN_TASK>
 | --- | --- |
 | `-Task <name>` | A built-in task or a key of `tasks` in `working/config.local.json` |
 | `-CommandBase64 <b64>` | UTF-8 PowerShell source, Base64-encoded; mutually exclusive with `-Task` |
-| `-Lines <1-5000>` | Lines of log to show (`dev-logs`, and failure output of `dev-start`). Default 50 |
-| `-WaitSec <1-120>` | How long `dev-start` waits for the port; `chrome-start` waits `max(30, WaitSec)`. Default 20 |
+| `-Lines <1-5000>` | Lines of log to show (`svc-logs`, and failure output of `svc-start`). Default 50 |
+| `-WaitSec <1-120>` | How long `svc-start` waits for the port (default: the service's `waitSec`, else 20); `chrome-start` waits `max(30, WaitSec)`. Default 20 |
+| `-Service <name>` | `svc-start`, `svc-stop`, `svc-logs`. Default `dev` |
+| `-Port <n>` | `svc-start` without `-Service`: the service configured for that port |
+| `-All` | `svc-stop`: every service of the project |
 | `-ConfigPath <path>` | Alternative config file (rarely needed) |
 | `-Project <name>` | Run a project task in that paired project (`work-task.sh --project <name>`) |
 | `-ReasoningPathB64 <b64url>` | The reasoning-side folder the caller is in; picks the project. `work-task.sh` passes it |
@@ -36,7 +39,7 @@ only forwards extra arguments made of `[-A-Za-z0-9_.:/]`, so `-Lines 200` and
 
 ## Which project a task runs in
 
-Project tasks are config tasks, `-CommandBase64`, `dev-*` and `sync-*`. They run
+Project tasks are config tasks, `-CommandBase64`, `svc-*` (except `svc-list`), `dev-*` and `sync-*`. They run
 in `-Project <name>` if given, else in the paired project whose `reasoningPath` contains
 `-ReasoningPathB64` (longest match), else (an older caller that passes neither) in the
 first project of `projects`. `work-task.sh` passes `-Project` for `--project <name>` or
@@ -46,7 +49,8 @@ directory itself; `$LOCAL_OFFLOAD_PROJECT_DIR` overrides it).
 When the folder is in no paired project, project tasks print `UNPAIRED=<folder>` and a
 hint, and exit **4**; run `reasoning/pair.sh` there. `-CommandBase64` still runs, in the
 user's home folder, after the same `UNPAIRED=` line. The other tasks (`chrome-*`,
-`self-update`, `bridge-restart*`, `__version__`, `host-repair`, `projects`, `project-*`, `ext-*`) need no project.
+`self-update`, `bridge-restart*`, `__version__`, `host-repair`, `projects`, `project-*`, `ext-*`, `svc-list`) need no project.
+`svc-start -Port <n>` falls back to every project's services when the caller's has none on that port.
 `LOCAL_OFFLOAD_PROJECT` and `--project <name>` also apply to `project-*` tasks: `work-task.sh` passes the name as `-Project` unless the arguments already contain `-Project`.
 
 ## Built-in tasks
@@ -57,9 +61,11 @@ user's home folder, after the same `UNPAIRED=` line. The other tasks (`chrome-*`
 | `chrome-restart` | Stops only the Chrome processes using the debug `chromeProfileDir`, then `chrome-start`. The user's everyday Chrome is untouched. | as `chrome-start`; 1 if stopping failed |
 | `chrome-status` | Prints profile, executable, PIDs and `CDP : healthy` or `CDP : not available …`. | always 0: parse the text |
 | `chrome-gpu` | Opens a background `about:blank` tab over CDP, reads `WEBGL_debug_renderer_info`, closes the tab. Prints `WebGL`, `Vendor`, `Renderer`, `GPU : hardware` or `GPU : software …`. | 0 hardware / 2 SwiftShader or no WebGL / 1 CDP unreachable |
-| `dev-start` | One project's dev server at a time: one started for another project is stopped first. If the project's `devServerPort` already listens, does nothing. Otherwise launches the `dev-start` task command (default `npm run dev -- --port 5173 --host 127.0.0.1`) through WMI so it survives the SSH session, logging to `working/vite.log`, and waits up to `-WaitSec`. | 0 listening, or still compiling (process alive) / 1 process exited (prints log tail) |
-| `dev-stop` | Stops the tracked process tree, then anything else on the port whose command line mentions the project path or `vite`. | 0 stopped or nothing to stop / 1 port held by an unknown process, or still listening |
-| `dev-logs` | Prints the last `-Lines` lines of `working/vite.log`. | 0 |
+| `svc-start` | `-Service <name>` (default `dev`) of the project. Already running: returns. Another service on the same port is stopped first (projects sharing the default port replace each other's dev server). A port that something else listens on is left alone. At `maxServices` running services prints `SERVICES_FULL=<max>` and `RUNNING=<project/service,…>`. Otherwise launches the command through WMI so it survives the SSH session, logging to `working/logs/<project>/<service>.log`, and waits up to `-WaitSec` for the port (no port: the process must still run after 1 s). `-Port <n>` instead of `-Service`: the caller's project's service on that port, else the only one in any project, else the running one among several; none: `NO_SERVICE=<port>`. | 0 listening, already running, still compiling (process alive), or port held by another program / 1 process exited (prints log tail), unknown service / 3 `SERVICES_FULL` / 5 `NO_SERVICE` |
+| `svc-stop` | `-Service <name>` (default `dev`): stops the tracked process tree, then anything else on its port whose command line mentions the project path or `vite`, unless another service owns that port. `-All`: every service of the project. | 0 stopped or nothing to stop / 1 port held by an unknown process, or still listening |
+| `svc-logs` | `-Service <name>` (default `dev`): the last `-Lines` lines of its log. | 0 |
+| `svc-list` | Needs no project. One `SERVICE=<project>/<service>⇥<port or ->⇥running\|stopped\|invalid: …⇥<pid or ->` line per defined service and per other running one, then `MAX_SERVICES=` (0: no limit), `RUNNING=<count>` and `PORT_CONFLICT=<port>⇥<project/service,…>` for each port several defined services share. | 0 |
+| `dev-start`, `dev-stop`, `dev-logs` | `svc-start`, `svc-stop`, `svc-logs` for the `dev` service. | as those |
 | `sync-status` | `mutagen sync list` for this project's session; with conflicts, also the conflicting paths (`(alpha)` = working side, `(beta)` = reasoning side). | 0 watching / 2 conflicts / 1 paused, erroring, or no session |
 | `sync-resume` | `mutagen sync resume` + `flush` for that session, then as `sync-status`. Without a session prints `SESSION=missing` (`pair.sh --init` then creates it). | as `sync-status`; 1 with `SESSION=missing` |
 | `sync-create` | Creates the project's session (replacing an existing one) with `-SyncMode`, waits for it to watch, flushes; then as `sync-status`. Works over SSH: the Mutagen daemon that `start-bridge` starts in the desktop session makes the connection. | as `sync-status` |
@@ -72,10 +78,10 @@ user's home folder, after the same `UNPAIRED=` line. The other tasks (`chrome-*`
 | `__version__` | Prints `PROTOCOL=<n>` (the `PROTOCOL` file) and `REV=<git describe: v1.0.0, v1.0.0-2-gabc1234, or a short sha before the first release; unknown>`. Needs no project and no config. `probe.sh` calls it. | 0 |
 | `projects` | Prints `WORKING_DEV_ROOT=`, `REASONING_DEV_ROOT=` and one `PROJECT=<name>⇥<reasoning path>⇥<working path>⇥<port>` line per project. | 0 |
 | `project-lookup` | `-ReasoningPathB64 [-WorkingPathB64]`: `PAIRED=` (project containing that folder), the candidate working-side folder (`-WorkingPathB64`, else `workingDevRoot\<folder name>`) and what it holds: `EXISTS`, `EMPTY`, `IS_GIT`, `ORIGIN`, `HEAD`, `BRANCH`, `DIRTY`, `USED_BY`, `NAME_TAKEN`; `PAIRED_HAS_GIT=1\|0` says whether the paired project's working-side folder contains `.git`. | 0 |
-| `project-prepare` | `-WorkingPathB64 -ReasoningPathB64`: makes the folder an empty one. A missing folder is created; a non-empty one is moved whole to `<path>.local-offload-bak-<yyyyMMdd-HHmmss>` (a Vite from `dev-start` in it is stopped first). With `-CopyFromB64 <checkout>` (`pair.sh --copy`) nothing is moved: the folder must be missing or empty, and the checkout's `node_modules` and `dist` folders are copied in (`COPIED=`, `COPY_WARNING=`; the checkout is unchanged). It prints their size first (`COPY_BYTES=`); with `-CopyLimitBytes <n>` and more than that, `COPY_TOO_LARGE=<folders>` and exit 3, nothing created. Prints `PREPARED=<path>`, `MOVED_TO=<backup or empty>`; refusals print `REFUSED=<reason>`, failures `ERROR=<message>`. | 0 / 2 refused (a file, overlaps a paired project's folder, the reasoning-side folder is already paired; with `-CopyFromB64`: a non-empty folder, a missing checkout, or the two overlap) / 3 copy over `-CopyLimitBytes` / 1 error (nothing half-moved) |
+| `project-prepare` | `-WorkingPathB64 -ReasoningPathB64`: makes the folder an empty one. A missing folder is created; a non-empty one is moved whole to `<path>.local-offload-bak-<yyyyMMdd-HHmmss>` (services running in it are stopped first). With `-CopyFromB64 <checkout>` (`pair.sh --copy`) nothing is moved: the folder must be missing or empty, and the checkout's `node_modules` and `dist` folders are copied in (`COPIED=`, `COPY_WARNING=`; the checkout is unchanged). It prints their size first (`COPY_BYTES=`); with `-CopyLimitBytes <n>` and more than that, `COPY_TOO_LARGE=<folders>` and exit 3, nothing created. Prints `PREPARED=<path>`, `MOVED_TO=<backup or empty>`; refusals print `REFUSED=<reason>`, failures `ERROR=<message>`. | 0 / 2 refused (a file, overlaps a paired project's folder, the reasoning-side folder is already paired; with `-CopyFromB64`: a non-empty folder, a missing checkout, or the two overlap) / 3 copy over `-CopyLimitBytes` / 1 error (nothing half-moved) |
 | `project-detach-git` | `-Project <name>` (`work-task.sh --project <name> project-detach-git`): moves `<workingPath>\.git` to `%USERPROFILE%\.local-offload\git-backups\<name>-<yyyyMMdd-HHmmss>\.git`. Prints `MOVED_TO=<path>` (empty when there was no `.git`). | 0 / 4 unknown project / 1 error |
-| `project-add` | `-Project <name> -WorkingPathB64 -ReasoningPathB64`: adds the pair to `projects` in `config.local.json`. | 0 added or already there / 1 conflicts with another project |
-| `project-remove` | `-Project <name>`: terminates its Mutagen session and removes it from the config; both folders stay. | 0 / 1 |
+| `project-add` | `-Project <name> -WorkingPathB64 -ReasoningPathB64`: adds the pair to `projects` in `config.local.json` with a `devServerPort` no other project or service uses and nothing listens on (from the top-level port up; prints `DEV_SERVER_PORT=`). | 0 added or already there / 1 conflicts with another project |
+| `project-remove` | `-Project <name>`: stops its services, terminates its Mutagen session and removes it from the config; both folders stay. | 0 / 1 |
 | `ext-list` | `EXTENSIONS_PATH=`, `EXT_TUNNEL=running pid …: <forwards>` or `stopped`, and one `EXT=<name>⇥<status>⇥forwards: …⇥start\|no start⇥<description>` line per extension (status: `enabled, up` / `enabled, down` / `disabled` / `invalid: <reason>`). See docs/extending.md. | 0 |
 | `ext-reload` | Restarts the extension tunnel (a second SSH tunnel, through WMI so it outlives the call) with the forwards of every enabled, valid extension; the main tunnel is untouched. | 0 / 1 failed (prints `working/ext-tunnel.log`) |
 | `ext-start` | `-Extension <name>`: makes sure the extension tunnel runs; if the tool's health port is not listening, runs its `start` command detached (no window) and waits `waitSec`. | 0 up / 2 not running and no `start` (the user starts it) / 1 failed |
@@ -89,7 +95,8 @@ Any other name is looked up in `tasks` in `working/config.local.json` on the wor
 The default `cwd` is the project's working-side folder. Placeholders `{{devServerPort}}`,
 `{{workingProjectPath}}` and `{{reasoningProjectPath}}` are expanded for the project.
 
-The example config defines `typecheck`, `build` and `dev-start`. An unknown name prints
+The example config defines `typecheck`, `build` and `dev-start` (the command of the `dev`
+service when `services` has no `dev`). An unknown name prints
 every known task and exits 1; `work-task.sh --list` uses that and exits 0.
 
 The command's own exit code is returned (`$LASTEXITCODE`, or 1 if a cmdlet failed).
@@ -101,6 +108,31 @@ run-task's own pwsh process, in a child scope with strict mode off and
 `$ErrorActionPreference = 'Continue'`; `-Isolated` uses a separate pwsh process instead
 (same exit codes; use it when the command changes process-wide state).
 Output is UTF-8, so Chinese text survives; Windows tools may still print ANSI colour codes.
+
+## Services
+
+Long-running programs (dev servers, APIs, watchers) are `services` in
+`working/config.local.json`: a top-level table, overridden by the project's own `services`,
+either `"name": "command"` or
+`"name": { "command": "…", "port": 8080, "cwd": "relative/or/absolute", "waitSec": 60 }`.
+Names use letters, digits and `. _ -`.
+
+- Every project has a `dev` service: the `dev` entry if there is one, else the `dev-start`
+  task's command, else `npm run dev -- --port {{port}} --host 127.0.0.1 --strictPort`.
+  Its port is the project's `devServerPort` unless the entry sets `port`.
+- Placeholders: `{{port}}` (the service's port) and those of config tasks.
+- Any number run at once; top-level `maxServices` (default 0: no limit) caps how many.
+  Starting a service stops another service on the same port. `pair.sh` gives each new
+  project its own `devServerPort`.
+- State: `working/.state/services/<project>/<service>.json`; log:
+  `working/logs/<project>/<service>.log`. The single `vite.json` of earlier versions
+  becomes the `dev` service of its project on the first `svc-*` call.
+- On demand: the `guard-chrome` hook runs `svc-start -Port <n>` when `new_page` or
+  `navigate_page` opens `http://127.0.0.1:<n>` or `http://localhost:<n>` (at most every
+  15 s per port and session; output on stderr; never blocks the call).
+- Ports stay on the working side. The debug Chrome reaches them there; call an API with
+  `--cmd 'Invoke-RestMethod http://127.0.0.1:<port>/…'`. To reach a port from the
+  reasoning side, forward it with an extension (docs/extending.md).
 
 ## Ad-hoc commands: `-CommandBase64`
 
@@ -146,7 +178,7 @@ Notes:
   the rest of the input. `work-task.sh` is safe except with `--cmd -`, which reads stdin.
 - When `work-task.sh` goes away before the call returns (killed, a Bash timeout, the
   connection lost), the working side stops the run and every process it started, and logs
-  that in `working/run-task.log`. Use `dev-start` for anything that must keep running, or
+  that in `working/run-task.log`. Use a service (`svc-start`) for anything that must keep running, or
   add a config task.
 - Never run `ssh <reasoningHost>` (or anything else that connects back to the reasoning
   side) inside `--cmd`: from the SSH session the Windows ssh client may never exit.

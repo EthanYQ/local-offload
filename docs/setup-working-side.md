@@ -59,18 +59,20 @@ pwsh -NoProfile -File .\working\init-config.ps1          # 显示当前值；缺
 | `reasoningHost` | 是 | 工作端 `~/.ssh/config` 中的推理端别名，或 `user@ip` |
 | `workingDevRoot` | 是 | 工作端开发目录：`pair.sh` 在此查找同名目录，没有时在此创建 |
 | `reasoningDevRoot` | 是 | 推理端开发目录（Linux 绝对路径） |
-| `projects` | 否 | 已配对的项目：`{ "name", "workingPath", "reasoningPath" }`，可选 `devServerPort`、`tasks`（覆盖顶层同名任务）。由 `pair.sh` 维护；旧版顶层的 `reasoningProjectPath` / `workingProjectPath` 读作单个项目 |
+| `projects` | 否 | 已配对的项目：`{ "name", "workingPath", "reasoningPath" }`，可选 `devServerPort`、`tasks`、`services`（覆盖顶层同名项）。由 `pair.sh` 维护，新项目自动分配一个未被占用的 `devServerPort`；旧版顶层的 `reasoningProjectPath` / `workingProjectPath` 读作单个项目 |
 | `sshReversePort` | 否 | 推理端 `127.0.0.1` 上转发到工作端 22 端口的端口，默认 `2222` |
 | `rescueReversePort` | 否 | 重启桥接时救援隧道在推理端使用的端口（只转发 SSH），默认 `sshReversePort` + 100（被扩展占用时顺延到下一个空闲端口）。显式设置后，扩展不能再使用这个端口 |
 | `cdpPort` | 否 | Chrome CDP 端口（两端相同），默认 `9222` |
-| `devServerPort` | 否 | Vite 端口，默认 `5173`（可按项目设置） |
+| `devServerPort` | 否 | Vite（`dev` 服务）端口，默认 `5173`（可按项目设置） |
 | `chromePath` | 否 | 留空时自动查找 Chrome |
 | `chromeProfileDir` | 否 | 调试 Chrome 的独立数据目录，默认 `C:\Temp\chrome-remote-dev` |
 | `tunnelIdleHours` | 否 | 连续多少小时没有推理端 SSH 会话、CDP 连接和扩展连接后自动停止桥接，默认 `0`（关闭）。见第 4 步 |
 | `extensionsPath` | 否 | 扩展目录（每个工具一个 `extension.json`），默认 `%USERPROFILE%\.local-offload\extensions`，见 [extending.md](extending.md) |
 | `tasks` | 否 | 推理端可调用的任务：`"name": "command"` 或 `"name": { "command": "…", "cwd": "…" }` |
+| `services` | 否 | 长期运行的服务（dev server、API、watcher）：`"name": "command"` 或 `"name": { "command": "…", "port": 8080, "cwd": "…", "waitSec": 60 }`。每个项目都有 `dev` 服务（默认使用 `dev-start` 任务的命令和 `devServerPort`） |
+| `maxServices` | 否 | 同时运行的服务数量上限，默认 `0`（不限） |
 
-`tasks` 中的命令支持占位符 `{{devServerPort}}`、`{{workingProjectPath}}`、`{{reasoningProjectPath}}`（均取当前项目的值）。`cwd` 默认为项目的工作端目录。名为 `dev-start` 的任务替换内置的 Vite 启动命令。
+`tasks` 中的命令支持占位符 `{{devServerPort}}`、`{{workingProjectPath}}`、`{{reasoningProjectPath}}`（均取当前项目的值）。`cwd` 默认为项目的工作端目录。名为 `dev-start` 的任务替换内置的 Vite 启动命令。`services` 的命令另外支持 `{{port}}`（该服务的端口）。
 
 修改端口后，需同步修改推理端的 `~/.config/local-offload/reasoning.env`，见 [architecture.md](architecture.md#配置的两处来源)。
 
@@ -129,7 +131,7 @@ pwsh -NoProfile -File .\working\stop-bridge.ps1 -TerminateMutagen  # 删除 Muta
 
 桥接账户是管理员时，经 SSH 启动的进程（例如推理端运行 `ext-reload` 启动的扩展隧道）具有管理员权限；未提升的桌面 PowerShell 读不到它们的命令行，也无法结束它们（`Stop-Process` 不报错，进程仍在）。`stop-bridge.ps1` 报告无法结束的进程时（退出码 1，`stop-bridge.cmd` 的窗口保持打开），在“以管理员身份运行”的 PowerShell 中再运行一次 `stop-bridge.ps1`。
 
-隧道、Mutagen 和调试 Chrome 是长期运行的进程；重启或注销后需重新运行 `start-bridge.cmd`。隧道建立后，推理端可自行完成其余操作：`chrome-start` / `chrome-restart`、`dev-start` / `dev-stop`、`sync-status` / `sync-resume` / `sync-create`，以及项目初始化与配对（`pair.sh --init`）。
+隧道、Mutagen 和调试 Chrome 是长期运行的进程；重启或注销后需重新运行 `start-bridge.cmd`。隧道建立后，推理端可自行完成其余操作：`chrome-start` / `chrome-restart`、`svc-start` / `svc-stop`（Vite 等服务）、`sync-status` / `sync-resume` / `sync-create`，以及项目初始化与配对（`pair.sh --init`）。
 
 ## 5. 检查与交接
 
@@ -178,10 +180,10 @@ pwsh -NoProfile -File .\working\handoff.ps1 -Format args        # reasoning/setu
 | 文件 | 内容 |
 | --- | --- |
 | `working/ssh-tunnel.log`、`working/ssh-tunnel.err.log` | 反向隧道输出 |
-| `working/ext-tunnel.log` | 扩展隧道输出。该文件被其他进程占用时，本次启动改写 `working/ext-tunnel-<yyyyMMdd-HHmmss>.log` 并给出警告（`vite.log` 同理） |
+| `working/ext-tunnel.log` | 扩展隧道输出。该文件被其他进程占用时，本次启动改写 `working/ext-tunnel-<yyyyMMdd-HHmmss>.log` 并给出警告（服务日志同理） |
 | `working/chrome-cdp.log` | 调试 Chrome 的启停 |
-| `working/vite.log` | `dev-start` 启动的 Vite（推理端用 `work-task.sh dev-logs` 查看） |
+| `working/logs/<项目>/<服务>.log` | `svc-start` 启动的服务（推理端用 `work-task.sh svc-logs -Service <服务>` 查看）。v1.5.0 之前为 `working/vite.log` |
 | `working/ext-<name>.log` | 扩展 `start` 命令的输出 |
-| `working/.state/*.json` | 隧道、Vite 等进程的 PID 与启动时间 |
+| `working/.state/*.json`、`working/.state/services/<项目>/<服务>.json` | 隧道、服务等进程的 PID 与启动时间 |
 | `working/.state/watchdog.log` | 空闲看门狗的启动、活动变化和停止桥接的原因 |
 | `working/.state/setup-host-elevated.log` | `setup-host.ps1 -Elevate` 提权进程的输出 |

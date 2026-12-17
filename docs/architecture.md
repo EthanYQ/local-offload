@@ -20,7 +20,7 @@
 
 1. 推理端的 agent 修改推理端的项目目录。
 2. Mutagen 将改动同步到工作端的项目目录（`projects[].workingPath`）。
-3. 工作端的 Vite（由 `dev-start` 启动）热更新；工作端桌面会话中的 Chrome 加载 `http://127.0.0.1:5173`。
+3. 工作端的服务（Vite 等，由 `svc-start` 启动，各项目可同时运行）热更新；工作端桌面会话中的 Chrome 加载 `http://127.0.0.1:<端口>`。浏览器打开某个服务的端口时，推理端的 `guard-chrome` hook 按需启动该服务。
 4. 推理端的 agent 通过 `chrome-devtools` MCP（连接 `127.0.0.1:9222` 的 CDP）控制该 Chrome：截图、检查控制台、验证 WebGL。
 5. 推理端通过 `reasoning/work-task.sh`（`ssh working-side`，即 `127.0.0.1:2222`）调用工作端的 `run-task.ps1`，执行类型检查、构建、重启等任务。
 
@@ -65,7 +65,7 @@ Windows 服务（包括 OpenSSH Server 的 `sshd`）运行在 Session 0。Sessio
 | 调试 Chrome | 计划任务 → `Start-Process chrome.exe` | 独立于 SSH 会话；由 `chrome-cdp.ps1 -Action stop` 结束 |
 | SSH 反向隧道 | `Start-Process ssh -N` | 在工作端长期运行；状态记录在 `working/.state/ssh-tunnel.json` |
 | Mutagen | 常驻 daemon 与会话 | `pause` 保留配置，`resume` 恢复，`terminate` 删除会话 |
-| Vite、扩展隧道、扩展的 `start` 命令、空闲看门狗 | WMI `Win32_Process.Create` → `conhost.exe --headless` → pwsh 启动脚本 | 独立于 SSH 会话，在任何会话中都不显示窗口；PID 记录在 `working/.state/*.json`，日志如 `working/vite.log` |
+| 服务（Vite 等）、扩展隧道、扩展的 `start` 命令、空闲看门狗 | WMI `Win32_Process.Create` → `conhost.exe --headless` → pwsh 启动脚本 | 独立于 SSH 会话，在任何会话中都不显示窗口；PID 记录在 `working/.state/*.json`，日志如 `working/logs/<项目>/<服务>.log` |
 
 - Windows OpenSSH 在会话结束时会结束其 job object 中的子进程。WMI 创建的进程挂在 `WmiPrvSE` 下，不随 SSH 会话退出。
 - WMI 进程运行在调用者的会话中。从桌面（`start-bridge.cmd`）启动时即为用户桌面会话，因此经 `conhost.exe --headless` 启动，避免显示控制台窗口。
@@ -138,9 +138,9 @@ Windows 服务（包括 OpenSSH Server 的 `sshd`）运行在 Session 0。Sessio
 | --- | --- | --- |
 | 回连 SSH 端口 | `sshReversePort` | `WORK_SSH_PORT`（`setup-ssh-alias.sh --port`） |
 | CDP 端口 | `cdpPort` | `CDP_PORT`（直接编辑 `reasoning.env`） |
-| Vite 端口 | `devServerPort` | `DEV_SERVER_PORT`（同上） |
+| Vite（`dev` 服务）端口 | `devServerPort` | `DEV_SERVER_PORT`（同上） |
 | 开发目录 | `workingDevRoot`、`reasoningDevRoot` | 不需要 |
-| 已配对的项目 | `projects[]`（`name`、`workingPath`、`reasoningPath`，可选 `devServerPort`、`tasks`），由 `pair.sh` 维护 | 不需要：按调用方所在目录选择项目 |
+| 已配对的项目 | `projects[]`（`name`、`workingPath`、`reasoningPath`，可选 `devServerPort`、`tasks`、`services`），由 `pair.sh` 维护 | 不需要：按调用方所在目录选择项目 |
 | 默认项目（在项目目录外运行脚本时） | 第一个项目 | `REASONING_PROJECT`、`WORK_PROJECT`（`--reasoning-project`、`--working-project`） |
 
 ## 威胁模型

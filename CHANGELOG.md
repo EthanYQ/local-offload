@@ -7,6 +7,30 @@ side** is the host where the agent runs (Linux).
 Entries from v1.0.0 on are headed by the release tag: `## vX.Y.Z — <date>`. A protocol change
 (`PROTOCOL`) raises the minor version while at 1.x and is named in its entry.
 
+## v1.5.0 — 2026-12-17
+
+Protocol 6.
+
+### Added
+
+- Services: any number of long-running programs run on the working side at once, across projects and within one (a web dev server, an API, a watcher). Define them in `config.local.json` under `services`, at the top level or per project: `"name": "command"` or `{ "command", "port", "cwd", "waitSec" }`; `{{port}}` expands to the service's port. Every project keeps a `dev` service: the `dev-start` task's command (or `npm run dev`) on its `devServerPort`.
+- Tasks `svc-start`, `svc-stop`, `svc-logs` (`-Service <name>`, default `dev`; `svc-stop -All`) and `svc-list` (every project's services, running or stopped, and port conflicts). `svc-start -Port <n>` starts the service configured for that port.
+- `maxServices` (top level): how many services may run at once. Unset or `0`: no limit. At the limit `svc-start` prints `SERVICES_FULL=` and exits 3.
+- On demand: when the browser MCP opens `http://127.0.0.1:<port>` or `http://localhost:<port>` (`new_page`, `navigate_page`), the `guard-chrome` hook starts the service on that port.
+- Pairing gives a new project its own `devServerPort` (the first free one from the top-level port up), so its dev server runs next to the others.
+
+### Changed
+
+- `dev-start`, `dev-stop` and `dev-logs` act on the `dev` service. Starting a service stops another service on the same port only; projects that share a port (all projects paired before this release use the top-level `devServerPort`) still replace each other's dev server until one gets its own `devServerPort`.
+- Service logs are `working/logs/<project>/<service>.log` (was `working/vite.log`); state is `working/.state/services/`.
+- `project-remove` stops the project's services; `project-prepare` stops every service running in the folder it moves aside.
+
+### Upgrade
+
+- Protocol 6: update both sides (`reasoning/self-update.sh`). An older working side answers `svc-*` with "unknown task"; the on-demand start then does nothing.
+- The running dev server is taken over as the `dev` service of its project on the first `svc-*` or `dev-*` call; nothing needs restarting. `working/vite.log` stays until deleted.
+- To run the dev servers of projects paired earlier side by side, give each its own `devServerPort` in `config.local.json`.
+
 ## v1.4.0 — 2026-12-15
 
 ### Added

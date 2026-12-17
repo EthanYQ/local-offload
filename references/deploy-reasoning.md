@@ -98,8 +98,8 @@ With the tools available:
 1. `list_pages`, then `new_page { url: "about:blank" }`, `list_pages` again for its `pageId`.
 2. `evaluate_script` with the probe from references/webgl-verification.md, section 3.
    Expect `software: false` and the working side's GPU in `renderer`.
-3. If the project has a dev server (and `npm install` ran on the working side): `$WORK dev-start`, then `navigate_page` to
-   `http://127.0.0.1:5173` with `timeout: 60000`, `list_console_messages`, and
+3. If the project has a dev server (and `npm install` ran on the working side): `navigate_page` to
+   `http://127.0.0.1:<port>` (`$WORK projects`, last column; the hook starts the dev server) with `timeout: 60000`, `list_console_messages`, and
    `take_screenshot { filePath: "/tmp/local-offload-smoke.jpeg" }`; Read the file.
 4. Close the pages you opened (`close_page`).
 

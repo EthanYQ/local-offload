@@ -11,7 +11,7 @@ precision, and hide GPU-only bugs. Confirm the renderer before judging any 3D ou
 ```bash
 WORK=~/.claude/skills/local-offload/reasoning/work-task.sh
 $WORK chrome-start     # no-op when healthy
-$WORK dev-start        # no-op when 5173 already listens
+$WORK svc-start        # the dev service; no-op when its port already listens
 ```
 
 ## 2. Open the page with the MCP

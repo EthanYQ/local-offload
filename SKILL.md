@@ -30,7 +30,7 @@ Bridge health is never stored: probe it (`probe.ps1` / `probe.sh`, read-only, se
 1. **No heavy work here** (vite, tsc, builds, test runners, browsers: they run this 2 GB host out of memory). The `guard-bash` hook refuses them; run them with `$WORK`. Editing, `git`, `grep`, `jq` and small scripts are fine. `node_modules` is not synced: `$WORK --cmd 'npm install'`.
 2. **All compute goes through `$WORK`**: a named task when one exists, else `--cmd` (sent as Base64; never hand-write `ssh working-side '…pwsh…'`). A command with `'` or several lines goes on stdin: `$WORK --cmd - <<'PS'` … `PS`.
 3. **Look at pages only through the `chrome-devtools` MCP** (the working side's GPU Chrome over CDP, 127.0.0.1:9222); never install or launch a browser here. The `guard-chrome` hook starts Chrome before the first browser call and refuses `bringToFront`; when an MCP call fails to connect (`ECONNREFUSED`, `fetch failed`, "Could not connect"), run `~/.claude/skills/local-offload/reasoning/chrome-ready.sh`. Use `new_page` normally (it switches the tab, not the user's window).
-4. **The dev server URL is `http://127.0.0.1:5173` as seen from the working side** (a project's own port: last column of `$WORK projects`). Open it in the MCP browser; never `curl` it here. Vite starts on demand when you open or reload the page; only on `net::ERR_CONNECTION_REFUSED` run `$WORK dev-start`, then retry. One dev server runs at a time: after switching projects, reload before trusting the page.
+4. **A project's dev server is `http://127.0.0.1:<port>` as seen from the working side** (its port: last column of `$WORK projects`; 5173 unless set). Open it in the MCP browser; never `curl` it here. `new_page` / `navigate_page` with that URL starts the service on the port (the `guard-chrome` hook runs `svc-start -Port`); `reload` does not: on `net::ERR_CONNECTION_REFUSED` run `$WORK svc-start` (or `-Service <name>`), then retry. Services of several projects, and several per project (config `services`: web, api, watcher), run side by side; `$WORK svc-list` shows them. Their ports are not forwarded here: call an API with `$WORK --cmd 'Invoke-RestMethod http://127.0.0.1:<port>/…'`.
 5. **The network proxy is private, a higher tier than other machine facts.** Never read, print or change the proxy of either side (`proxy.url`, proxy variables, git or npm proxy settings) without the user's explicit permission, and never copy proxy details or other network details (proxy, hosts, IP addresses, ports) into issue trackers, notes, commits, docs or replies unless the user asked. The state alone (direct / set / invalid) is fine: `reasoning/proxy.sh status`, `working\proxy.ps1 status`, the probes. The `guard-private` hook refuses the rest; with the user's OK, start the Bash command with `LOCAL_OFFLOAD_ALLOW_PROXY_READ=1`. Only the user sets the proxy: ask them to run `reasoning/proxy.sh set` or `working\proxy.ps1 set` themselves (the URL is read without echo). Default: direct. [references/user-files.md](references/user-files.md#network-proxy).
 
 ## Edit → sync → verify loop
@@ -56,9 +56,12 @@ $WORK chrome-status            # is the debug Chrome up? (always exits 0; read "
 $WORK chrome-start             # start GPU Chrome in the desktop session (no-op if up)
 $WORK chrome-restart           # kill + restart the debug Chrome only (WebGL context lost)
 $WORK chrome-gpu               # exit 0 if WebGL uses the hardware GPU, 2 if SwiftShader
-$WORK dev-start [-WaitSec 60]  # start Vite detached; returns once 5173 listens
-$WORK dev-stop                 # stop that Vite
-$WORK dev-logs [-Lines 200]    # tail working/vite.log
+$WORK svc-start [-Service api] [-WaitSec 60]  # start a service detached (default dev = Vite); returns once its port listens
+$WORK svc-start -Port 5174     # the service on that port (the caller's project first)
+$WORK svc-stop [-Service api]  # stop it; -All: every service of the project
+$WORK svc-logs [-Service api] [-Lines 200]    # tail its log
+$WORK svc-list                 # every project's services: running/stopped, ports, maxServices
+$WORK dev-start / dev-stop / dev-logs         # the same for the dev service
 $WORK sync-status              # Mutagen: exit 0 watching, 2 conflicts, 1 paused/broken
 $WORK sync-resume              # resume a paused session and flush once
 $WORK sync-flush               # push edits made here to the working side now (else Mutagen takes up to ~10 s)

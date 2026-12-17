@@ -270,14 +270,16 @@ Describe 'services' {
             $raw.projects[1].devServerPort | Should -Be 47311
         }
 
-        It 'stops the project''s services on removal' -Tag 'Windows' {
-            $config = New-TestConfig -Projects @(@{ name = 'two'; workingPath = $script:B; reasoningPath = '/srv/two' })
+        It 'stops the project''s services on removal (project-remove calls Stop-ProjectServices)' {
+            # In-process: project-remove itself would also start a Mutagen daemon for the test profile.
+            $config = Read-LocalOffloadConfig -Path (New-TestConfig -Projects @(@{ name = 'two'; workingPath = $script:B; reasoningPath = '/srv/two' }))
             # A recorded process that is gone (a live one would be this test run).
             Write-ServiceState 'two' 'ghost' ([pscustomobject]@{ pid = 999999; port = 0; startedAt = '2020-01-01T00:00:00Z' })
-            $removed = Invoke-RunTask -Task project-remove -Project two -ConfigPath $config
-            $removed.ExitCode | Should -Be 0
-            $removed.Output | Should -Match 'two/ghost'
+            $output = @(Stop-ProjectServices -Config $config -ProjectEntry $config.projects[0] 6>&1)
+            $output[-1] | Should -Be 0
+            ($output -join "`n") | Should -Match 'two/ghost'
             Test-Path -LiteralPath (Get-ServiceStatePath 'two' 'ghost') | Should -BeFalse
+            (Get-Content -LiteralPath (Join-Path $script:WorkingDir 'run-task.ps1') -Raw) | Should -Match 'Stop-ProjectServices -Config \$config -ProjectEntry \$entry'
         }
     }
 
@@ -286,10 +288,12 @@ Describe 'services' {
             $p1 = Get-UnusedPort
             $p2 = Get-UnusedPort
             while ($p2 -eq $p1) { $p2 = Get-UnusedPort }
+            $p3 = Get-UnusedPort
+            while ($p3 -in $p1, $p2) { $p3 = Get-UnusedPort }
             $listen = '$l = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, {{port}}); $l.Start(); Start-Sleep 300'
             $config = New-TestConfig -Projects @(
                 @{ name = 'lo-svc-test-a'; workingPath = $script:A; reasoningPath = '/srv/a'; services = @{ dev = @{ command = $listen; port = $p1 }; idle = 'Start-Sleep 300' } },
-                @{ name = 'lo-svc-test-b'; workingPath = $script:B; reasoningPath = '/srv/b'; services = @{ dev = @{ command = $listen; port = $p2 }; same = @{ command = $listen; port = $p2 } } })
+                @{ name = 'lo-svc-test-b'; workingPath = $script:B; reasoningPath = '/srv/b'; services = @{ dev = @{ command = $listen; port = $p2 }; same = @{ command = $listen; port = $p2 }; other = @{ command = $listen; port = $p3 } } })
             try {
                 (Invoke-RunTask -Task svc-start -ConfigPath $config -Project lo-svc-test-a).ExitCode | Should -Be 0
                 (Invoke-RunTask -Task svc-start -Service idle -ConfigPath $config -Project lo-svc-test-a).ExitCode | Should -Be 0
@@ -308,11 +312,11 @@ Describe 'services' {
                 $list.Output | Should -Match "SERVICE=lo-svc-test-b/dev`t$p2`tstopped"
                 $list.Output | Should -Match "SERVICE=lo-svc-test-b/same`t$p2`trunning"
                 (Invoke-RunTask -Task svc-logs -Service same -ConfigPath $config -Project lo-svc-test-b).Output | Should -Match 'svc\+lo-svc-test-b\+same'
-                # The cap counts every running service.
+                # The cap counts every running service (a/dev, a/idle, b/same).
                 $raw = Get-Content -LiteralPath $config -Raw | ConvertFrom-Json
                 $raw | Add-Member -NotePropertyName maxServices -NotePropertyValue 3
                 Set-Content -LiteralPath $config -Value ($raw | ConvertTo-Json -Depth 10) -Encoding utf8
-                $full = Invoke-RunTask -Task svc-start -ConfigPath $config -Project lo-svc-test-b
+                $full = Invoke-RunTask -Task svc-start -Service other -ConfigPath $config -Project lo-svc-test-b
                 $full.ExitCode | Should -Be 3
                 $full.Kv['SERVICES_FULL'] | Should -Be '3'
             } finally {

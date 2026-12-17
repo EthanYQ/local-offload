@@ -1,5 +1,7 @@
 # Working-side machine settings — never commit.
 working/config.local.json
+# Copies of it made by hand or by an agent before editing; self-update must not stop on them.
+working/config.local.json.bak*
 
 # Runtime state and logs
 working/.state/

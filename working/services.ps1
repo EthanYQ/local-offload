@@ -424,7 +424,14 @@ function Show-ServiceList {
 function Find-ServiceByPort {
     param($Config, [int]$Port, $Current)
     if ($Current) {
-        $match = @(Get-ProjectServices $Config $Current | Where-Object { $_.port -eq $Port -and -not $_.error })
+        $match = @(Get-ProjectServices $Config $Current | Where-Object { $_.port -eq $Port -and -not $_.error } | Sort-Object name)
+        if ($match.Count -gt 1) {
+            # Several of this project's services share the port: the running one, else dev, else the first by name.
+            $running = @(Get-ServiceInstances | Where-Object { $_.project -eq $Current.name -and $_.port -eq $Port })
+            $pick = if ($running.Count) { $match | Where-Object { $_.name -eq $running[0].name } | Select-Object -First 1 }
+            if (-not $pick) { $pick = $match | Where-Object { $_.name -eq 'dev' } | Select-Object -First 1 }
+            if ($pick) { return $pick }
+        }
         if ($match.Count) { return $match[0] }
     }
     $all = @(foreach ($project in $Config.projects) { Get-ProjectServices $Config $project | Where-Object { $_.port -eq $Port -and -not $_.error } })

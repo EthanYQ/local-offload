@@ -129,6 +129,15 @@ Describe 'services' {
             (Find-ServiceByPort $script:Cfg 5173 $null).project | Should -Be 'b'
         }
 
+        It 'picks the running one, else dev, when the caller''s project has several on that port' {
+            $cfg = Read-LocalOffloadConfig -Path (New-TestConfig -Projects @(
+                    @{ name = 'c'; workingPath = $script:A; reasoningPath = '/c'; devServerPort = 8090
+                        services = @{ zeta = @{ command = 'x'; port = 8090 }; alpha = @{ command = 'x'; port = 8090 } } }))
+            (Find-ServiceByPort $cfg 8090 $cfg.projects[0]).name | Should -Be 'dev'
+            Set-RunningState 'c' 'zeta' 8090
+            (Find-ServiceByPort $cfg 8090 $cfg.projects[0]).name | Should -Be 'zeta'
+        }
+
         It 'returns nothing for an unknown port' {
             Find-ServiceByPort $script:Cfg 1 $script:Cfg.projects[0] | Should -BeNullOrEmpty
         }

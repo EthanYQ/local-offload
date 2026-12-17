@@ -22,13 +22,27 @@ echo "fake chrome-ready output"
 exit "${FAKE_READY_EXIT:-0}"
 SH
   chmod +x "$LOCAL_OFFLOAD_CHROME_READY"
+  # Fake work-task.sh: records "<pwd> <args>" per run, exits FAKE_WORK_EXIT (default 0).
+  export FAKE_WORK_LOG="$BATS_TEST_TMPDIR/work.log"
+  : >"$FAKE_WORK_LOG"
+  export LOCAL_OFFLOAD_WORK_TASK="$BATS_TEST_TMPDIR/work-task.sh"
+  cat >"$LOCAL_OFFLOAD_WORK_TASK" <<'SH'
+#!/usr/bin/env bash
+printf '%s %s\n' "$PWD" "$*" >>"$FAKE_WORK_LOG"
+echo "fake work-task output"
+exit "${FAKE_WORK_EXIT:-0}"
+SH
+  chmod +x "$LOCAL_OFFLOAD_WORK_TASK"
+  mkdir -p "$BATS_TEST_TMPDIR/proj"
 }
 
 # guard <tool suffix> <tool_input JSON> [session id]
 guard() {
   jq -n --arg t "mcp__chrome-devtools__$1" --argjson i "$2" --arg s "${3:-sess-1}" \
-    '{tool_name:$t,tool_input:$i,session_id:$s,cwd:"/tmp"}' | "$GUARD"
+    --arg c "${GUARD_CWD:-/tmp}" '{tool_name:$t,tool_input:$i,session_id:$s,cwd:$c}' | "$GUARD"
 }
+
+work_runs() { wc -l <"$FAKE_WORK_LOG" | tr -d ' '; }
 
 ready_runs() { wc -l <"$FAKE_READY_LOG" | tr -d ' '; }
 
@@ -175,4 +189,61 @@ failed_marker() { printf '%s' "$XDG_RUNTIME_DIR/local-offload/chrome-failed-$1";
   [ -z "$output" ]
   [ "$(ready_runs)" -eq 1 ]
   [ -f "$(marker sess-E)" ]
+}
+
+@test "navigate_page to 127.0.0.1:<port> starts that service in the hook's cwd" {
+  GUARD_CWD="$BATS_TEST_TMPDIR/proj" run --separate-stderr guard navigate_page '{"type":"url","url":"http://127.0.0.1:5174/app?x=1"}' sess-S
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+  [[ "$stderr" == *"fake work-task output"* ]]
+  [ "$(cat "$FAKE_WORK_LOG")" = "$BATS_TEST_TMPDIR/proj svc-start -Port 5174 -WaitSec 30" ]
+}
+
+@test "new_page to localhost:<port> starts it too; a failure still allows the call" {
+  export FAKE_WORK_EXIT=5
+  run --separate-stderr guard new_page '{"url":"https://localhost:3000"}' sess-T
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+  [ "$(work_runs)" -eq 1 ]
+  [[ "$(cat "$FAKE_WORK_LOG")" == *"svc-start -Port 3000 "* ]]
+}
+
+@test "no service start without an explicit local port, or for other tools" {
+  local url
+  for url in about:blank http://127.0.0.1/ http://localhost http://example.com:5173/ http://127.0.0.1.evil:5173/ http://127.0.0.1:99999/; do
+    run --separate-stderr guard navigate_page "$(jq -n --arg u "$url" '{url:$u}')" sess-U
+    [ "$status" -eq 0 ]
+    [ -z "$output" ]
+  done
+  run --separate-stderr guard navigate_page '{"type":"reload"}' sess-U
+  run --separate-stderr guard take_screenshot '{"url":"http://127.0.0.1:5173/"}' sess-U
+  [ "$(work_runs)" -eq 0 ]
+}
+
+@test "a port is started at most once per session every 15 s" {
+  run --separate-stderr guard navigate_page '{"url":"http://127.0.0.1:5173/"}' sess-V
+  run --separate-stderr guard navigate_page '{"url":"http://127.0.0.1:5173/other"}' sess-V
+  [ "$(work_runs)" -eq 1 ]
+  # Another port, or another session, is not held back.
+  run --separate-stderr guard navigate_page '{"url":"http://127.0.0.1:5175/"}' sess-V
+  run --separate-stderr guard navigate_page '{"url":"http://127.0.0.1:5173/"}' sess-W
+  [ "$(work_runs)" -eq 3 ]
+  touch -d '16 seconds ago' "$XDG_RUNTIME_DIR/local-offload/svc-sess-V-5173"
+  run --separate-stderr guard navigate_page '{"url":"http://127.0.0.1:5173/"}' sess-V
+  [ "$(work_runs)" -eq 4 ]
+}
+
+@test "the service start also runs when chrome-ready failed" {
+  export FAKE_READY_EXIT=3
+  run --separate-stderr guard new_page '{"url":"http://127.0.0.1:5173/"}' sess-X
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+  [ "$(ready_runs)" -eq 1 ]
+  [ "$(work_runs)" -eq 1 ]
+}
+
+@test "a missing cwd runs the service start where the hook runs" {
+  GUARD_CWD="$BATS_TEST_TMPDIR/absent" run --separate-stderr guard new_page '{"url":"http://127.0.0.1:5173/"}' sess-Y
+  [ "$status" -eq 0 ]
+  [ "$(work_runs)" -eq 1 ]
 }

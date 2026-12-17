@@ -10,15 +10,22 @@
 #    ${XDG_RUNTIME_DIR:-/tmp}/local-offload/chrome-ready-<session_id>. While the failed
 #    marker is under 60 s old, calls skip the check; after that the next call retries.
 #    Readiness never denies a call.
+# 3. new_page / navigate_page to http(s)://127.0.0.1:<port> or localhost:<port> starts the
+#    service on that port on demand: work-task.sh svc-start -Port <port>, run in the hook's
+#    cwd (so the caller's project comes first), output to stderr. At most once per session
+#    and port every 15 s (marker svc-<session_id>-<port>); skipped when less than 15 s of the
+#    60 s hook timeout are left after step 2. Never denies a call.
 # Reads the hook JSON on stdin. Always exits 0; any internal error allows.
-# LOCAL_OFFLOAD_CHROME_READY overrides the chrome-ready.sh path (tests).
+# LOCAL_OFFLOAD_CHROME_READY and LOCAL_OFFLOAD_WORK_TASK override the chrome-ready.sh and
+# work-task.sh paths (tests).
 
 main() {
-  local fields tool front sid ready dir marker failed mtime
+  local fields tool front sid url cwd ready dir marker failed mtime
   command -v jq >/dev/null || return 0
-  fields=$(jq -r '[.tool_name // "", (.tool_input.bringToFront == true), .session_id // ""] | @tsv' 2>/dev/null) || return 0
+  # Unit separator, not tab: IFS whitespace would merge empty fields.
+  fields=$(jq -r '[.tool_name // "", (.tool_input.bringToFront == true | tostring), .session_id // "", (.tool_input.url // "" | tostring), .cwd // ""] | map(gsub("[\u001f\n]"; " ")) | join("\u001f")' 2>/dev/null) || return 0
   [[ -n $fields ]] || return 0
-  IFS=$'\t' read -r tool front sid <<<"$fields"
+  IFS=$'\x1f' read -r tool front sid url cwd <<<"$fields"
 
   if [[ $tool == *__select_page && $front == true ]]; then
     jq -cn --arg r "local-offload: never bring the debug Chrome to the front (it takes the user's focus); call select_page without bringToFront." \
@@ -30,17 +37,37 @@ main() {
   dir="${XDG_RUNTIME_DIR:-/tmp}/local-offload"
   marker="$dir/chrome-ready-${sid:-unknown}"
   failed="$dir/chrome-failed-${sid:-unknown}"
-  [[ -e $marker ]] && return 0
-  if [[ -e $failed ]] && mtime=$(stat -c %Y "$failed") && ((EPOCHSECONDS - mtime < 60)); then
+  if [[ ! -e $marker ]] && ! { [[ -e $failed ]] && mtime=$(stat -c %Y "$failed") && ((EPOCHSECONDS - mtime < 60)); }; then
+    ready=${LOCAL_OFFLOAD_CHROME_READY:-$(dirname "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")")/chrome-ready.sh}
+    mkdir -p "$dir" && : >"$failed"
+    if timeout 50 "$ready" --timeout 40 </dev/null >&2; then
+      : >"$marker"
+      rm -f "$failed"
+    fi
+  fi
+
+  [[ $tool == *__new_page || $tool == *__navigate_page ]] && start_service "$url" "$cwd" "$dir" "${sid:-unknown}"
+  return 0
+}
+
+# start_service <url> <cwd> <marker dir> <session id>
+start_service() {
+  local url=$1 cwd=$2 dir=$3 sid=$4 port left work svc_marker mtime
+  [[ $url =~ ^https?://(127\.0\.0\.1|localhost)(:([0-9]{1,5}))([/?#]|$) ]] || return 0
+  port=$((10#${BASH_REMATCH[3]}))
+  ((port > 0 && port <= 65535)) || return 0
+  svc_marker="$dir/svc-$sid-$port"
+  if [[ -e $svc_marker ]] && mtime=$(stat -c %Y "$svc_marker") && ((EPOCHSECONDS - mtime < 15)); then
     return 0
   fi
-  ready=${LOCAL_OFFLOAD_CHROME_READY:-$(dirname "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")")/chrome-ready.sh}
-  mkdir -p "$dir" && : >"$failed"
-  if timeout 50 "$ready" --timeout 40 </dev/null >&2; then
-    : >"$marker"
-    rm -f "$failed"
-  fi
-  return 0
+  # The hook has 60 s in all; chrome-ready may have used up to 50 of them.
+  left=$((55 - SECONDS))
+  ((left >= 15)) || return 0
+  work=${LOCAL_OFFLOAD_WORK_TASK:-$(dirname "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")")/work-task.sh}
+  [[ -x $work ]] || return 0
+  mkdir -p "$dir" && : >"$svc_marker"
+  [[ -n $cwd && -d $cwd ]] || cwd=.
+  (cd "$cwd" && timeout "$left" "$work" svc-start -Port "$port" -WaitSec $((left - 10 < 30 ? left - 10 : 30))) </dev/null >&2 || true
 }
 
 main

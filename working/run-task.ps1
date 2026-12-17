@@ -9,9 +9,17 @@
       chrome-restart  停止并用计划任务重新拉起（用于 WebGL context lost 恢复）
       chrome-status   查看 CDP / 调试 Chrome 进程状态
       chrome-gpu      在调试 Chrome 里新建后台空白页读取 WebGL 渲染器；硬件 GPU 退出 0，SwiftShader 退出 2
-      dev-start       后台启动工作端的 Vite（WMI 脱离 SSH 会话，日志写入 working/vite.log）
-      dev-stop        停止由 dev-start 拉起的进程树
-      dev-logs        查看 vite.log 最近 N 行（-Lines）
+      svc-start       后台启动项目的一个服务（-Service <name>，默认 dev；或 -Port <n> 按端口找服务）。
+                      WMI 脱离 SSH 会话，日志写入 working/logs/<项目>/<服务>.log。已在运行时直接返回 0；
+                      端口被另一个服务占用时先停掉它；达到 maxServices 时 SERVICES_FULL=，退出 3；
+                      -Port 找不到服务时 NO_SERVICE=，退出 5
+      svc-stop        停止一个服务（-Service，默认 dev）；-All 停止本项目的所有服务
+      svc-logs        查看服务日志最近 N 行（-Service，-Lines）
+      svc-list        列出所有项目的服务：SERVICE=<项目>/<服务>⇥端口⇥running|stopped⇥PID，
+                      MAX_SERVICES=，RUNNING=，PORT_CONFLICT=
+      dev-start       同 svc-start -Service dev（Vite）
+      dev-stop        同 svc-stop -Service dev
+      dev-logs        同 svc-logs -Service dev
       sync-status     查看本项目的 Mutagen 会话；Watching 退出 0，有冲突退出 2，其他退出 1
       sync-resume     恢复暂停的 Mutagen 会话并 flush 一次，然后同 sync-status
       sync-flush      立即同步一轮（推理端刚改完文件时用，比等 Mutagen 的 10 秒轮询快）
@@ -34,7 +42,7 @@
                       是否存在、是否 git 仓库、origin、HEAD、分支、有无未提交改动（key=value）
       project-prepare -WorkingPathB64 -ReasoningPathB64：为配对准备一个空的工作端目录。不存在则创建；
                       不为空则整个移到同级的 <目录>.local-offload-bak-<时间>（MOVED_TO=）再建空目录。
-                      先停止在该目录运行的 dev-start 进程。是文件或已属于某个项目时 REFUSED=，退出 2；
+                      先停止在该目录运行的服务。是文件或已属于某个项目时 REFUSED=，退出 2；
                       移动失败（文件被占用）时 ERROR=，退出 1，什么也没有移动。
                       加 -CopyFromB64 <现有检出>：目标须不存在或为空（不移动任何东西），再把该检出里的
                       node_modules、dist 目录复制进来（COPIED=，失败时 COPY_WARNING=）；该检出本身不变。
@@ -42,8 +50,9 @@
                       退出 3，什么也没有创建
       project-detach-git -Project <name>：把项目工作端目录里的 .git（目录，或 worktree 的 .git 文件）
                       移到 %USERPROFILE%\.local-offload\git-backups\<name>-<时间>\.git（MOVED_TO=）
-      project-add     -Project <name> -WorkingPathB64 -ReasoningPathB64：登记到 config.local.json
-      project-remove  -Project <name>：结束该项目的 Mutagen 会话并从配置删除（两端目录保留）
+      project-add     -Project <name> -WorkingPathB64 -ReasoningPathB64：登记到 config.local.json，
+                      并分配一个没有被其他项目或服务使用的 devServerPort（DEV_SERVER_PORT=）
+      project-remove  -Project <name>：停止该项目的服务，结束它的 Mutagen 会话并从配置删除（两端目录保留）
 
     扩展（自定义工具的端口转发，见 docs/extending.md；extension.json 放在 extensionsPath 下）：
       ext-list        列出扩展、各自的转发、工作端端口是否在监听、扩展隧道是否在运行
@@ -52,7 +61,7 @@
                       并等它的端口；没有 start 命令且未运行时退出 2（请用户启动）
       ext-stop        -Extension <name>：运行 stop 命令，或停止 ext-start 启动的进程树
 
-    项目任务（配置任务、临时命令、dev-*、sync-*）在哪个项目里运行：-Project <name>，
+    项目任务（配置任务、临时命令、svc-*、dev-*、sync-*）在哪个项目里运行：-Project <name>，
     否则是 -ReasoningPathB64（推理端调用方所在目录）所在的项目，都没给时是第一个项目。
     给了目录却没有配对的项目时打印 UNPAIRED=<目录> 并退出 4；临时命令则改在用户主目录运行。
 
@@ -110,6 +119,11 @@ param(
     [ValidateSet('two-way-resolved', 'two-way-safe')][string]$SyncMode = 'two-way-resolved',
     # ext-start / ext-stop
     [ValidatePattern('^[A-Za-z0-9._-]*$')][string]$Extension = '',
+    # svc-*: the service (default dev), or for svc-start the port it listens on; svc-stop -All
+    # stops every service of the project.
+    [ValidatePattern('^[A-Za-z0-9._-]*$')][string]$Service = '',
+    [ValidateRange(0, 65535)][int]$Port = 0,
+    [switch]$All,
     # self-update: release (the newest vX.Y.Z tag) or main (the main tip, for testing)
     [ValidateSet('release', 'main')][string]$Channel = 'release',
     # bridge-restart: only when the running bridge holds older code than this checkout
@@ -123,7 +137,9 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $script:Config = $null
+$script:BoundParameters = $PSBoundParameters
 . (Join-Path $PSScriptRoot 'common.ps1')
+. (Join-Path $PSScriptRoot 'services.ps1')
 Initialize-Utf8Console
 
 # The config, read once; for project tasks main() has already made the task's project active.
@@ -271,160 +287,72 @@ function Restart-Chrome {
     return Start-ChromeViaTask
 }
 
-function Assert-TrackedProcess {
-    param($State, $Config)
-    return (Get-TrackedProcess -State $State)
+# ---------------------------------------------------------------- services (services.ps1)
+# The active project's service named -Service (default dev); $null after a message.
+function Get-NamedService {
+    param($Config, [string]$Name)
+    if (-not $Name) { $Name = 'dev' }
+    $entry = Select-ConfigProject -Config $Config -Name $Config.project
+    $definition = Get-ServiceDefinition $Config $entry $Name
+    if (-not $definition) {
+        Write-Host "项目 $($Config.project) 没有服务 $Name。已定义：$((Get-ProjectServices $Config $entry | ForEach-Object name) -join ', ')"
+    }
+    return $definition
 }
 
-function Start-DevServer {
+# svc-start's wait: -WaitSec when given, else the service's waitSec, else 20.
+function Get-ServiceWait {
+    param($Definition)
+    if ($script:BoundParameters.ContainsKey('WaitSec')) { return $WaitSec }
+    if ($Definition.waitSec -gt 0) { return [Math]::Min(600, $Definition.waitSec) }
+    return $WaitSec
+}
+
+function Invoke-SvcStart {
+    param([string]$Name)
     $config = Get-RequiredConfig
-    $port = $config.devServerPort
+    $definition = Get-NamedService $config $Name
+    if (-not $definition) { return 1 }
+    return (Invoke-ServiceStart -Config $config -Definition $definition -WaitSec (Get-ServiceWait $definition) -Lines $Lines)
+}
 
-    # One dev server at a time: another project's is stopped first (they share vite.log and,
-    # usually, the port).
-    $previous = Read-StateJson -Name 'vite.json'
-    if ($previous -and $previous.project -and $previous.project -ne $config.project) {
-        $other = Assert-TrackedProcess -State $previous -Config $config
-        if ($other) {
-            Write-Host "停止项目 $($previous.project) 的 dev server（PID $($other.Id)；一次只运行一个项目的）..."
-            if (-not (Stop-ProcessTree -ProcessId $other.Id)) {
-                Write-StopFailure -What "项目 $($previous.project) 的 dev server" -ProcessIds @($other.Id)
-                return 1
-            }
-            $deadline = (Get-Date).AddSeconds(10)
-            while ((Test-TcpPort -Port ([int]$previous.port)) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 300 }
-        }
-        Remove-StateJson -Name 'vite.json'
+# svc-start -Port without -Service: the caller's project, if any, is already active.
+function Invoke-SvcStartByPort {
+    param([bool]$InProject)
+    $config = Get-RequiredConfig
+    $current = if ($InProject) { Select-ConfigProject -Config $config -Name $config.project }
+    $definition = Find-ServiceByPort -Config $config -Port $Port -Current $current
+    if (-not $definition) {
+        Write-Host "NO_SERVICE=$Port"
+        Write-Host "[local-offload] 没有（唯一的）服务使用端口 $Port：在项目目录里调用，或用 -Service 指定。"
+        return 5
     }
-
-    if (Test-TcpPort -Port $port) {
-        Write-Host "端口 $port 已在监听，dev server 可能已在运行（未重复启动）。"
-        return 0
-    }
-
-    $state = Read-StateJson -Name 'vite.json'
-    $tracked = Assert-TrackedProcess -State $state -Config $config
-    if ($tracked) {
-        Write-Host "跟踪的 dev 进程仍在运行（PID $($tracked.Id)），但端口 $port 尚未监听。最近日志："
-        Show-LogTail -Path (Join-Path (Get-LocalOffloadDir) 'vite.log') -Lines $Lines
-        return 0
-    }
-    if ($state) { Remove-StateJson -Name 'vite.json' }
-
-    $definition = Get-TaskDefinition -Config $config -Name 'dev-start'
-    $command = if ($definition -and $definition.command) {
-        Expand-TaskCommand -Command $definition.command -Config $config
-    } else {
-        "npm run dev -- --port $port --host 127.0.0.1"
-    }
-
-    $workingDirectory = $config.workingProjectPath
-    if ($definition -and $definition.cwd) {
-        $workingDirectory = if ([System.IO.Path]::IsPathRooted($definition.cwd)) {
-            $definition.cwd
-        } else {
-            Join-Path $config.workingProjectPath $definition.cwd
-        }
-    }
-
-    $logPath = Join-Path (Get-LocalOffloadDir) 'vite.log'
-    $processId = Start-DetachedCommand -Name 'dev-start' -Command $command -WorkingDirectory $workingDirectory -LogPath $logPath -LogPathUsed ([ref]$logPath)
-    if (-not $processId) { return 1 }
-
-    Write-StateJson -Name 'vite.json' -Value ([pscustomobject]@{
-            project   = $config.project
-            pid       = $processId
-            port      = $port
-            command   = $command
-            cwd       = $workingDirectory
-            startedAt = (Get-Date).ToString('o')
-            log       = $logPath
-        }) | Out-Null
-
-    Write-Host "已启动 dev server（PID $processId），日志：$logPath"
-    $deadline = (Get-Date).AddSeconds($WaitSec)
-    $listening = $false
-    while ((Get-Date) -lt $deadline) {
-        if (Test-TcpPort -Port $port) { $listening = $true; break }
-        if (-not (Get-Process -Id $processId -ErrorAction SilentlyContinue)) { break }
-        Start-Sleep -Milliseconds 500
-    }
-
-    if ($listening) {
-        Write-Host "Dev server 监听：http://127.0.0.1:$port"
-        return 0
-    }
-    if (-not (Get-Process -Id $processId -ErrorAction SilentlyContinue)) {
-        Write-Host 'dev 进程已退出。最近日志：'
-        Show-LogTail -Path $logPath -Lines $Lines
+    if (-not (Test-Path -LiteralPath (Select-ConfigProject -Config $config -Name $definition.project).workingPath)) {
+        Write-Host "项目 $($definition.project) 的工作端目录不存在。"
         return 1
     }
-    Write-Host "进程已启动，但 ${WaitSec}s 内端口 $port 尚未监听（可能仍在编译）。最近日志："
-    Show-LogTail -Path $logPath -Lines $Lines
-    return 0
+    return (Invoke-ServiceStart -Config $config -Definition $definition -WaitSec (Get-ServiceWait $definition) -Lines $Lines)
 }
 
-function Stop-DevServer {
+function Invoke-SvcStop {
+    param([string]$Name)
     $config = Get-RequiredConfig
-    $port = $config.devServerPort
-    $stopped = $false
-
-    $state = Read-StateJson -Name 'vite.json'
-    $tracked = Assert-TrackedProcess -State $state -Config $config
-    if ($tracked) {
-        $label = if ($state.project) { "，项目 $($state.project)" } else { '' }
-        Write-Host "停止 dev 进程树（PID $($tracked.Id)$label）..."
-        if (-not (Stop-ProcessTree -ProcessId $tracked.Id)) {
-            Write-StopFailure -What 'dev server' -ProcessIds @($tracked.Id)
-            return 1
-        }
-        $stopped = $true
-    } elseif ($state) {
-        Write-Host "记录的 dev 进程已不存在（PID $($state.pid)），清理状态。"
+    if ($All) { return (Stop-ProjectServices -Config $config -ProjectEntry (Select-ConfigProject -Config $config -Name $config.project) -PortFallback) }
+    $definition = Get-NamedService $config $Name
+    if (-not $definition) {
+        # A service no longer in the config may still run.
+        $definition = [pscustomobject]@{ project = $config.project; name = $Name; port = 0 }
+        if (-not (Test-Path -LiteralPath (Get-ServiceStatePath $config.project $Name))) { return 1 }
     }
-    if ($state) { Remove-StateJson -Name 'vite.json' }
-
-    Start-Sleep -Milliseconds 800
-    $listeners = @(Get-PortListener -Port $port)
-    foreach ($listener in $listeners) {
-        $listenerPid = [int]$listener.OwningProcess
-        $commandLine = Get-ProcessCommandLine -ProcessId $listenerPid
-        $looksLikeOurs = $commandLine -and (
-            $commandLine.IndexOf($config.workingProjectPath, [StringComparison]::OrdinalIgnoreCase) -ge 0 -or
-            $commandLine -match 'vite'
-        )
-        if ($looksLikeOurs) {
-            Write-Host "端口 $port 仍被 PID $listenerPid 占用，按项目/Vite 特征停止。"
-            [void](Stop-ProcessTree -ProcessId $listenerPid)
-            $stopped = $true
-        } else {
-            Write-Host "端口 $port 被 PID $listenerPid 占用，但无法确认属于本项目，未自动停止。"
-            Write-Host "命令行：$commandLine"
-            return 1
-        }
-    }
-
-    Start-Sleep -Milliseconds 500
-    if (Test-TcpPort -Port $port) {
-        Write-Host "端口 $port 仍在监听。"
-        return 1
-    }
-    if ($stopped) { Write-Host 'Dev server 已停止。' } else { Write-Host '没有发现需要停止的 dev server。' }
-    return 0
+    return (Invoke-ServiceStop -Config $config -Definition $definition)
 }
 
-function Show-DevLogs {
-    $logPath = Join-Path (Get-LocalOffloadDir) 'vite.log'
-    # dev-start writes to a log of its own when vite.log was held by another process.
-    $state = Read-StateJson -Name 'vite.json'
-    if ($state -and $state.PSObject.Properties['log'] -and $state.log -and (Test-Path -LiteralPath $state.log)) { $logPath = $state.log }
-    if (-not (Test-Path -LiteralPath $logPath)) {
-        Write-Host "暂无日志：$logPath"
-        return 0
-    }
-    Write-Host "----- $logPath (last $Lines lines) -----"
-    Get-Content -LiteralPath $logPath -Tail $Lines -Encoding utf8 | Out-Host
-    return 0
+function Invoke-SvcLogs {
+    param([string]$Name)
+    $config = Get-RequiredConfig
+    $definition = Get-NamedService $config $Name
+    if (-not $definition) { $definition = [pscustomobject]@{ project = $config.project; name = $(if ($Name) { $Name } else { 'dev' }) } }
+    return (Show-ServiceLogs -Config $config -Definition $definition -Lines $Lines)
 }
 
 # Runs the command in this process (saves a second pwsh start, ~0.5 s). The command gets a
@@ -801,11 +729,14 @@ function Invoke-ProjectAdd {
             return 1
         }
     }
-    $config.projects.Add((New-ProjectEntry $Project $workingPath $reasoningPath 0 $null))
+    # Its own dev server port, so its services can run next to the other projects'.
+    $devPort = Get-FreeDevPort $config
+    $config.projects.Add((New-ProjectEntry $Project $workingPath $reasoningPath $(if ($devPort -ne $config.globalDevServerPort) { $devPort } else { 0 }) $null))
     if (-not $config.workingDevRoot) { $config.workingDevRoot = Split-Path -Parent $workingPath }
     if (-not $config.reasoningDevRoot) { $config.reasoningDevRoot = $reasoningPath -replace '/[^/]+$', '' }
     Save-ConfigProjects -Config $config
     Write-Host "项目已登记：$Project  $reasoningPath <-> $workingPath"
+    Write-Host "DEV_SERVER_PORT=$devPort"
     return 0
 }
 
@@ -813,6 +744,9 @@ function Invoke-ProjectRemove {
     $config = Get-RequiredConfig
     $entry = if ($Project) { Select-ConfigProject -Config $config -Name $Project }
     if (-not $entry) { Write-Host "没有这个项目：$Project"; return 1 }
+    if ((Stop-ProjectServices -Config $config -ProjectEntry $entry) -ne 0) {
+        Write-Host "警告：项目 $($entry.name) 有服务未能停止（svc-list 查看）。"
+    }
     $mutagen = Get-MutagenExecutable
     if ($mutagen) {
         $session = Get-MutagenSessionName -WorkingProjectPath $entry.workingPath
@@ -856,22 +790,10 @@ function Test-PathOverlap {
     return ($one.StartsWith($two, [StringComparison]::OrdinalIgnoreCase) -or $two.StartsWith($one, [StringComparison]::OrdinalIgnoreCase))
 }
 
-# Stops dev-start's process tree when it runs in $Path or below.
+# Stops every service that runs in $Path or below.
 function Stop-DevServerIn {
     param([string]$Path)
-    $state = Read-StateJson -Name 'vite.json'
-    if (-not $state -or -not $state.cwd) { return }
-    $inside = ((Get-FullWorkingPath $state.cwd) + '\').StartsWith((Get-FullWorkingPath $Path) + '\', [StringComparison]::OrdinalIgnoreCase)
-    if (-not $inside) { return }
-    $process = Get-TrackedProcess -State $state
-    if ($process) {
-        Write-Host "停止在该目录运行的 dev server（PID $($process.Id)）..."
-        if (-not (Stop-ProcessTree -ProcessId $process.Id)) {
-            Write-StopFailure -What 'dev server' -ProcessIds @($process.Id)
-            return
-        }
-    }
-    Remove-StateJson -Name 'vite.json'
+    Stop-ServicesIn -Config (Get-RequiredConfig) -Path $Path
 }
 
 function Invoke-ProjectPrepare {
@@ -1251,7 +1173,7 @@ function Invoke-NamedTask {
     $definition = Get-TaskDefinition -Config $Config -Name $Name
     if (-not $definition -or [string]::IsNullOrWhiteSpace($definition.command)) {
         Write-Host "未知任务：$Name"
-        Write-Host '内置任务：chrome-start, chrome-restart, chrome-status, chrome-gpu, dev-start, dev-stop, dev-logs, sync-status, sync-resume, sync-flush, sync-create, sync-pause, host-repair, self-update, bridge-restart, bridge-restart-status, __version__, projects, project-lookup, project-add, project-remove, project-prepare, project-detach-git, ext-list, ext-reload, ext-start, ext-stop'
+        Write-Host '内置任务：chrome-start, chrome-restart, chrome-status, chrome-gpu, svc-start, svc-stop, svc-logs, svc-list, dev-start, dev-stop, dev-logs, sync-status, sync-resume, sync-flush, sync-create, sync-pause, host-repair, self-update, bridge-restart, bridge-restart-status, __version__, projects, project-lookup, project-add, project-remove, project-prepare, project-detach-git, ext-list, ext-reload, ext-start, ext-stop'
         $names = @($Config.tasks.PSObject.Properties | ForEach-Object Name)
         if ($names.Count -gt 0) { Write-Host "配置任务：$($names -join ', ')" }
         Write-Host '临时命令：-CommandBase64 <base64>'
@@ -1330,18 +1252,29 @@ try {
         'ext-stop' { exit (Invoke-ExtStop) }
         'bridge-restart' { exit (Invoke-BridgeRestart) }
         'bridge-restart-status' { exit (Show-BridgeRestartStatus) }
+        'svc-list' { exit (Show-ServiceList -Config $config) }
         '__list__' {
             [void](Select-TaskProject -Config $config -Quiet)
             exit (Invoke-NamedTask -Name $name -Config $config)
         }
     }
 
+    # svc-start -Port (the browser opened that port): the caller's project if it has such a
+    # service, else any project's.
+    if ($name -eq 'svc-start' -and $Port -and -not $Service) {
+        if ($Project -and -not (Select-TaskProject -Config $config)) { exit 4 }
+        exit (Invoke-SvcStartByPort -InProject (Select-TaskProject -Config $config -Quiet))
+    }
+
     # Everything else runs in a project.
     if (-not (Select-TaskProject -Config $config)) { exit 4 }
     switch ($name) {
-        'dev-start' { exit (Start-DevServer) }
-        'dev-stop' { exit (Stop-DevServer) }
-        'dev-logs' { exit (Show-DevLogs) }
+        'svc-start' { exit (Invoke-SvcStart -Name $Service) }
+        'svc-stop' { exit (Invoke-SvcStop -Name $(if ($Service) { $Service } else { 'dev' })) }
+        'svc-logs' { exit (Invoke-SvcLogs -Name $Service) }
+        'dev-start' { exit (Invoke-SvcStart -Name 'dev') }
+        'dev-stop' { exit (Invoke-SvcStop -Name 'dev') }
+        'dev-logs' { exit (Invoke-SvcLogs -Name 'dev') }
         'sync-status' { exit (Invoke-SyncTask -Action status) }
         'sync-resume' { exit (Invoke-SyncTask -Action resume) }
         'sync-pause' { exit (Invoke-SyncTask -Action pause) }

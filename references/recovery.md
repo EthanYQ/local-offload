@@ -1,40 +1,54 @@
-# Recovery playbook (reasoning side)
+# Recovery (reasoning side)
 
-Read this when something in the bridge fails: a refused port, a `$WORK` exit code you do not
-expect, a blank or black page, a stale sync, or a `probe.sh` warning. `$WORK` is
-`~/.claude/skills/local-offload/reasoning/work-task.sh`.
+`$WORK` is `~/.claude/skills/local-offload/reasoning/work-task.sh`; scripts are under `~/.claude/skills/local-offload/reasoning/`.
 
-## Diagnose before guessing
+Diagnose first: `probe.sh` (read-only, ~5 s) names the failing piece and its fix; `verify-bridge.sh` (~20 s) also checks a sync round trip and the GPU. Read the machine notes for known issues ([user-files.md](user-files.md)). Explanations for people: [docs/troubleshooting.md](../docs/troubleshooting.md).
 
-`reasoning/probe.sh` (read-only, ~5 s) names the failing piece and its fix;
-`reasoning/verify-bridge.sh` (~20 s) also proves a Mutagen round trip and the hardware GPU.
-Check the machine notes for known issues ([user-files.md](user-files.md)).
-
-## Symptoms
+## Tunnel and SSH
 
 | Symptom | Do this |
 | --- | --- |
-| `ssh: connect to host 127.0.0.1 port 2222: Connection refused`, or 9222 dead | The tunnel is down (reboot, logoff, network, or the idle close: with `tunnelIdleHours` above 0 the working side stops the bridge after that many hours without an SSH session, CDP client or extension client, and logs why in `working\.state\watchdog.log`). Only the working side can reopen it: ask the user to double-click **local-offload bridge** on the Windows desktop (`working\start-bridge.cmd`). Once they say it is up, run `reasoning/probe.sh` and carry on; fix anything else it reports yourself. |
-| Page blank, Vite overlay, or `svc-start` says the process exited | `$WORK svc-logs -Lines 200` (`-Service <name>` for another service), fix the error, then `$WORK svc-stop; $WORK svc-start`. |
-| `svc-start` says the port is busy but the page will not load | `$WORK svc-stop` then `$WORK svc-start`. |
-| `svc-start` prints `SERVICES_FULL=` | `$WORK svc-list`, stop a service no longer needed (`--project <name> svc-stop -Service <name>`), retry; or raise `maxServices`. |
-| Console shows `WebGL: CONTEXT_LOST_WEBGL`, `THREE.WebGLRenderer: Context Lost`, or the canvas goes black / MCP calls hang | `$WORK chrome-restart`, then reopen the page with `new_page`. Old `pageId`s are gone after a restart. |
-| Renderer is SwiftShader / `software: true` | Chrome was started outside the desktop session. `$WORK chrome-restart`; if it persists, tell the user (they must be logged in at the Windows desktop). |
-| `chrome-start` times out | The Windows user is not logged in interactively, or the `LocalOffload-ChromeCDP` scheduled task is missing: `$WORK host-repair`, retry, then tell the user. |
-| User reports windows losing focus | `$WORK host-repair` (an outdated scheduled task flashes a console). Never use `bringToFront`. |
-| `probe.sh` reports `protocol` (the two sides run different protocol numbers, or the working side predates the check) | Follow the `fix:` line. Working side lower or unknown: `$WORK self-update` (fast-forward only; exit 2 = the working side has uncommitted changes: tell the user, never overwrite them). Working side higher: `~/.claude/skills/local-offload/reasoning/self-update.sh` here (same exit codes). Different versions with equal protocol are fine. |
-| Edited file not visible on the working side after `$WORK sync-flush` | `$WORK sync-status`. Exit 1 (paused/erroring): `$WORK sync-resume`. Exit 2 (conflicts): show the user the conflicting paths and ask which side wins. No session at all: `$WORK sync-create -SyncMode two-way-safe` first, so files that differ on both sides are reported instead of overwritten (as `pair.sh` does); if it reports conflicts, ask the user which side wins; once it is `watching`, switch with `$WORK sync-create` (two-way-resolved). |
-| `probe.sh` warns `hooks` (the guard and status hooks are not installed) | `~/.claude/skills/local-offload/reasoning/setup-claude.sh`, then ask the user to restart Claude Code. Until then enforce the hooks' rules yourself: no vite, tsc, builds, test runners or browsers here; run `chrome-ready.sh` before the first browser call; never pass `bringToFront: true`; run `pair.sh --status` in a new project folder. |
-| `probe.sh` warns `working-skill` (the working side runs the bridge from a folder other than `%USERPROFILE%\.claude\skills\local-offload`) | Tell the user; the move needs them to restart the bridge. Steps: README "Moving the working-side checkout". Never treat another clone (a development checkout) as the install. |
-| `$WORK` exits 4 and prints `UNPAIRED=<folder>` | This folder is in no paired project: `pair.sh --init` there and follow "Projects" in SKILL.md, or `--project <name>`. |
-| A task warns `Mutagen flush 失败` (the project's sync is paused or has no session) | The bridge starts no project sync: `pair.sh --init` in the project folder. |
-| An MCP tool of an extension fails to connect | `$WORK ext-list`. Tunnel stopped or the port missing in `ss -ltn` here: `$WORK ext-reload`. Tool `down`: `$WORK ext-start -Extension <name>`; exit 2 means it has a window (Blender), so ask the user to start it. Never start GUI tools yourself: they would take the user's focus. |
-| A task dies at once with nothing in its log, `$WORK` returns 255 while `probe.sh` finds the tunnel up, or the user reports a security-software alert | Security software on the working side may be blocking the bridge. Check the working side's machine notes, then give the user the allowlist in [docs/setup-working-side.md](../docs/setup-working-side.md#7-安全软件) (section 7) and record the outcome in those notes. Never disable the product or change its settings yourself. |
-| `Error: remote port forwarding failed for listen port <N>` (in `working\ssh-tunnel.err.log` or `working\ext-tunnel.log`), or the start reports port `<N>` held on the reasoning side | An old sshd session here still listens on `127.0.0.1:<N>`: its working side went away without closing TCP. Before each tunnel start the working side runs `reasoning/clear-stale-listeners.sh` here over its own login, which ends such sessions (and retries once). If the port stays busy, run `~/.claude/skills/local-offload/reasoning/clear-stale-listeners.sh <N>` here and read the `KEPT=` line: a listener that is not a stale sshd session of this user from the working side's IP is left alone; show it to the user. Never kill the 2222/9222 listener while the bridge works. Then ask the user to start the bridge again. To shorten the wait in general, suggest the sshd settings in [deploy-reasoning.md](deploy-reasoning.md#r1-configure). |
-| The working-side `probe.ps1` warns `untracked` (a tunnel, extension tunnel or watchdog runs without a state file), or `start-bridge` stops with a log "being used by another process" | Ask the user to run `working\stop-bridge.cmd` (it stops untracked bridge processes too), then the start shortcut. When the bridge account is an administrator, a process started over SSH runs elevated, and only an elevated session can stop it: if `stop-bridge` reports a process it could not end, ask the user to run it from a PowerShell opened with "Run as administrator", or stop the extension tunnel from here with `$WORK ext-reload` when only that one is left. Never tell the user to `Stop-Process` it: from a normal desktop PowerShell it reports success and ends nothing. |
-| `verify-bridge.sh` warns that the working side lets this host's key forward ports | The key's line in the working side's authorized_keys has no `restrict`. The bridge works. Tell the user to run the two commands that `setup-host.ps1` prints under `key restrict` (`--print-pubkey`, then `setup-host.ps1 -AuthorizedKeyPath … -Elevate`; UAC). Afterwards `verify-bridge.sh` must print `key restricted`. |
-| `exit 255` from `$WORK` | SSH failed (tunnel or key). Run `verify-bridge.sh`. |
-| `self-update.sh` or `bridge-restart.sh` ends with `BRIDGE=stale` | The working side could not open the rescue tunnel, so it left the bridge running as it was (older code; it works). `$WORK bridge-restart-status -Lines 80` shows why (often `remote port forwarding failed` for the rescue port: see the row about that error). Then `reasoning/bridge-restart.sh --if-stale`. |
-| `BRIDGE=failed` and the status log says the bridge still runs old code (`stop-bridge.ps1` could not end the old tunnel) | The bridge works on the old code. The old tunnel runs elevated (see the `untracked` row): ask the user to run `working\stop-bridge.cmd` from a PowerShell opened with "Run as administrator", then double-click **local-offload bridge**. |
-| `BRIDGE=failed` with `RESCUE_PORT=<port>` (bridge restart) | The bridge did not come back; the rescue tunnel stays open for 10 minutes. Through it: `LOCAL_OFFLOAD_SSH_PORT=<port> $WORK bridge-restart-status -Lines 80` (why `start-bridge` failed), fix the cause with `LOCAL_OFFLOAD_SSH_PORT=<port> $WORK --cmd …`, then `reasoning/bridge-restart.sh --via <port>` (opens a new rescue tunnel and restarts). If the new code itself is broken, return the working side to the previous release first: `LOCAL_OFFLOAD_SSH_PORT=<port> $WORK --cmd 'git -C "$env:USERPROFILE\.claude\skills\local-offload" switch --detach <WORKING_FROM>' -NoFlush` (the next `self-update` moves it back to the branch `release`); a release before v1.3.0 has no `bridge-restart`, so then ask the user to double-click **local-offload bridge**. When the rescue port does not answer either, ask the user to double-click **local-offload bridge**. |
-| `relaunch-claude.sh` exits 3 | Claude Code was not started through the `claude` shell wrapper (`setup-claude.sh` adds it to `~/.bashrc`; shells opened before that lack it), or the session ID or the claude process could not be found. Ask the user to restart Claude Code once; later restarts work by themselves. |
+| `port 2222: Connection refused`, 9222 dead, or `deliver.sh` / `self-update.sh` cannot reach the working side | The tunnel is down (reboot, logoff, network, or the idle close). Only the working side can reopen it: ask the user to double-click **local-offload bridge** on the Windows desktop. When they say it is up, run `probe.sh` and fix the rest yourself. |
+| `$WORK` exits 255 | SSH failed: run `verify-bridge.sh`. |
+| `$WORK` exits 255 while `probe.sh` finds the tunnel up, a task dies at once with an empty log, or the user reports a security-software alert | Security software may be blocking the bridge. Read the working side's machine notes, then give the user the allowlist in [docs/setup-working-side.md](../docs/setup-working-side.md#7-安全软件) and record the outcome in those notes. Never disable or reconfigure the product yourself. |
+| `remote port forwarding failed for listen port <N>`, or the bridge start reports port `<N>` held here | A stale sshd session still listens on `<N>`. Run `clear-stale-listeners.sh <N>` here and read `KEPT=`: a listener it keeps is not a stale session of the working side; show it to the user. Never kill the 2222/9222 listener while the bridge works. Then ask the user to start the bridge again. |
+| `verify-bridge.sh` warns that the working side lets this key forward ports | The bridge works. Tell the user to run the two commands `setup-host.ps1` prints under `key restrict` (UAC). Afterwards `verify-bridge.sh` must print `key restricted`. |
+| Working-side `probe.ps1` warns `untracked`, or `start-bridge` logs "being used by another process" | Ask the user to run `working\stop-bridge.cmd`, then the start shortcut. If `stop-bridge` reports a process it could not end, ask them to run it from a PowerShell opened with "Run as administrator" (or `$WORK ext-reload` when only the extension tunnel is left). Never suggest `Stop-Process`: it reports success and ends nothing. |
+
+## Services and pages
+
+| Symptom | Do this |
+| --- | --- |
+| Page blank, Vite overlay, or `svc-start` says the process exited | `$WORK svc-logs -Lines 200` (`-Service <n>` for another), fix the error, `$WORK svc-stop; $WORK svc-start`. |
+| `svc-start` says the port is busy but the page does not load | `$WORK svc-stop`, then `$WORK svc-start`. |
+| `SERVICES_FULL=` | `$WORK svc-list`, stop one no longer needed (`--project <n> svc-stop -Service <n>`), retry; or raise `maxServices`. |
+| `CONTEXT_LOST_WEBGL`, `Context Lost`, black canvas, or MCP calls hang | `$WORK chrome-restart`, then `new_page` again (old `pageId`s are gone). |
+| Renderer is SwiftShader / `software: true` | `$WORK chrome-restart`; if it persists, tell the user they must be logged in at the Windows desktop. |
+| `chrome-start` times out | `$WORK host-repair`, retry; then tell the user (not logged in at the desktop?). |
+| The user reports windows losing focus | `$WORK host-repair`. Never use `bringToFront`. |
+| An extension's MCP tool fails to connect | `$WORK ext-list`. Tunnel stopped or the port missing in `ss -ltn`: `$WORK ext-reload`. Tool `down`: `$WORK ext-start -Extension <n>`; exit 2: ask the user to start it. |
+
+## Sync and projects
+
+| Symptom | Do this |
+| --- | --- |
+| `$WORK` exits 4 (`UNPAIRED=`), or a task warns `Mutagen flush 失败` | `pair.sh --init` in the project folder ([projects.md](projects.md)), or `--project <name>`. |
+| An edit does not reach the working side after `$WORK sync-flush` | `$WORK sync-status`. 1: `$WORK sync-resume`. 2: show the conflicting paths, ask which side wins. No session: `$WORK sync-create -SyncMode two-way-safe`; on conflicts ask the user; once `watching`, `$WORK sync-create`. |
+| `probe.sh` warns `working-git` | [projects.md](projects.md#a-working-side-git-probe-warns-working-git). |
+
+## Install and versions
+
+| Symptom | Do this |
+| --- | --- |
+| `probe.sh` reports `protocol` | Follow its `fix:` line. Working side lower or unknown: `$WORK self-update`. This side lower: `self-update.sh`. Exit 2 from either: uncommitted changes there; tell the user, never overwrite. Different versions with equal protocol are fine. |
+| `probe.sh` warns `hooks` | `setup-claude.sh`, then ask the user to restart Claude Code. Until then follow the hooks' rules yourself: no heavy commands here, `chrome-ready.sh` before the first browser call, no `bringToFront`, `pair.sh --init` in a new project folder. |
+| `probe.sh` warns `working-skill` | The bridge runs from a folder other than the installed skill. Tell the user; moving it needs them to restart the bridge (README "移动工作副本"). Never treat another clone as the install. |
+| `relaunch-claude.sh` exits 3 | Ask the user to restart Claude Code once; later restarts work by themselves. |
+
+## Bridge restart (`BRIDGE=` from `self-update.sh` or `bridge-restart.sh`)
+
+| Result | Do this |
+| --- | --- |
+| `BRIDGE=stale` | The old bridge still runs and works. `$WORK bridge-restart-status -Lines 80` shows why (often `remote port forwarding failed` for the rescue port: see Tunnel above), then `bridge-restart.sh --if-stale`. |
+| `BRIDGE=failed`, the log says the old code still runs | The old tunnel runs elevated: ask the user to run `working\stop-bridge.cmd` from a PowerShell opened with "Run as administrator", then double-click **local-offload bridge**. |
+| `BRIDGE=failed` with `RESCUE_PORT=<port>` | The rescue tunnel stays open 10 minutes. `LOCAL_OFFLOAD_SSH_PORT=<port> $WORK bridge-restart-status -Lines 80`, fix the cause with `LOCAL_OFFLOAD_SSH_PORT=<port> $WORK --cmd …`, then `bridge-restart.sh --via <port>`. If the new code itself is broken, first return the working side to the previous release: `LOCAL_OFFLOAD_SSH_PORT=<port> $WORK --cmd 'git -C "$env:USERPROFILE\.claude\skills\local-offload" switch --detach <WORKING_FROM>' -NoFlush`. If the rescue port does not answer, or the previous release is older than v1.3.0, ask the user to double-click **local-offload bridge**. |

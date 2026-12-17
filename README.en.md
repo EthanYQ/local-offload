@@ -2,7 +2,7 @@
 
 English | [简体中文](README.md)
 
-A short English overview. The full user documentation is in Chinese, starting with [README.md](README.md); the agent docs ([SKILL.md](SKILL.md), [references/](references/)) are in English.
+A short English overview. The full user documentation is in Chinese, starting with [README.md](README.md); the agent docs ([SKILL.md](SKILL.md), [references/](references/)) and the full task and pairing references ([docs/tasks.md](docs/tasks.md), [docs/projects.md](docs/projects.md)) are in English.
 
 Lets an agent (Claude Code) on a small Linux server (the **reasoning side**) use the GPU and memory of a Windows workstation (the **working side**). Vite, `tsc` and builds run on the working side; pages and WebGL are checked in a GPU-accelerated Chrome there; the reasoning side only reasons and edits code. The working side supports Windows only.
 
@@ -32,7 +32,7 @@ Manual deployment, daily use, projects, extensions, updating and uninstalling: [
 ## Daily use
 
 - Start the bridge with the desktop shortcut **local-offload bridge** on the working side; stop it with **local-offload bridge (stop)**.
-- On the reasoning side, the agent runs working-side tasks through `reasoning/work-task.sh` and looks at pages through the `chrome-devtools` MCP. Tasks and exit codes: [references/quoting-and-tasks.md](references/quoting-and-tasks.md).
+- On the reasoning side, the agent runs working-side tasks through `reasoning/work-task.sh` and looks at pages through the `chrome-devtools` MCP. Tasks and exit codes: [docs/tasks.md](docs/tasks.md).
 - Check either side with its read-only probe: `working/probe.ps1 -Reasoning`, `reasoning/probe.sh`.
 - Optional network proxy per side, default direct: `working\proxy.ps1 set` (every working-side connection, the tunnel and Mutagen included), `reasoning/proxy.sh set` (the reasoning side's own git and npm calls). The proxy details are private: the agent reads them only with the user's permission. Details: [README.md](README.md#网络代理).
 

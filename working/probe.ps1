@@ -146,6 +146,14 @@ if (-not $config) {
         Add-Result 'projects' 'info' 'no project paired yet; run reasoning/pair.sh in a project folder on the reasoning side'
     } else {
         Add-Result 'projects' 'ok' (($config.projects | ForEach-Object { "$($_.name) ($($_.reasoningPath) <-> $($_.workingPath))" }) -join '; ')
+        # Every paired folder belongs in the mirror root, apart from the user's own checkouts.
+        $sep = [IO.Path]::DirectorySeparatorChar
+        $root = if ($config.mirrorRoot) { [IO.Path]::GetFullPath($config.mirrorRoot).TrimEnd($sep) + $sep } else { '' }
+        $outside = @($config.projects | Where-Object {
+                -not $root -or -not ([IO.Path]::GetFullPath($_.workingPath).TrimEnd($sep) + $sep).StartsWith($root, [StringComparison]::OrdinalIgnoreCase) })
+        if ($outside.Count) {
+            Add-Result 'mirror-root' 'warn' "outside the mirror root $($config.mirrorRoot): $(($outside | ForEach-Object { $_.name }) -join ', ')" 'reasoning/pair.sh --relocate in each project folder on the reasoning side'
+        }
     }
 }
 

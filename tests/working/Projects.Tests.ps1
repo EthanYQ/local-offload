@@ -1,6 +1,7 @@
 BeforeAll {
     . (Join-Path $PSScriptRoot 'TestHelpers.ps1')
     $script:WorkingDir = (Resolve-Path (Join-Path $PSScriptRoot '..\..\working')).Path
+    . (Join-Path $script:WorkingDir 'common.ps1')  # Read-LocalOffloadConfig
     # A space and Chinese characters in every path: they travel as base64url.
     $script:Root = Join-Path $TestDrive '项目 测试'
     $script:Profile = Join-Path $script:Root '用户 profile'
@@ -32,7 +33,7 @@ BeforeAll {
         foreach ($name in 'alpha', 'beta', 'gamma', 'delta', 'eps', 'zeta', 'eta') {
             @{ name = $name; workingPath = $script:Paths[$name]; reasoningPath = "/srv/项目 $name" }
         }
-    )
+    ) -Extra @{ mirrorRoot = $script:Root }
     $script:NewReasoning = ConvertTo-Base64Url '/srv/项目 new'
 
     function Invoke-Prepare {
@@ -221,8 +222,13 @@ Describe 'project-prepare' {
         }
         Test-Path -LiteralPath (Join-Path $devRoot 'app\a.txt') | Should -BeTrue
         @(Get-Backups $devRoot).Count | Should -Be 0
-        # A project folder inside workingDevRoot is fine.
-        $inside = Invoke-RunTask -Task project-prepare -ConfigPath $config -WorkingPathB64 (ConvertTo-Base64Url (Join-Path $devRoot 'app')) -ReasoningPathB64 $script:NewReasoning
+        # A user's checkout in workingDevRoot is outside the default mirror root: refused, untouched.
+        $outside = Invoke-RunTask -Task project-prepare -ConfigPath $config -WorkingPathB64 (ConvertTo-Base64Url (Join-Path $devRoot 'app')) -ReasoningPathB64 $script:NewReasoning
+        $outside.ExitCode | Should -Be 2 -Because $outside.Output
+        $outside.Kv['REFUSED'] | Should -Match '镜像根目录'
+        Test-Path -LiteralPath (Join-Path $devRoot 'app\a.txt') | Should -BeTrue
+        # A folder in the default mirror root (<workingDevRoot>\local-offload-mirror) is fine.
+        $inside = Invoke-RunTask -Task project-prepare -ConfigPath $config -WorkingPathB64 (ConvertTo-Base64Url (Join-Path $devRoot 'local-offload-mirror\app')) -ReasoningPathB64 $script:NewReasoning
         $inside.ExitCode | Should -Be 0 -Because $inside.Output
     }
 
@@ -377,5 +383,106 @@ Describe 'built-in task list' {
         $result = Invoke-RunTask -Task no-such-task -ConfigPath $script:Config -Project alpha
         $result.Output | Should -Match 'project-prepare'
         $result.Output | Should -Match 'project-detach-git'
+        $result.Output | Should -Match 'project-relocate'
+    }
+}
+
+Describe 'mirror root' {
+    It 'defaults to <workingDevRoot>\local-offload-mirror, and mirrorRoot overrides it' {
+        $devRoot = Join-Path $script:Root '镜像 dev'
+        (Read-LocalOffloadConfig -Path (New-TestConfig -Extra @{ workingDevRoot = $devRoot })).mirrorRoot |
+            Should -Be (Join-Path $devRoot 'local-offload-mirror')
+        (Read-LocalOffloadConfig -Path (New-TestConfig -Extra @{ workingDevRoot = $devRoot; mirrorRoot = (Join-Path $script:Root '别处\') })).mirrorRoot |
+            Should -Be (Join-Path $script:Root '别处')
+        (Read-LocalOffloadConfig -Path (New-TestConfig)).mirrorRoot | Should -BeExactly ''
+    }
+
+    It 'projects prints MIRROR_ROOT' {
+        $result = Invoke-RunTask -Task projects -ConfigPath $script:Config
+        $result.Kv['MIRROR_ROOT'] | Should -Be $script:Root
+    }
+
+    It 'project-prepare refuses a folder outside the mirror root, and the mirror root itself' {
+        $config = New-TestConfig -Extra @{ mirrorRoot = (Join-Path $script:Root '只 镜像') }
+        foreach ($path in (Join-Path $script:Root '外面 app'), (Join-Path $script:Root '只 镜像'), (Join-Path $script:Root '只 镜像2\app')) {
+            $result = Invoke-RunTask -Task project-prepare -ConfigPath $config -WorkingPathB64 (ConvertTo-Base64Url $path) -ReasoningPathB64 $script:NewReasoning
+            $result.ExitCode | Should -Be 2 -Because $path
+            $result.Kv['REFUSED'] | Should -Not -BeNullOrEmpty
+        }
+        $ok = Invoke-RunTask -Task project-prepare -ConfigPath $config -WorkingPathB64 (ConvertTo-Base64Url (Join-Path $script:Root '只 镜像\app')) -ReasoningPathB64 $script:NewReasoning
+        $ok.ExitCode | Should -Be 0 -Because $ok.Output
+        Test-Path -LiteralPath (Join-Path $script:Root '只 镜像\app') -PathType Container | Should -BeTrue
+    }
+
+    It 'project-lookup prints MIRROR_ROOT, MIRROR and PAIRED_OUTSIDE' {
+        $mirror = Join-Path $script:Root '查 镜像'
+        $inside = Join-Path $mirror 'in'
+        $outside = Join-Path $script:Root '查 外面'
+        New-Item -ItemType Directory -Path $inside, $outside -Force | Out-Null
+        $config = New-TestConfig -Projects @(
+            @{ name = 'in'; workingPath = $inside; reasoningPath = '/srv/in' },
+            @{ name = 'out'; workingPath = $outside; reasoningPath = '/srv/out' }
+        ) -Extra @{ mirrorRoot = $mirror }
+        $in = Invoke-RunTask -Task project-lookup -ConfigPath $config -ReasoningPathB64 (ConvertTo-Base64Url '/srv/in')
+        $in.Kv['PAIRED_OUTSIDE'] | Should -Be '0'
+        $in.Kv['MIRROR_ROOT'] | Should -Be $mirror
+        $out = Invoke-RunTask -Task project-lookup -ConfigPath $config -ReasoningPathB64 (ConvertTo-Base64Url '/srv/out')
+        $out.Kv['PAIRED_OUTSIDE'] | Should -Be '1'
+        $new = Invoke-RunTask -Task project-lookup -ConfigPath $config -ReasoningPathB64 (ConvertTo-Base64Url '/srv/新 app')
+        $new.Kv['MIRROR'] | Should -Be (Join-Path $mirror '新 app')
+    }
+}
+
+Describe 'project-relocate' {
+    BeforeAll {
+        # Get-MutagenExecutable looks under %LOCALAPPDATA%, which only Windows sets.
+        if (-not $env:LOCALAPPDATA) { $env:LOCALAPPDATA = Join-Path $TestDrive 'localappdata' }
+    }
+
+    BeforeEach {
+        $script:RelocRoot = Join-Path $script:Root ("迁移 " + [guid]::NewGuid().ToString('N').Substring(0, 6))
+        $script:RelocOld = Join-Path $script:RelocRoot '旧 app'
+        $script:RelocMirror = Join-Path $script:RelocRoot '镜像 根'
+        New-Item -ItemType Directory -Path $script:RelocOld -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $script:RelocOld 'index.html') -Value '<p>keep</p>'
+        $script:RelocConfig = New-TestConfig -Projects @(
+            @{ name = 'app'; workingPath = $script:RelocOld; reasoningPath = '/srv/app'; devServerPort = 5180 }
+        ) -Extra @{ mirrorRoot = $script:RelocMirror }
+    }
+
+    It 'moves the folder to <mirror root>\<name> and rewrites workingPath, keeping the rest' {
+        $result = Invoke-RunTask -Task project-relocate -ConfigPath $script:RelocConfig -Project app
+        $result.ExitCode | Should -Be 0 -Because $result.Output
+        $to = Join-Path $script:RelocMirror 'app'
+        $result.Kv['RELOCATED_FROM'] | Should -Be $script:RelocOld
+        $result.Kv['RELOCATED_TO'] | Should -Be $to
+        Get-Content -LiteralPath (Join-Path $to 'index.html') | Should -Be '<p>keep</p>'
+        Test-Path -LiteralPath $script:RelocOld | Should -BeFalse
+        $project = (Read-LocalOffloadConfig -Path $script:RelocConfig).projects[0]
+        $project.workingPath | Should -Be $to
+        $project.devServerPort | Should -Be 5180
+        # A second run has nothing to do.
+        $again = Invoke-RunTask -Task project-relocate -ConfigPath $script:RelocConfig -Project app
+        $again.ExitCode | Should -Be 0
+        $again.Kv['RELOCATED'] | Should -Be 'already'
+    }
+
+    It 'uses an empty target folder, and refuses a non-empty one, moving nothing' {
+        $to = Join-Path $script:RelocMirror 'app'
+        New-Item -ItemType Directory -Path $to -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $to 'other.txt') -Value 'x'
+        $refused = Invoke-RunTask -Task project-relocate -ConfigPath $script:RelocConfig -Project app
+        $refused.ExitCode | Should -Be 2
+        $refused.Kv['REFUSED'] | Should -Not -BeNullOrEmpty
+        Test-Path -LiteralPath (Join-Path $script:RelocOld 'index.html') | Should -BeTrue
+        (Read-LocalOffloadConfig -Path $script:RelocConfig).projects[0].workingPath | Should -Be $script:RelocOld
+        Remove-Item -LiteralPath (Join-Path $to 'other.txt')
+        $moved = Invoke-RunTask -Task project-relocate -ConfigPath $script:RelocConfig -Project app
+        $moved.ExitCode | Should -Be 0 -Because $moved.Output
+        Test-Path -LiteralPath (Join-Path $to 'index.html') | Should -BeTrue
+    }
+
+    It 'exits 1 for an unknown project' {
+        (Invoke-RunTask -Task project-relocate -ConfigPath $script:RelocConfig -Project nope).ExitCode | Should -Be 1
     }
 }

@@ -7,6 +7,29 @@ side** is the host where the agent runs (Linux).
 Entries from v1.0.0 on are headed by the release tag: `## vX.Y.Z — <date>`. A protocol change
 (`PROTOCOL`) raises the minor version while at 1.x and is named in its entry.
 
+## v1.7.0 — 2026-12-18
+
+Protocol 7.
+
+### Changed
+
+- Every working-side folder that local-offload creates or pairs now lives in one mirror root, named after the project: `<mirror root>\<name>`. The user's own repositories stay apart. The mirror root is `mirrorRoot` in the working side's `config.local.json`, by default `<workingDevRoot>\local-offload-mirror`.
+- `pair.sh --copy` pairs with `<mirror root>\<name>` instead of `<name>-mirror` next to the checkout. It still copies `node_modules` and `dist` from `<workingDevRoot>\<name>`, which stays as it is.
+- `pair.sh --clone` pairs with `<mirror root>\<name>` instead of `<workingDevRoot>\<name>`.
+- `pair.sh --with '<path>'` accepts only a folder in the mirror root (exit 2 otherwise), so the user's own checkout is never paired or moved aside.
+
+### Added
+
+- `pair.sh --relocate` moves a paired project's working-side folder into the mirror root and restarts its sync. The working side stops the project's services, ends its sync session, renames the folder in one step (same volume only) and updates `workingPath`. Nothing is deleted.
+- `pair.sh --status`, `--init` and `probe.sh` (`working-mirror`), and the working side's `probe.ps1` (`mirror-root`), warn about projects outside the mirror root.
+- `projects` prints `MIRROR_ROOT=`; `project-lookup` prints `MIRROR_ROOT=`, `MIRROR=` and `PAIRED_OUTSIDE=`; new task `project-relocate`.
+
+### Upgrade
+
+- Update both sides (protocol 7). An older working side makes `pair.sh` stop with a request to run `self-update`.
+- Optional: set `mirrorRoot` in the working side's `working/config.local.json` to keep the mirrors somewhere other than `<workingDevRoot>\local-offload-mirror`.
+- In each paired project's folder on the reasoning side, run `pair.sh --relocate` once. Close editors and dev servers that use the old folder first.
+
 ## v1.6.1 — 2026-12-17
 
 ### Changed

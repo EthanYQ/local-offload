@@ -57,7 +57,8 @@ pwsh -NoProfile -File .\working\init-config.ps1          # 显示当前值；缺
 | 字段 | 必填 | 说明 |
 | --- | --- | --- |
 | `reasoningHost` | 是 | 工作端 `~/.ssh/config` 中的推理端别名，或 `user@ip` |
-| `workingDevRoot` | 是 | 工作端开发目录：`pair.sh` 在此查找同名目录，没有时在此创建 |
+| `workingDevRoot` | 是 | 工作端开发目录（用户自己的检出）：`pair.sh --copy` 从同名目录复制依赖 |
+| `mirrorRoot` | 否 | 镜像根目录：local-offload 在工作端创建或配对的目录都放在这里（`<mirrorRoot>\<name>`），默认 `<workingDevRoot>\local-offload-mirror` |
 | `reasoningDevRoot` | 是 | 推理端开发目录（Linux 绝对路径） |
 | `projects` | 否 | 已配对的项目：`{ "name", "workingPath", "reasoningPath" }`，可选 `devServerPort`、`tasks`、`services`（覆盖顶层同名项）。由 `pair.sh` 维护，新项目自动分配一个未被占用的 `devServerPort`；旧版顶层的 `reasoningProjectPath` / `workingProjectPath` 读作单个项目 |
 | `sshReversePort` | 否 | 推理端 `127.0.0.1` 上转发到工作端 22 端口的端口，默认 `2222` |

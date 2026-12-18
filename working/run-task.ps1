@@ -36,11 +36,14 @@
                       和 bridge-restart.log 最近 -Lines 行
 
     项目（多项目与配对，见 references/projects.md；参数里的路径用 base64url 传递）：
-      projects        列出已配对的项目和两端的开发目录
+      projects        列出已配对的项目、两端的开发目录和镜像根目录（MIRROR_ROOT=）
       project-lookup  -ReasoningPathB64 [-WorkingPathB64]：该推理端目录是否已配对、配对的工作端目录
-                      里有没有 .git（PAIRED_HAS_GIT）；工作端候选目录（默认 workingDevRoot\<同名>）
+                      里有没有 .git（PAIRED_HAS_GIT）、是否在镜像根目录之外（PAIRED_OUTSIDE）；
+                      镜像根目录（MIRROR_ROOT）和该项目的镜像目录（MIRROR=<镜像根目录>\<同名>）；
+                      工作端候选目录（默认 workingDevRoot\<同名>，即用户自己的检出）
                       是否存在、是否 git 仓库、origin、HEAD、分支、有无未提交改动（key=value）
-      project-prepare -WorkingPathB64 -ReasoningPathB64：为配对准备一个空的工作端目录。不存在则创建；
+      project-prepare -WorkingPathB64 -ReasoningPathB64：为配对准备一个空的工作端目录，须位于
+                      镜像根目录之内（否则 REFUSED=，退出 2）。不存在则创建；
                       不为空则整个移到同级的 <目录>.local-offload-bak-<时间>（MOVED_TO=）再建空目录。
                       先停止在该目录运行的服务。是文件或已属于某个项目时 REFUSED=，退出 2；
                       移动失败（文件被占用）时 ERROR=，退出 1，什么也没有移动。
@@ -50,6 +53,11 @@
                       退出 3，什么也没有创建
       project-detach-git -Project <name>：把项目工作端目录里的 .git（目录，或 worktree 的 .git 文件）
                       移到 %USERPROFILE%\.local-offload\git-backups\<name>-<时间>\.git（MOVED_TO=）
+      project-relocate -Project <name>：把镜像根目录之外的项目目录整个移到 <镜像根目录>\<name>：
+                      停止其服务，结束其 Mutagen 会话，移动目录（同一卷，一次完成或完全不动），
+                      改写 workingPath。输出 RELOCATED_FROM=、RELOCATED_TO=；已在镜像根目录内时
+                      RELOCATED=already。目标已有内容、跨卷时 REFUSED=，退出 2；移动失败 ERROR=，退出 1。
+                      之后由推理端重建会话（pair.sh --relocate）
       project-add     -Project <name> -WorkingPathB64 -ReasoningPathB64：登记到 config.local.json，
                       并分配一个没有被其他项目或服务使用的 devServerPort（DEV_SERVER_PORT=）
       project-remove  -Project <name>：停止该项目的服务，结束它的 Mutagen 会话并从配置删除（两端目录保留）
@@ -659,11 +667,22 @@ function Show-Projects {
     $config = Get-RequiredConfig
     Write-Host "WORKING_DEV_ROOT=$($config.workingDevRoot)"
     Write-Host "REASONING_DEV_ROOT=$($config.reasoningDevRoot)"
+    Write-Host "MIRROR_ROOT=$($config.mirrorRoot)"
     foreach ($project in $config.projects) {
         $port = if ($project.devServerPort) { $project.devServerPort } else { $config.globalDevServerPort }
         Write-Host "PROJECT=$($project.name)`t$($project.reasoningPath)`t$($project.workingPath)`t$port"
     }
     return 0
+}
+
+# True when $Path lies inside the mirror root (not the root itself).
+function Test-InMirrorRoot {
+    param($Config, [string]$Path)
+    if (-not $Config.mirrorRoot -or -not $Path) { return $false }
+    $sep = [System.IO.Path]::DirectorySeparatorChar
+    $root = (Get-FullWorkingPath $Config.mirrorRoot) + $sep
+    $full = (Get-FullWorkingPath $Path) + $sep
+    return $full.StartsWith($root, [StringComparison]::OrdinalIgnoreCase) -and $full.Length -gt $root.Length
 }
 
 function Invoke-ProjectLookup {
@@ -679,7 +698,10 @@ function Invoke-ProjectLookup {
         PAIRED_REASONING  = if ($paired) { $paired.reasoningPath } else { '' }
         PAIRED_WORKING    = if ($paired) { $paired.workingPath } else { '' }
         PAIRED_HAS_GIT    = if ($paired -and (Test-Path -LiteralPath (Join-Path $paired.workingPath '.git'))) { '1' } else { '0' }
+        PAIRED_OUTSIDE    = if ($paired -and -not (Test-InMirrorRoot $config $paired.workingPath)) { '1' } else { '0' }
         WORKING_DEV_ROOT  = $config.workingDevRoot
+        MIRROR_ROOT       = $config.mirrorRoot
+        MIRROR            = if ($config.mirrorRoot) { [System.IO.Path]::Combine($config.mirrorRoot, $leaf) } else { '' }
         NAME_TAKEN        = if (Select-ConfigProject -Config $config -Name $leaf) { '1' } else { '0' }
         CANDIDATE         = $candidate
         USED_BY           = ''
@@ -762,6 +784,63 @@ function Invoke-ProjectRemove {
     return 0
 }
 
+# Moves a project's working-side folder into the mirror root (<mirrorRoot>\<name>). Its
+# Mutagen session is named after the folder, so it is ended here; the reasoning side creates
+# the new one (pair.sh --relocate). Nothing is deleted: one rename, or nothing moves.
+function Invoke-ProjectRelocate {
+    $config = Get-RequiredConfig
+    $entry = if ($Project) { Select-ConfigProject -Config $config -Name $Project }
+    if (-not $entry) { Write-Host "没有这个项目：$Project"; return 1 }
+    $from = Get-FullWorkingPath $entry.workingPath
+    if (Test-InMirrorRoot $config $from) {
+        Write-Host "RELOCATED=already"
+        Write-Host "RELOCATED_TO=$from"
+        return 0
+    }
+    if (-not $config.mirrorRoot) { Write-Host 'REFUSED=没有镜像根目录：在 config.local.json 里设置 mirrorRoot 或 workingDevRoot'; return 2 }
+    $root = Get-FullWorkingPath $config.mirrorRoot
+    $to = Join-Path $root $entry.name
+    if (-not (Test-Path -LiteralPath $from -PathType Container)) { Write-Host "REFUSED=项目目录不存在：$from"; return 2 }
+    if (Test-PathOverlap $from $root) { Write-Host "REFUSED=$from 与镜像根目录 $root 重叠"; return 2 }
+    if ([System.IO.Path]::GetPathRoot($from) -ine [System.IO.Path]::GetPathRoot($root)) {
+        Write-Host "REFUSED=$from 和镜像根目录 $root 不在同一个卷上，不能一次移动"
+        return 2
+    }
+    if (Test-Path -LiteralPath $to) {
+        if ((Test-Path -LiteralPath $to -PathType Leaf) -or (Get-ChildItem -LiteralPath $to -Force | Select-Object -First 1)) {
+            Write-Host "REFUSED=$to 已存在且不为空"
+            return 2
+        }
+        Remove-Item -LiteralPath $to -Force  # an empty folder
+    }
+    if ((Stop-ProjectServices -Config $config -ProjectEntry $entry) -ne 0) {
+        Write-Host "ERROR=项目 $($entry.name) 有服务未能停止（svc-list 查看）；没有移动任何内容"
+        return 1
+    }
+    $mutagen = Get-MutagenExecutable
+    if ($mutagen) {
+        $session = Get-MutagenSessionName -WorkingProjectPath $entry.workingPath
+        & $mutagen sync list $session *> $null
+        if ($LASTEXITCODE -eq 0) {
+            & $mutagen sync terminate $session 2>&1 | Out-Host
+            if ($LASTEXITCODE -ne 0) { Write-Host "ERROR=无法结束会话 $session；没有移动任何内容"; return 1 }
+        }
+    }
+    try {
+        New-Item -ItemType Directory -Path $root -Force -ErrorAction Stop | Out-Null
+        Move-PathAtomic $from $to
+    } catch {
+        Write-Host "ERROR=$($_.Exception.Message); close programs using $from (an editor, a dev server) and retry. The folder did not move; its sync session is ended: pair.sh --init restarts it"
+        return 1
+    }
+    $entry.workingPath = $to
+    Save-ConfigProjects -Config $config
+    Write-Host "[local-offload] 项目 $($entry.name) 已从 $from 移到 $to"
+    Write-Host "RELOCATED_FROM=$from"
+    Write-Host "RELOCATED_TO=$to"
+    return 0
+}
+
 # ---------------------------------------------------------------- single-git pairing
 # git lives on the reasoning side only; the working-side folder is a build mirror that the
 # first sync fills. Nothing the user owns is deleted: it is moved aside and the new place is
@@ -822,6 +901,10 @@ function Invoke-ProjectPrepare {
     $pairedHere = Select-ConfigProject -Config $config -ReasoningPath $reasoningPath
     if (-not $refused -and $pairedHere) {
         $refused = "推理端目录 $reasoningPath 已属于项目 $($pairedHere.name)（工作端目录 $($pairedHere.workingPath)）"
+    }
+    if (-not $refused -and -not (Test-InMirrorRoot $config $path)) {
+        $refused = if ($config.mirrorRoot) { "$path 不在镜像根目录 $($config.mirrorRoot) 之内" }
+        else { '没有镜像根目录：在 config.local.json 里设置 mirrorRoot 或 workingDevRoot' }
     }
     $source = ''
     if (-not $refused -and $CopyFromB64) {
@@ -1173,7 +1256,7 @@ function Invoke-NamedTask {
     $definition = Get-TaskDefinition -Config $Config -Name $Name
     if (-not $definition -or [string]::IsNullOrWhiteSpace($definition.command)) {
         Write-Host "未知任务：$Name"
-        Write-Host '内置任务：chrome-start, chrome-restart, chrome-status, chrome-gpu, svc-start, svc-stop, svc-logs, svc-list, dev-start, dev-stop, dev-logs, sync-status, sync-resume, sync-flush, sync-create, sync-pause, host-repair, self-update, bridge-restart, bridge-restart-status, __version__, projects, project-lookup, project-add, project-remove, project-prepare, project-detach-git, ext-list, ext-reload, ext-start, ext-stop'
+        Write-Host '内置任务：chrome-start, chrome-restart, chrome-status, chrome-gpu, svc-start, svc-stop, svc-logs, svc-list, dev-start, dev-stop, dev-logs, sync-status, sync-resume, sync-flush, sync-create, sync-pause, host-repair, self-update, bridge-restart, bridge-restart-status, __version__, projects, project-lookup, project-add, project-remove, project-prepare, project-relocate, project-detach-git, ext-list, ext-reload, ext-start, ext-stop'
         $names = @($Config.tasks.PSObject.Properties | ForEach-Object Name)
         if ($names.Count -gt 0) { Write-Host "配置任务：$($names -join ', ')" }
         Write-Host '临时命令：-CommandBase64 <base64>'
@@ -1245,6 +1328,7 @@ try {
         'project-add' { exit (Invoke-ProjectAdd) }
         'project-remove' { exit (Invoke-ProjectRemove) }
         'project-prepare' { exit (Invoke-ProjectPrepare) }
+        'project-relocate' { exit (Invoke-ProjectRelocate) }
         'project-detach-git' { exit (Invoke-ProjectDetachGit) }
         'ext-list' { exit (Show-Extensions) }
         'ext-reload' { exit (Start-ExtensionTunnel -Config $config -Force) }

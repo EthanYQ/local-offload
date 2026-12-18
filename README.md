@@ -207,7 +207,7 @@ pwsh -NoProfile -File $skill\working\handoff.ps1 -Format env          # 输出�
 
 然后双击桌面快捷方式启动桥接，并在推理端 `~/.config/local-offload/reasoning.env` 中更新 `WORK_RUN_TASK`。扩展、本机笔记和 Mutagen 会话不在副本中，无需迁移。旧副本此后不再运行桥接，可删除或仅作开发用途。
 
-项目目录可以移动：先 `project-remove`，再在推理端运行 `pair.sh --with <新路径>`。
+工作端的项目目录都在镜像根目录（`mirrorRoot`，默认 `<workingDevRoot>\local-offload-mirror`）中，与用户自己的仓库分开。目录在镜像根目录之外的项目，在推理端的项目目录中运行 `pair.sh --relocate` 迁入。
 
 ## 用户文件
 

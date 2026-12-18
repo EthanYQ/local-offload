@@ -2,6 +2,8 @@
 # Pair the reasoning-side project in the current directory with a working-side folder, so
 # the bridge syncs it (one Mutagen session per project) and runs its tasks there. The git
 # repository stays on this side; the working-side folder is a build mirror without .git.
+# Every such folder lives in the working side's mirror root (config mirrorRoot, default
+# <workingDevRoot>\local-offload-mirror), named after the project: <mirror root>\<name>.
 # See references/projects.md.
 #
 #   pair.sh --init                project init, run when the skill starts work in a project:
@@ -9,19 +11,20 @@
 #                                 it when missing) and exit 0 once it watches; not paired ->
 #                                 exactly as --status (exit 10 or 11). The bridge itself
 #                                 starts no project session.
-#   pair.sh --status              exit 0 paired; 10 a non-empty folder of the same name exists
-#                                 under the working side's dev folder (pair.sh --copy, the
-#                                 default, leaves it alone; --with moves it aside); 11 there is
-#                                 none, or it is empty (pair.sh --clone creates it)
-#   pair.sh --clone               pair with <workingDevRoot>\<name>
-#   pair.sh --with '<path>'       pair with that working-side folder
-#   pair.sh --copy                pair with a new folder <workingDevRoot>\<name>-mirror (or
-#                                 --with '<path>'), filled from this side, plus the node_modules
-#                                 and dist folders copied from <workingDevRoot>\<name>, which
-#                                 stays as it is (its .git included)
+#   pair.sh --status              exit 0 paired; 10 the user's own checkout of the same name
+#                                 holds files under the working side's dev folder (pair.sh
+#                                 --copy, the default); 11 there is none, or it is empty
+#                                 (pair.sh --clone)
+#   pair.sh --clone               pair with <mirror root>\<name>
+#   pair.sh --copy                pair with <mirror root>\<name> (or --with '<path>'), filled from
+#                                 this side, plus the node_modules and dist folders copied from
+#                                 <workingDevRoot>\<name>, which stays as it is (its .git included)
 #   --copy-from '<path>'          like --copy, from that working-side checkout
 #   --large-ok                    with --copy: copy even when node_modules and dist hold more
 #                                 than 1 GiB (without it pair.sh stops first and exits 14)
+#   pair.sh --with '<path>'       pair with that folder; it must lie in the mirror root
+#   pair.sh --relocate            a paired project whose folder is outside the mirror root:
+#                                 move it to <mirror root>\<name> and restart its sync
 #   --name <name>                 project name (default: the folder name)
 #
 # --with and --clone move the working-side folder's old contents, if any, to
@@ -29,8 +32,8 @@
 # --copy moves nothing: the new folder must be missing or empty.
 # Exit codes: 0 paired; 10, 11 see --status; 13 the first sync found conflicts (listed;
 # the session stays in two-way-safe mode); 14 --copy would copy more than 1 GiB (nothing
-# created; ask the user, then --large-ok); 2 refused (folder overlaps another project,
-# name taken, this folder paired elsewhere...); 1 error.
+# created; ask the user, then --large-ok); 2 refused (folder outside the mirror root or
+# overlapping another project, name taken, this folder paired elsewhere...); 1 error.
 set -euo pipefail
 HERE="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
 source "$HERE/common.sh"
@@ -38,7 +41,7 @@ load_env
 require_env WORK_ALIAS WORK_PWSH WORK_RUN_TASK
 WORK="${LOCAL_OFFLOAD_WORK_TASK:-$HERE/work-task.sh}"  # tests point this at a fake
 
-usage() { sed -n '2,33s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"; }
+usage() { sed -n '2,37s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"; }
 # --copy stops above this size (node_modules and dist together) unless --large-ok.
 COPY_LIMIT_BYTES=$((1024 * 1024 * 1024))
 MODE="" WITH="" NAME="" COPY=0 COPY_FROM="" LARGE_OK=0
@@ -52,6 +55,7 @@ while (($#)); do
     --copy) COPY=1; shift ;;
     --copy-from) (($# >= 2)) || die "--copy-from takes a working-side path."; COPY=1 COPY_FROM="$2"; shift 2 ;;
     --large-ok) LARGE_OK=1; shift ;;
+    --relocate) MODE=relocate; shift ;;
     --keep)
       err "--keep is gone: the working-side folder is moved aside to a backup instead (see references/projects.md)"
       exit 2 ;;
@@ -61,7 +65,7 @@ while (($#)); do
   esac
 done
 if ((COPY)); then
-  [[ "$MODE" != status && "$MODE" != init && "$MODE" != clone ]] || die "--copy pairs with a new folder: use it without --status, --init or --clone."
+  [[ "$MODE" != status && "$MODE" != init && "$MODE" != clone && "$MODE" != relocate ]] || die "--copy pairs with a new folder: use it without --status, --init, --clone or --relocate."
   MODE=copy
 fi
 ((LARGE_OK == 0 || COPY)) || die "--large-ok goes with --copy or --copy-from."
@@ -217,7 +221,7 @@ pair_with() {
     warn "the copy from $source would be $(human_size "${KV[COPY_BYTES]:-0}") (${KV[COPY_TOO_LARGE]//;/, }), over $(human_size "$COPY_LIMIT_BYTES")."
     info "nothing was created. Ask the user, then one of:"
     info "  $RERUN: copy it anyway"
-    info "  pair.sh --with '$source': pair with that folder; its contents move to a backup folder"
+    info "  pair.sh --clone: pair without the copy, then install the dependencies there"
     exit 14
   elif ((code == 2)) || [[ -n "${KV[REFUSED]:-}" ]]; then
     err "refused: ${KV[REFUSED]:-project-prepare exit $code}"
@@ -268,27 +272,44 @@ pair_with() {
   exit 0
 }
 
-# ---------------------------------------------------------------- main
-SOURCE=""
-if [[ "$MODE" == copy ]]; then
-  # The checkout to copy from: --copy-from, else the folder of the same name.
-  lookup ""
-  if [[ -z "${KV[PAIRED]:-}" ]]; then
-    SOURCE="${COPY_FROM:-${KV[CANDIDATE]:-}}"
-    [[ -n "$SOURCE" ]] || die "no working-side dev folder configured: pass --copy-from '<working-side path>'."
-    if [[ -z "$COPY_FROM" && ( "${KV[EXISTS]:-}" != 1 || "${KV[EMPTY]:-}" == 1 ) ]]; then
-      die "$SOURCE is missing or empty: nothing to copy. Use pair.sh --clone."
-    fi
-    SOURCE="${SOURCE%\\}"
-    WITH="${WITH:-$SOURCE-mirror}"
+# Whether Windows path $1 lies inside folder $2 (not $2 itself), case-insensitively.
+inside_folder() {
+  local path="${1%\\}" root="${2%\\}"
+  [[ -n "$path" && -n "$root" && "${path,,}" == "${root,,}\\"?* ]]
+}
+
+# Move a paired project's folder into the mirror root, then start its sync there.
+relocate() {
+  local name="$1" code=0
+  work_kv --project "$name" project-relocate || code=$?
+  if [[ "${KV[RELOCATED]:-}" == already ]]; then
+    ok "project $name is already in the mirror root: ${KV[RELOCATED_TO]:-}"
+    exit 0
+  elif ((code == 2)) || [[ -n "${KV[REFUSED]:-}" ]]; then
+    err "refused: ${KV[REFUSED]:-project-relocate exit $code}"
+    exit 2
+  elif ((code != 0)); then
+    [[ -n "${KV[ERROR]:-}" ]] || die "project-relocate failed (exit $code). The working side may lack this task (an older version): run $WORK self-update, then reasoning/probe.sh."
+    die "${KV[ERROR]:-}"
   fi
-fi
-lookup "$WITH"
+  ok "moved ${KV[RELOCATED_FROM]:-} to ${KV[RELOCATED_TO]:-} (nothing deleted)"
+  refresh_paired_cache
+  NAME="$name"
+  start_sync
+  exit 0
+}
+
+# ---------------------------------------------------------------- main
+lookup ""
 if [[ -n "${KV[PAIRED]:-}" ]]; then
   refresh_paired_cache
   ok "paired: project ${KV[PAIRED]:-}  ${KV[PAIRED_REASONING]:-} <-> ${KV[PAIRED_WORKING]:-}"
   if [[ "${KV[PAIRED_HAS_GIT]:-}" == 1 ]]; then
     warn "the working-side folder still has its own .git: $WORK --project ${KV[PAIRED]:-} project-detach-git"
+  fi
+  [[ "$MODE" == relocate ]] && relocate "${KV[PAIRED]:-}"
+  if [[ "${KV[PAIRED_OUTSIDE]:-}" == 1 ]]; then
+    warn "the working-side folder is outside the mirror root ${KV[MIRROR_ROOT]:-}: pair.sh --relocate"
   fi
   if [[ "$MODE" == init ]]; then
     init_sync "${KV[PAIRED]:-}"
@@ -297,36 +318,57 @@ if [[ -n "${KV[PAIRED]:-}" ]]; then
   fi
   exit 0
 fi
-TARGET="${KV[CANDIDATE]:-}"
+[[ "$MODE" != relocate ]] || die "$DIR is not paired: nothing to relocate (pair.sh --status)."
+
+# The mirror root: an older working side does not report it.
+[[ -n "${KV[MIRROR_ROOT]+set}" ]] || die "the working side does not report a mirror root (an older version): run $WORK self-update, then reasoning/probe.sh."
+MIRROR_ROOT="${KV[MIRROR_ROOT]:-}" MIRROR="${KV[MIRROR]:-}"
+NATIVE="${KV[CANDIDATE]:-}"  # the user's own checkout: <workingDevRoot>\<name>
 
 if [[ "$MODE" == status || "$MODE" == init ]]; then
   refresh_paired_cache
   info "reasoning side: $DIR"
-  if [[ -z "$TARGET" ]]; then
-    warn "not paired, and the working side has no dev folder configured (workingDevRoot)."
-    info "pair with an explicit folder: pair.sh --with '<working-side path>'"
+  if [[ -z "$MIRROR_ROOT" ]]; then
+    warn "not paired, and the working side has no mirror root (mirrorRoot or workingDevRoot in config.local.json)."
     exit 11
   fi
-  describe_candidate
-  [[ -n "${KV[USED_BY]:-}" ]] && warn "that folder is already paired with project ${KV[USED_BY]:-}"
+  [[ -n "$NATIVE" ]] && describe_candidate
   taken=0; name_taken || taken=$?
   ((taken == 0)) && warn "the name $NAME is taken by another project: pass --name"
   ((taken == 2)) && warn "could not list the paired projects to check the name $NAME"
-  if [[ "${KV[EXISTS]:-}" == 1 && "${KV[EMPTY]:-}" != 1 ]]; then
+  if [[ -n "$NATIVE" && "${KV[EXISTS]:-}" == 1 && "${KV[EMPTY]:-}" != 1 ]]; then
     warn "not paired; a working-side folder of the same name holds files."
-    info "  pair.sh --copy (the default): pair with a new folder $TARGET-mirror, with node_modules"
-    info "    and dist copied from $TARGET, which stays as it is (its .git too); stops first"
+    info "  pair.sh --copy (the default): pair with $MIRROR, with node_modules"
+    info "    and dist copied from $NATIVE, which stays as it is (its .git too); stops first"
     info "    (exit 14) when those hold more than $(human_size "$COPY_LIMIT_BYTES")"
-    info "  pair.sh --with '$TARGET': pair with that folder; its contents move to"
-    info "    $TARGET.local-offload-bak-<yyyyMMdd-HHmmss> and the first sync refills it"
-    info "  pair.sh --with '<path>': another folder; or leave the project unpaired"
+    info "  pair.sh --clone: pair with $MIRROR, without the copy"
+    info "  pair.sh --with '<path>': another folder in $MIRROR_ROOT; or leave the project unpaired"
     exit 10
   fi
-  warn "not paired; pair.sh --clone creates and fills $TARGET"
+  warn "not paired; pair.sh --clone creates and fills $MIRROR"
   exit 11
 fi
 
-[[ -n "$TARGET" ]] || die "no working-side dev folder configured: pass --with '<working-side path>'."
+[[ -n "$MIRROR_ROOT" ]] || die "the working side has no mirror root: set mirrorRoot (or workingDevRoot) in its config.local.json."
+SOURCE=""
+case "$MODE" in
+  clone) TARGET="$MIRROR" ;;
+  with) TARGET="$WITH" ;;
+  copy)
+    SOURCE="${COPY_FROM:-$NATIVE}"
+    [[ -n "$SOURCE" ]] || die "no working-side dev folder configured: pass --copy-from '<working-side path>'."
+    if [[ -z "$COPY_FROM" && ( "${KV[EXISTS]:-}" != 1 || "${KV[EMPTY]:-}" == 1 ) ]]; then
+      die "$SOURCE is missing or empty: nothing to copy. Use pair.sh --clone."
+    fi
+    SOURCE="${SOURCE%\\}"
+    TARGET="${WITH:-$MIRROR}" ;;
+esac
+if ! inside_folder "$TARGET" "$MIRROR_ROOT"; then
+  err "refused: $TARGET is not in the mirror root $MIRROR_ROOT. Paired folders live there, apart from your own checkouts."
+  exit 2
+fi
+lookup "$TARGET"
+
 [[ -z "${KV[USED_BY]:-}" ]] || { err "$TARGET is already paired with project ${KV[USED_BY]:-}."; exit 2; }
 taken=0; name_taken || taken=$?
 ((taken != 0)) || { err "the name $NAME is taken by another project: pass --name <name>."; exit 2; }

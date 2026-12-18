@@ -145,6 +145,10 @@ function Read-LocalOffloadConfig {
     $first = if ($projects.Count -gt 0) { $projects[0] } else { $null }
     $workingDevRoot = [string](Get-ConfigProperty $raw 'workingDevRoot' '')
     if (-not $workingDevRoot -and $first) { $workingDevRoot = Split-Path -Parent $first.workingPath.TrimEnd('\') }
+    # Where local-offload keeps the working-side folders it creates and pairs, one per project
+    # (<mirrorRoot>\<name>), apart from the user's own checkouts. Default: a folder in workingDevRoot.
+    $mirrorRoot = [Environment]::ExpandEnvironmentVariables([string](Get-ConfigProperty $raw 'mirrorRoot' '')).TrimEnd('\', '/')
+    if (-not $mirrorRoot -and $workingDevRoot) { $mirrorRoot = [System.IO.Path]::Combine($workingDevRoot.TrimEnd('\', '/'), 'local-offload-mirror') }
     $reasoningDevRoot = [string](Get-ConfigProperty $raw 'reasoningDevRoot' '')
     if (-not $reasoningDevRoot -and $first) { $reasoningDevRoot = ($first.reasoningPath.TrimEnd('/') -replace '/[^/]+$', '') }
     $globalTasks = Get-ConfigProperty $raw 'tasks' ([pscustomobject]@{})
@@ -156,6 +160,7 @@ function Read-LocalOffloadConfig {
         reasoningHost        = [string](Get-ConfigProperty $raw 'reasoningHost' (Get-ConfigProperty $raw 'remoteHost' ''))
         workingDevRoot       = $workingDevRoot
         reasoningDevRoot     = $reasoningDevRoot
+        mirrorRoot           = $mirrorRoot
         projects             = $projects
         # The active project (Use-ConfigProject); the first project until one is chosen.
         project              = if ($first) { $first.name } else { '' }

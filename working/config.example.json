@@ -2,10 +2,11 @@
   "reasoningHost": "claude-reasoning",
   "workingDevRoot": "D:\\Develop\\Projects",
   "reasoningDevRoot": "/home/ubuntu/projects",
+  "mirrorRoot": "",
   "projects": [
     {
       "name": "my-app",
-      "workingPath": "D:\\Develop\\Projects\\my-app",
+      "workingPath": "D:\\Develop\\Projects\\local-offload-mirror\\my-app",
       "reasoningPath": "/home/ubuntu/projects/my-app"
     }
   ],

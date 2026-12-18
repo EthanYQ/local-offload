@@ -63,13 +63,13 @@ Each project here is paired with a working-side folder and has its own sync. The
 | Exit | Do this |
 | --- | --- |
 | 0 | carry on |
-| 10 | Tell the user you are pairing with a new working-side folder `<name>-mirror` (next to the existing `<name>`, which stays as it is) that gets the existing folder's `node_modules` and `dist`, then `pair.sh --copy`. |
+| 10 | Tell the user you are pairing with the printed folder in the mirror root (their own checkout of the same name stays as it is; its `node_modules` and `dist` are copied), then `pair.sh --copy`. |
 | 11 | Tell the user you are pairing with the printed path, then `pair.sh --clone`. |
 | 13 | Files differ on both sides: [references/projects.md](references/projects.md#first-sync-conflicts-exit-13). |
 | 14 | The copy is over 1 GB: tell the user the size, ask: `pair.sh --copy --large-ok`, or another way ([references/projects.md](references/projects.md)). |
 | 2, 1 | Refused / error: show the message. |
 
-A successful `--copy` / `--clone` leaves the sync running; no second `--init` is needed. When `pair.sh` prints "moved the folder's old contents to <folder>", tell the user that path. Then run the `npm install` it suggests.
+A successful `--copy` / `--clone` leaves the sync running; no second `--init` is needed. If `pair.sh` warns that the folder is outside the mirror root, run `pair.sh --relocate` and tell the user where the folder went. When `pair.sh` prints "moved the folder's old contents to <folder>", tell the user that path. Then run the `npm install` it suggests.
 
 Git lives only here; the working-side folder is a build mirror without `.git`. Never run git commands that change anything there. Build tools that read git find no repository there: `HUSKY=0`, pass versions in through an environment variable.
 

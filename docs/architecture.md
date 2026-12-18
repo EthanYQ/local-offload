@@ -31,7 +31,7 @@
 - `run-task.ps1` 按调用方所在目录选择项目（`work-task.sh` 传入 git 顶层目录），采用最长前缀匹配，因此在项目的任意子目录中调用都有效。
 - 未配对的目录不会回退到默认项目：项目任务退出码为 4，临时命令在用户主目录中运行，避免在错误的项目中构建或安装依赖。
 
-配对（`pair.sh`）只做三件事：工作端的 `project-prepare` 准备一个空目录（原有内容整体移到同级的 `<目录>.local-offload-bak-<yyyyMMdd-HHmmss>`，不删除任何内容），`project-add` 登记项目，再创建 Mutagen 会话。工作端目录起始为空，首次同步由推理端填充。首次同步使用 `two-way-safe`：两端都存在且内容不同的文件报告为冲突，而不是被覆盖；无冲突后切换为 `two-way-resolved`。
+配对（`pair.sh`）只做三件事：工作端的 `project-prepare` 在镜像根目录（`mirrorRoot`，默认 `<workingDevRoot>\local-offload-mirror`）中准备一个空目录（原有内容整体移到同级的 `<目录>.local-offload-bak-<yyyyMMdd-HHmmss>`，不删除任何内容），`project-add` 登记项目，再创建 Mutagen 会话。工作端目录起始为空，首次同步由推理端填充。首次同步使用 `two-way-safe`：两端都存在且内容不同的文件报告为冲突，而不是被覆盖；无冲突后切换为 `two-way-resolved`。
 
 ## git：只在推理端
 

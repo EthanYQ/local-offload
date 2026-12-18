@@ -143,6 +143,18 @@ working_git_line() { grep -A1 'working-git' <<<"$output"; }
   [[ "$output" != *"working-git"* ]]
 }
 
+@test "a paired project outside the mirror root: [WARN] working-mirror with pair.sh --relocate" {
+  export FAKE_VERSION_OUT=$'PROTOCOL='"$LOCAL_PROTOCOL"
+  export LOCAL_OFFLOAD_PROJECT_DIR="$BATS_TEST_TMPDIR/my-app"
+  mkdir -p "$LOCAL_OFFLOAD_PROJECT_DIR"
+  export FAKE_LOOKUP_OUT=$'PAIRED=my-app\r\nPAIRED_WORKING=D:\\dev\\my-app\r\nPAIRED_OUTSIDE=1\r\nMIRROR_ROOT=D:\\mirror\r'
+  run "$PROBE"
+  [[ "$(grep -A1 'working-mirror' <<<"$output")" == *"[WARN] working-mirror"*'D:\dev\my-app is outside the mirror root D:\mirror'*"pair.sh --relocate"* ]]
+  export FAKE_LOOKUP_OUT=$'PAIRED=my-app\r\nPAIRED_OUTSIDE=0\r'
+  run "$PROBE"
+  [[ "$output" != *"working-mirror"* ]]
+}
+
 @test "an unpaired project: [WARN] paired with pair.sh --status" {
   export FAKE_VERSION_OUT=$'PROTOCOL='"$LOCAL_PROTOCOL"
   export LOCAL_OFFLOAD_PROJECT_DIR="$BATS_TEST_TMPDIR/my-app"

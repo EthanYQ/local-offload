@@ -13,16 +13,18 @@
   "reasoningHost": "my-server",
   "workingDevRoot": "D:\\Develop\\Projects",
   "reasoningDevRoot": "/home/ubuntu/projects",
+  "mirrorRoot": "",
   "projects": [
-    { "name": "my-app", "workingPath": "D:\\Develop\\Projects\\my-app", "reasoningPath": "/home/ubuntu/projects/my-app" },
-    { "name": "site", "workingPath": "E:\\work\\site", "reasoningPath": "/home/ubuntu/projects/site",
+    { "name": "my-app", "workingPath": "D:\\Develop\\Projects\\local-offload-mirror\\my-app", "reasoningPath": "/home/ubuntu/projects/my-app" },
+    { "name": "site", "workingPath": "D:\\Develop\\Projects\\local-offload-mirror\\site", "reasoningPath": "/home/ubuntu/projects/site",
       "devServerPort": 5174, "tasks": { "typecheck": "npx vue-tsc --noEmit" } }
   ],
   "tasks": { "typecheck": "npm run typecheck", "build": "npm run build" }
 }
 ```
 
-- `workingDevRoot` / `reasoningDevRoot`：部署时选定的两端开发目录。新项目在工作端的目录默认为 `workingDevRoot\<目录名>`。
+- `workingDevRoot` / `reasoningDevRoot`：部署时选定的两端开发目录。`workingDevRoot\<目录名>` 是用户自己的检出，`pair.sh --copy` 从中复制依赖，但不会与它配对。
+- `mirrorRoot`（可选）：镜像根目录。local-offload 在工作端创建或配对的每个目录都放在这里，目录名即项目名：`<mirrorRoot>\<name>`，与用户自己的仓库分开。未设置时为 `<workingDevRoot>\local-offload-mirror`。可以使用环境变量（`%USERPROFILE%\...`）。
 - 每个项目的 `devServerPort`、`tasks` 和 `services` 均为可选；项目内的 `tasks`、`services` 覆盖顶层的同名条目。`pair.sh`（经 `project-add`）为新项目分配一个其他项目和服务都未使用的 `devServerPort`。
 - `maxServices`（顶层，可选）：同时运行的服务数上限；未设置或为 0 时不限制。服务见 [tasks.md](tasks.md#服务)。
 - 项目列表由 `pair.sh`（经 `project-add`）维护，无需手动编辑。解除配对：`work-task.sh project-remove -Project <name>`（结束其同步会话，两端目录保留）。
@@ -40,10 +42,11 @@
 | 命令 | 作用 |
 | --- | --- |
 | `pair.sh --init` | 项目初始化，skill 开始在该项目中工作时运行。已配对：恢复项目的 Mutagen 会话，没有会话时创建（首次同步方式同下）；会话进入 watching 后退出码 0，冲突 13，错误 1。未配对：与 `--status` 相同。启动桥接不会启动任何项目的会话 |
-| `pair.sh --status` | 0 已配对 / 10 未配对，`workingDevRoot` 下有同名的非空目录（此时默认 `pair.sh --copy`）/ 11 未配对，没有同名目录或为空。同时输出工作端目录的内容概况（是否为 git 仓库、有无未提交改动）。已配对但工作端目录仍有 `.git` 时，输出 `project-detach-git` 命令 |
-| `pair.sh --clone` | 与 `workingDevRoot\<name>` 配对 |
-| `pair.sh --with '<path>'` | 与指定的工作端目录配对 |
-| `pair.sh --copy` | 与新目录 `<name>-mirror` 配对，并复制 `node_modules` 和 `dist`（见下文）；`--large-ok` 允许复制超过 1 GiB |
+| `pair.sh --status` | 0 已配对 / 10 未配对，`workingDevRoot` 下有同名的非空目录（用户自己的检出；此时默认 `pair.sh --copy`）/ 11 未配对，没有同名目录或为空。同时输出该目录的内容概况（是否为 git 仓库、有无未提交改动）。已配对但工作端目录仍有 `.git` 时，输出 `project-detach-git` 命令；已配对但目录在镜像根目录之外时，提示 `pair.sh --relocate` |
+| `pair.sh --clone` | 与 `<mirrorRoot>\<name>` 配对 |
+| `pair.sh --with '<path>'` | 与指定的工作端目录配对；该目录须位于镜像根目录之内，否则退出码 2 |
+| `pair.sh --copy` | 与 `<mirrorRoot>\<name>` 配对，并从 `workingDevRoot\<name>` 复制 `node_modules` 和 `dist`（见下文）；`--large-ok` 允许复制超过 1 GiB |
+| `pair.sh --relocate` | 已配对、目录在镜像根目录之外的项目：把整个目录移到 `<mirrorRoot>\<name>`，再重建同步会话（见下文） |
 | `--name <name>` | 目录名已被占用，或含 `A-Z a-z 0-9 . _ -` 以外的字符时，指定项目名 |
 
 `--keep` 已移除，使用时退出码为 2。推理端目录不必是 git 仓库，也不必有提交。
@@ -59,11 +62,20 @@ agent 对各退出码的处理见 [references/projects.md](../references/project
 
 ### 复制配对（`--copy`）
 
-适用于用户仍在使用的工作端检出（有自己的 `.git` 和 `node_modules`）：`pair.sh --copy` 与新目录 `<workingDevRoot>\<name>-mirror`（或 `--with '<path>'` 指定的目录）配对；`--copy-from '<path>'` 指定另一个复制来源。不移动任何内容：新目录必须不存在或为空（否则输出 `REFUSED=`）。`project-prepare -CopyFromB64` 创建该目录，并用 `robocopy` 把检出中任意深度（`.git` 内除外）的 `node_modules` 和 `dist` 复制到相同位置；链接（pnpm、workspaces）保持为链接。目标位于检出内部的绝对链接（pnpm 的 junction）改为指向新目录中的相同位置；其他链接仍指向原目标。无法修改的链接计入 `COPY_WARNING=`。输出 `COPIED=`（复制的目录，以 `;` 分隔）和 `COPY_WARNING=`（只复制了一部分的目录；配对继续，`pair.sh` 提示运行 `npm install`）。
+适用于用户仍在使用的工作端检出（有自己的 `.git` 和 `node_modules`）：`pair.sh --copy` 与新目录 `<mirrorRoot>\<name>`（或 `--with '<path>'` 指定的镜像根目录内的目录）配对；`--copy-from '<path>'` 指定另一个复制来源。不移动任何内容：新目录必须不存在或为空（否则输出 `REFUSED=`）。`project-prepare -CopyFromB64` 创建该目录，并用 `robocopy` 把检出中任意深度（`.git` 内除外）的 `node_modules` 和 `dist` 复制到相同位置；链接（pnpm、workspaces）保持为链接。目标位于检出内部的绝对链接（pnpm 的 junction）改为指向新目录中的相同位置；其他链接仍指向原目标。无法修改的链接计入 `COPY_WARNING=`。输出 `COPIED=`（复制的目录，以 `;` 分隔）和 `COPY_WARNING=`（只复制了一部分的目录；配对继续，`pair.sh` 提示运行 `npm install`）。
 
 创建任何内容之前，`project-prepare` 先统计这些目录的大小（`COPY_BYTES=`；不跟随链接）。`pair.sh` 传入 `-CopyLimitBytes` 1 GiB：超过时，`project-prepare` 输出 `COPY_TOO_LARGE=`（相关目录）并以退出码 3 退出，`pair.sh` 输出大小并以退出码 14 退出，不创建任何内容。`pair.sh --copy --large-ok` 照常复制。其余内容（包括源代码）在首次同步时从推理端传入，因此过时的检出不会把文件同步回推理端。检出本身只被读取，仍是普通的 git 仓库。
 
-退出码：0 已配对；2 拒绝（目标是文件、与已配对项目的目录重叠、该推理端目录已配对，或名称已占用）；14 复制量超过 1 GiB（`--large-ok`）；13 首次同步有冲突；1 错误，例如旧目录中的文件被编辑器或开发服务器占用（`project-prepare` 输出 `ERROR=…`；关闭该程序后重新运行）。
+退出码：0 已配对；2 拒绝（目标是文件、不在镜像根目录之内、与已配对项目的目录重叠、该推理端目录已配对，或名称已占用）；14 复制量超过 1 GiB（`--large-ok`）；13 首次同步有冲突；1 错误，例如旧目录中的文件被编辑器或开发服务器占用（`project-prepare` 输出 `ERROR=…`；关闭该程序后重新运行）。
+
+### 迁入镜像根目录（`--relocate`）
+
+在早期版本中配对的项目，或目录在镜像根目录之外的项目，`pair.sh --status`、`--init` 和 `probe.sh`（`working-mirror`）都会给出警告。在推理端的项目目录中运行 `pair.sh --relocate`，步骤如下：
+
+1. 工作端执行 `project-relocate`：停止项目的服务，结束其 Mutagen 会话，把整个目录移到 `<mirrorRoot>\<name>`（同一个卷上的一次改名，要么完成，要么完全不动），并改写 `workingPath`。项目的其他设置（`devServerPort`、`tasks`、`services`）保持不变。
+2. 按首次同步的方式重建会话（见下文）。
+
+目标目录已有内容、目录与镜像根目录不在同一个卷上时，拒绝迁移（退出码 2），不移动任何内容。移动失败时（例如文件被占用），目录保持原样；会话此时已经结束，运行 `pair.sh --init` 可以恢复。不删除任何内容。
 
 ### 首次同步
 

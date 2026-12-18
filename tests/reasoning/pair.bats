@@ -27,6 +27,10 @@ task="$1"
 # A lookup of an explicit folder reads project-lookup-with.* when that exists.
 [[ "$task" == project-lookup && " $* " == *" -WorkingPathB64 "* && -f "$FAKE_DIR/project-lookup-with.out" ]] && task=project-lookup-with
 [[ -f "$FAKE_DIR/$task.out" ]] && cat "$FAKE_DIR/$task.out"
+# Lookups report the mirror root unless the answer sets it, or FAKE_NO_MIRROR (an older side).
+if [[ "$task" == project-lookup* && -z "${FAKE_NO_MIRROR:-}" ]] && ! grep -q '^MIRROR_ROOT=' "$FAKE_DIR/$task.out" 2>/dev/null; then
+  printf 'MIRROR_ROOT=D:\\mirror\r\nMIRROR=D:\\mirror\\my-app\r\n'
+fi
 exit "$(cat "$FAKE_DIR/$task.exit" 2>/dev/null || echo 0)"
 WORK
   chmod +x "$BATS_TEST_TMPDIR/bin/fake-work-task"
@@ -53,7 +57,7 @@ lookup_not_empty() {
 }
 
 prepare_moved() {
-  answer project-prepare $'[local-offload] moved\r\nPREPARED=D:\\dev\\my-app\r\nMOVED_TO=D:\\dev\\my-app.local-offload-bak-20261210-120000\r'
+  answer project-prepare $'[local-offload] moved\r\nPREPARED=D:\\mirror\\my-app\r\nMOVED_TO=D:\\mirror\\my-app.local-offload-bak-20261210-120000\r'
 }
 
 # ---------------------------------------------------------------- --status
@@ -75,14 +79,15 @@ prepare_moved() {
   [[ "$output" == *"--project my-app project-detach-git"* ]]
 }
 
-@test "--status: a non-empty folder of the same name gives exit 10 and offers --copy and --with" {
+@test "--status: a non-empty folder of the same name gives exit 10 and offers --copy into the mirror root" {
   lookup_not_empty
   cd "$PROJECT"
   run "$PAIR" --status
   [ "$status" -eq 10 ]
   [[ "$output" == *"git repository"*"uncommitted changes"* ]]
-  [[ "$output" == *"local-offload-bak-"* ]]
-  [[ "$output" == *"pair.sh --copy (the default)"*"D:\\dev\\my-app-mirror"* ]]
+  [[ "$output" == *"pair.sh --copy (the default): pair with D:\\mirror\\my-app"* ]]
+  [[ "$output" == *"another folder in D:\\mirror"* ]]
+  [[ "$output" != *"local-offload-bak-"* ]]
   [[ "$output" == *"exit 14"*"1.0 GB"* ]]
 }
 
@@ -174,15 +179,15 @@ paired_lookup() {
   prepare_moved
   echo '{}' >"$PROJECT/package.json"
   cd "$PROJECT"
-  run "$PAIR" --with 'D:\dev\my-app'
+  run "$PAIR" --with 'D:\mirror\my-app'
   [ "$status" -eq 0 ]
-  [ "$(tasks_called | tr '\n' ' ')" = "project-lookup project-prepare project-add sync-create sync-create " ]
+  [ "$(tasks_called | tr '\n' ' ')" = "project-lookup project-lookup project-prepare project-add sync-create sync-create " ]
   # the safe sync comes before the plain one
   [ "$(grep 'sync-create' "$WORK_LOG" | head -1)" = "--project my-app sync-create -SyncMode two-way-safe" ]
   [ "$(grep 'sync-create' "$WORK_LOG" | tail -1)" = "--project my-app sync-create" ]
-  [[ "$output" == *"[ OK ]"*"D:\\dev\\my-app.local-offload-bak-20261210-120000"* ]]
+  [[ "$output" == *"[ OK ]"*"D:\\mirror\\my-app.local-offload-bak-20261210-120000"* ]]
   [[ "$output" == *"npm install"* ]]
-  grep -q "project-prepare -WorkingPathB64 $(b64url_of 'D:\dev\my-app') -ReasoningPathB64 $(b64url_of "$PROJECT")" "$WORK_LOG"
+  grep -q "project-prepare -WorkingPathB64 $(b64url_of 'D:\mirror\my-app') -ReasoningPathB64 $(b64url_of "$PROJECT")" "$WORK_LOG"
 }
 
 @test "--clone pairs into the candidate folder through the same sequence" {
@@ -191,7 +196,7 @@ paired_lookup() {
   cd "$PROJECT"
   run "$PAIR" --clone
   [ "$status" -eq 0 ]
-  [ "$(tasks_called | tr '\n' ' ')" = "project-lookup project-prepare project-add sync-create sync-create " ]
+  [ "$(tasks_called | tr '\n' ' ')" = "project-lookup project-lookup project-prepare project-add sync-create sync-create " ]
   [[ "$output" != *"moved"* ]]
 }
 
@@ -199,7 +204,7 @@ paired_lookup() {
   lookup_not_empty
   answer project-prepare $'REFUSED=D:\\dev\\my-app overlaps project other\r' 2
   cd "$PROJECT"
-  run "$PAIR" --with 'D:\dev\my-app'
+  run "$PAIR" --with 'D:\mirror\my-app'
   [ "$status" -eq 2 ]
   [[ "$output" == *"overlaps project other"* ]]
   [ "$(grep -c project-add "$WORK_LOG")" -eq 0 ]
@@ -209,7 +214,7 @@ paired_lookup() {
   lookup_not_empty
   answer project-prepare $'ERROR=file in use; close programs using D:\\dev\\my-app (an editor, a dev server) and retry\r' 1
   cd "$PROJECT"
-  run "$PAIR" --with 'D:\dev\my-app'
+  run "$PAIR" --with 'D:\mirror\my-app'
   [ "$status" -eq 1 ]
   [[ "$output" == *"close programs using"* ]]
   [ "$(grep -c project-add "$WORK_LOG")" -eq 0 ]
@@ -220,7 +225,7 @@ paired_lookup() {
   prepare_moved
   answer sync-create-safe $'Conflicts:\n  .env' 2
   cd "$PROJECT"
-  run "$PAIR" --with 'D:\dev\my-app'
+  run "$PAIR" --with 'D:\mirror\my-app'
   [ "$status" -eq 13 ]
   [[ "$output" == *".env"* ]]
   [ "$(grep -c sync-create "$WORK_LOG")" -eq 1 ]
@@ -239,7 +244,7 @@ paired_lookup() {
 
 @test "--keep working gives exit 2 with the message" {
   cd "$PROJECT"
-  run "$PAIR" --with 'D:\dev\my-app' --keep working
+  run "$PAIR" --with 'D:\mirror\my-app' --keep working
   [ "$status" -eq 2 ]
   [[ "$output" == *"--keep is gone: the working-side folder is moved aside to a backup instead (see references/projects.md)"* ]]
   [ ! -s "$WORK_LOG" ]
@@ -248,13 +253,13 @@ paired_lookup() {
 @test "a folder that is not a git repository, with a Chinese name, pairs (paths as base64url)" {
   local dir="$BATS_TEST_TMPDIR/dev/测试 项目"
   mkdir -p "$dir"
-  answer project-lookup $'PAIRED=\r\nCANDIDATE=D:\\dev\\测试 项目\r\nEXISTS=0\r'
-  answer project-prepare $'PREPARED=D:\\dev\\测试 项目\r\nMOVED_TO=\r'
+  answer project-lookup $'PAIRED=\r\nCANDIDATE=D:\\dev\\测试 项目\r\nEXISTS=0\r\nMIRROR_ROOT=D:\\mirror\r\nMIRROR=D:\\mirror\\测试 项目\r'
+  answer project-prepare $'PREPARED=D:\\mirror\\测试 项目\r\nMOVED_TO=\r'
   cd "$dir"
   run "$PAIR" --clone --name zh-test
   [ "$status" -eq 0 ]
   local r64 w64
-  r64="$(b64url_of "$dir")" w64="$(b64url_of 'D:\dev\测试 项目')"
+  r64="$(b64url_of "$dir")" w64="$(b64url_of 'D:\mirror\测试 项目')"
   grep -qx "project-lookup -ReasoningPathB64 $r64" "$WORK_LOG"
   grep -qx "project-prepare -WorkingPathB64 $w64 -ReasoningPathB64 $r64" "$WORK_LOG"
   grep -qx "project-add -Project zh-test -WorkingPathB64 $w64 -ReasoningPathB64 $r64" "$WORK_LOG"
@@ -323,11 +328,11 @@ paired_lookup() {
 
 @test "a prepare ERROR with MOVED_TO names where the old contents are" {
   lookup_not_empty
-  answer project-prepare $'MOVED_TO=D:\\dev\\my-app.local-offload-bak-20261210-120000\r\nERROR=cannot create D:\\dev\\my-app: denied\r' 1
+  answer project-prepare $'MOVED_TO=D:\\mirror\\my-app.local-offload-bak-20261210-120000\r\nERROR=cannot create D:\\dev\\my-app: denied\r' 1
   cd "$PROJECT"
-  run "$PAIR" --with 'D:\dev\my-app'
+  run "$PAIR" --with 'D:\mirror\my-app'
   [ "$status" -eq 1 ]
-  [[ "$output" == *"[WARN]"*"old contents are in D:\\dev\\my-app.local-offload-bak-20261210-120000"* ]]
+  [[ "$output" == *"[WARN]"*"old contents are in D:\\mirror\\my-app.local-offload-bak-20261210-120000"* ]]
   [[ "$output" == *"cannot create"* ]]
   [ "$(grep -c project-add "$WORK_LOG")" -eq 0 ]
 }
@@ -337,9 +342,9 @@ paired_lookup() {
   prepare_moved
   answer project-add 'conflict' 1
   cd "$PROJECT"
-  run "$PAIR" --with 'D:\dev\my-app'
+  run "$PAIR" --with 'D:\mirror\my-app'
   [ "$status" -eq 1 ]
-  [[ "$output" == *"D:\\dev\\my-app.local-offload-bak-20261210-120000"* ]]
+  [[ "$output" == *"D:\\mirror\\my-app.local-offload-bak-20261210-120000"* ]]
   [[ "$output" == *"could not register"* ]]
   [ "$(grep -c sync-create "$WORK_LOG")" -eq 0 ]
 }
@@ -348,7 +353,7 @@ paired_lookup() {
   lookup_not_empty
   answer project-prepare $'未知任务：project-prepare' 1
   cd "$PROJECT"
-  run "$PAIR" --with 'D:\dev\my-app'
+  run "$PAIR" --with 'D:\mirror\my-app'
   [ "$status" -eq 1 ]
   [[ "$output" == *"self-update"* ]]
   [[ "$output" == *"reasoning/probe.sh"* ]]
@@ -359,7 +364,7 @@ paired_lookup() {
   prepare_moved
   answer sync-create-safe 'mutagen error' 1
   cd "$PROJECT"
-  run "$PAIR" --with 'D:\dev\my-app'
+  run "$PAIR" --with 'D:\mirror\my-app'
   [ "$status" -eq 1 ]
   [[ "$output" == *"work-task.sh --project my-app sync-create -SyncMode two-way-safe"* ]]
 }
@@ -410,7 +415,7 @@ paired_lookup() {
   cd "$PROJECT"
   lookup_not_empty
   prepare_moved
-  run "$PAIR" --with 'D:\dev\my-app'
+  run "$PAIR" --with 'D:\mirror\my-app'
   [ "$status" -eq 0 ]
 }
 
@@ -418,20 +423,20 @@ paired_lookup() {
 
 # The lookup of the new folder: free and missing.
 lookup_mirror() {
-  answer project-lookup-with $'PAIRED=\r\nNAME_TAKEN=0\r\nCANDIDATE=D:\\dev\\my-app-mirror\r\nUSED_BY=\r\nEXISTS=0\r\nEMPTY=0\r'
+  answer project-lookup-with $'PAIRED=\r\nNAME_TAKEN=0\r\nCANDIDATE=D:\\mirror\\my-app\r\nUSED_BY=\r\nEXISTS=0\r\nEMPTY=0\r'
 }
 
-@test "--copy pairs with <name>-mirror and copies from the folder of the same name" {
+@test "--copy pairs with <mirror root>\\<name> and copies from the folder of the same name" {
   lookup_not_empty
   lookup_mirror
-  answer project-prepare $'COPY_BYTES=314572800\r\nCOPIED_FROM=D:\\dev\\my-app\r\nCOPIED=node_modules;dist\r\nCOPY_WARNING=\r\nPREPARED=D:\\dev\\my-app-mirror\r\nMOVED_TO=\r'
+  answer project-prepare $'COPY_BYTES=314572800\r\nCOPIED_FROM=D:\\dev\\my-app\r\nCOPIED=node_modules;dist\r\nCOPY_WARNING=\r\nPREPARED=D:\\mirror\\my-app\r\nMOVED_TO=\r'
   echo '{}' >"$PROJECT/package.json"
   cd "$PROJECT"
   run "$PAIR" --copy
   [ "$status" -eq 0 ]
   [ "$(tasks_called | tr '\n' ' ')" = "project-lookup project-lookup project-prepare project-add sync-create sync-create " ]
-  grep -qx "project-prepare -WorkingPathB64 $(b64url_of 'D:\dev\my-app-mirror') -ReasoningPathB64 $(b64url_of "$PROJECT") -CopyFromB64 $(b64url_of 'D:\dev\my-app') -CopyLimitBytes 1073741824" "$WORK_LOG"
-  grep -q "^project-add -Project my-app -WorkingPathB64 $(b64url_of 'D:\dev\my-app-mirror') " "$WORK_LOG"
+  grep -qx "project-prepare -WorkingPathB64 $(b64url_of 'D:\mirror\my-app') -ReasoningPathB64 $(b64url_of "$PROJECT") -CopyFromB64 $(b64url_of 'D:\dev\my-app') -CopyLimitBytes 1073741824" "$WORK_LOG"
+  grep -q "^project-add -Project my-app -WorkingPathB64 $(b64url_of 'D:\mirror\my-app') " "$WORK_LOG"
   [[ "$output" == *"D:\\dev\\my-app is unchanged"* ]]
   [[ "$output" == *"copied from D:\\dev\\my-app: node_modules, dist (300 MB)"* ]]
   [[ "$output" == *"node_modules came with the copy"* ]]
@@ -440,19 +445,19 @@ lookup_mirror() {
 
 @test "--copy-from with --with uses both paths" {
   lookup_not_empty
-  answer project-lookup-with $'PAIRED=\r\nNAME_TAKEN=0\r\nCANDIDATE=E:\\build\\app\r\nUSED_BY=\r\nEXISTS=0\r'
-  answer project-prepare $'COPIED=\r\nCOPY_WARNING=\r\nPREPARED=E:\\build\\app\r\nMOVED_TO=\r'
+  answer project-lookup-with $'PAIRED=\r\nNAME_TAKEN=0\r\nCANDIDATE=D:\\mirror\\app-build\r\nUSED_BY=\r\nEXISTS=0\r'
+  answer project-prepare $'COPIED=\r\nCOPY_WARNING=\r\nPREPARED=D:\\mirror\\app-build\r\nMOVED_TO=\r'
   cd "$PROJECT"
-  run "$PAIR" --copy-from 'D:\src\app' --with 'E:\build\app'
+  run "$PAIR" --copy-from 'D:\src\app' --with 'D:\mirror\app-build'
   [ "$status" -eq 0 ]
-  grep -qx "project-prepare -WorkingPathB64 $(b64url_of 'E:\build\app') -ReasoningPathB64 $(b64url_of "$PROJECT") -CopyFromB64 $(b64url_of 'D:\src\app') -CopyLimitBytes 1073741824" "$WORK_LOG"
+  grep -qx "project-prepare -WorkingPathB64 $(b64url_of 'D:\mirror\app-build') -ReasoningPathB64 $(b64url_of "$PROJECT") -CopyFromB64 $(b64url_of 'D:\src\app') -CopyLimitBytes 1073741824" "$WORK_LOG"
   [[ "$output" == *"no node_modules or dist folder to copy"* ]]
 }
 
 @test "--copy with a partial copy warns and suggests npm install" {
   lookup_not_empty
   lookup_mirror
-  answer project-prepare $'COPIED=dist\r\nCOPY_WARNING=node_modules (robocopy 8)\r\nPREPARED=D:\\dev\\my-app-mirror\r\nMOVED_TO=\r'
+  answer project-prepare $'COPIED=dist\r\nCOPY_WARNING=node_modules (robocopy 8)\r\nPREPARED=D:\\mirror\\my-app\r\nMOVED_TO=\r'
   echo '{}' >"$PROJECT/package.json"
   cd "$PROJECT"
   run "$PAIR" --copy
@@ -473,7 +478,7 @@ lookup_mirror() {
 @test "--copy refused by prepare (the new folder holds files) exits 2" {
   lookup_not_empty
   lookup_mirror
-  answer project-prepare $'REFUSED=D:\\dev\\my-app-mirror is not empty\r' 2
+  answer project-prepare $'REFUSED=D:\\mirror\\my-app is not empty\r' 2
   cd "$PROJECT"
   run "$PAIR" --copy
   [ "$status" -eq 2 ]
@@ -497,11 +502,11 @@ lookup_mirror() {
 @test "--copy --large-ok sends no limit" {
   lookup_not_empty
   lookup_mirror
-  answer project-prepare $'COPY_BYTES=2684354560\r\nCOPIED=node_modules\r\nCOPY_WARNING=\r\nPREPARED=D:\\dev\\my-app-mirror\r\nMOVED_TO=\r'
+  answer project-prepare $'COPY_BYTES=2684354560\r\nCOPIED=node_modules\r\nCOPY_WARNING=\r\nPREPARED=D:\\mirror\\my-app\r\nMOVED_TO=\r'
   cd "$PROJECT"
   run "$PAIR" --copy --large-ok
   [ "$status" -eq 0 ]
-  grep -qx "project-prepare -WorkingPathB64 $(b64url_of 'D:\dev\my-app-mirror') -ReasoningPathB64 $(b64url_of "$PROJECT") -CopyFromB64 $(b64url_of 'D:\dev\my-app')" "$WORK_LOG"
+  grep -qx "project-prepare -WorkingPathB64 $(b64url_of 'D:\mirror\my-app') -ReasoningPathB64 $(b64url_of "$PROJECT") -CopyFromB64 $(b64url_of 'D:\dev\my-app')" "$WORK_LOG"
   [[ "$output" == *"(2.5 GB)"* ]]
 }
 
@@ -522,10 +527,91 @@ lookup_mirror() {
 }
 
 @test "--copy on a paired project does nothing" {
-  answer project-lookup $'PAIRED=my-app\r\nPAIRED_REASONING=/x\r\nPAIRED_WORKING=D:\\dev\\my-app-mirror\r\nPAIRED_HAS_GIT=0\r'
+  answer project-lookup $'PAIRED=my-app\r\nPAIRED_REASONING=/x\r\nPAIRED_WORKING=D:\\mirror\\my-app\r\nPAIRED_HAS_GIT=0\r'
   cd "$PROJECT"
   run "$PAIR" --copy
   [ "$status" -eq 0 ]
   [[ "$output" == *"nothing to do"* ]]
   [ "$(grep -c project-prepare "$WORK_LOG")" -eq 0 ]
+}
+
+# ---------------------------------------------------------------- the mirror root
+
+@test "--with a folder outside the mirror root is refused before prepare" {
+  lookup_not_empty
+  cd "$PROJECT"
+  for path in 'D:\dev\my-app' 'D:\mirror' 'D:\mirror-other\my-app' 'E:\build\app'; do
+    : >"$WORK_LOG"
+    run "$PAIR" --with "$path"
+    [ "$status" -eq 2 ]
+    [[ "$output" == *"not in the mirror root D:\\mirror"* ]]
+    [ "$(grep -c project-prepare "$WORK_LOG")" -eq 0 ]
+  done
+  # case-insensitive, as on Windows
+  answer project-prepare $'PREPARED=d:\\MIRROR\\my-app\r\nMOVED_TO=\r'
+  run "$PAIR" --with 'd:\MIRROR\my-app'
+  [ "$status" -eq 0 ]
+}
+
+@test "--clone pairs with <mirror root>\\<name>, not the dev folder" {
+  answer project-lookup $'PAIRED=\r\nCANDIDATE=D:\\dev\\my-app\r\nEXISTS=0\r'
+  answer project-prepare $'PREPARED=D:\\mirror\\my-app\r\nMOVED_TO=\r'
+  cd "$PROJECT"
+  run "$PAIR" --clone
+  [ "$status" -eq 0 ]
+  grep -q "^project-prepare -WorkingPathB64 $(b64url_of 'D:\mirror\my-app') " "$WORK_LOG"
+  grep -q "^project-add -Project my-app -WorkingPathB64 $(b64url_of 'D:\mirror\my-app') " "$WORK_LOG"
+}
+
+@test "an older working side without a mirror root: pairing stops and asks for self-update" {
+  export FAKE_NO_MIRROR=1
+  answer project-lookup $'PAIRED=\r\nCANDIDATE=D:\\dev\\my-app\r\nEXISTS=0\r'
+  cd "$PROJECT"
+  run "$PAIR" --clone
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"self-update"* ]]
+  [ "$(grep -c project-prepare "$WORK_LOG")" -eq 0 ]
+}
+
+@test "a paired project outside the mirror root: --status warns and names --relocate" {
+  answer project-lookup $'PAIRED=my-app\r\nPAIRED_WORKING=D:\\dev\\my-app\r\nPAIRED_OUTSIDE=1\r\nMIRROR_ROOT=D:\\mirror\r'
+  cd "$PROJECT"
+  run "$PAIR" --status
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"outside the mirror root D:\\mirror: pair.sh --relocate"* ]]
+}
+
+@test "--relocate moves the folder, then creates the sync (safe first)" {
+  answer project-lookup $'PAIRED=my-app\r\nPAIRED_WORKING=D:\\dev\\my-app\r\nPAIRED_OUTSIDE=1\r'
+  answer project-relocate $'RELOCATED_FROM=D:\\dev\\my-app\r\nRELOCATED_TO=D:\\mirror\\my-app\r'
+  cd "$PROJECT"
+  run "$PAIR" --relocate
+  [ "$status" -eq 0 ]
+  [ "$(tasks_called | tr '\n' ' ')" = "project-lookup project-relocate sync-create sync-create " ]
+  grep -qx -- "--project my-app project-relocate" "$WORK_LOG"
+  [ "$(grep 'sync-create' "$WORK_LOG" | head -1)" = "--project my-app sync-create -SyncMode two-way-safe" ]
+  [[ "$output" == *"moved D:\\dev\\my-app to D:\\mirror\\my-app"* ]]
+}
+
+@test "--relocate: already inside, refused, failed, not paired" {
+  cd "$PROJECT"
+  answer project-lookup $'PAIRED=my-app\r'
+  answer project-relocate $'RELOCATED=already\r\nRELOCATED_TO=D:\\mirror\\my-app\r'
+  run "$PAIR" --relocate
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"already in the mirror root"* ]]
+  [ "$(grep -c sync-create "$WORK_LOG")" -eq 0 ]
+  answer project-relocate $'REFUSED=D:\\mirror\\my-app is not empty\r' 2
+  run "$PAIR" --relocate
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"not empty"* ]]
+  answer project-relocate $'ERROR=file in use\r' 1
+  run "$PAIR" --relocate
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"file in use"* ]]
+  [ "$(grep -c sync-create "$WORK_LOG")" -eq 0 ]
+  answer project-lookup $'PAIRED=\r\nCANDIDATE=D:\\dev\\my-app\r\nEXISTS=0\r'
+  run "$PAIR" --relocate
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"not paired"* ]]
 }

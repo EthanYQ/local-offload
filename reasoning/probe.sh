@@ -172,6 +172,9 @@ PS
         if grep -qx 'PAIRED_HAS_GIT=1' <<<"$lout"; then
           add working-git warn "the working-side folder still has its own .git" "\$WORK --project $paired_name project-detach-git"
         fi
+        if grep -qx 'PAIRED_OUTSIDE=1' <<<"$lout"; then
+          add working-mirror warn "the working-side folder $(sed -n 's/^PAIRED_WORKING=//p' <<<"$lout" | head -1) is outside the mirror root $(sed -n 's/^MIRROR_ROOT=//p' <<<"$lout" | head -1)" "reasoning/pair.sh --relocate (in that folder)"
+        fi
       fi
     fi
   elif grep -qiE 'permission denied|publickey' <<<"$out"; then

@@ -18,7 +18,9 @@ function Initialize-Utf8Console {
         [Console]::OutputEncoding = $utf8
         [Console]::InputEncoding = $utf8
         $global:OutputEncoding = $utf8
-        if ($PSVersionTable.PSVersion.Major -ge 7) {
+        # No color codes in captured output ($WORK over ssh, logs); a console window keeps
+        # Write-Host's colors (the bridge's OK bar).
+        if ($PSVersionTable.PSVersion.Major -ge 7 -and [Console]::IsOutputRedirected) {
             $PSStyle.OutputRendering = 'PlainText'
         }
     } catch {

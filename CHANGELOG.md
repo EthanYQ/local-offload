@@ -11,6 +11,7 @@ Entries from v1.0.0 on are headed by the release tag: `## vX.Y.Z — <date>`. A 
 
 ### Fixed
 
+- The working side's scripts show colors again in a console window: `start-bridge` now shows its green `OK` bar (yellow and red ones too). Output captured over ssh (`$WORK`) or written to logs stays plain text.
 - The `guard-private` hook no longer refuses a multi-line command because one line names git or npm and a later line contains `config` and `proxy` (a script or heredoc, for example). Each rule looks within one line; `git config … proxy`, `npm config get … proxy` and `printenv | grep proxy` stay refused.
 
 ## v1.7.1 — 2026-12-20

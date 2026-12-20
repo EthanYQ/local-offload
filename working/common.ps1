@@ -1618,7 +1618,7 @@ function Get-ProxyUrl {
     $url = $url -replace '\s', ''
     if (-not $url) { return '' }
     if (-not (Test-ProxyUrl $url)) {
-        throw "代理文件 $path 不是合法的代理 URL（scheme://host:port，http、socks5 或 socks5h；内容不显示）。请用户运行 working/proxy.ps1 set 修正，或 working/proxy.ps1 clear 改回直连。"
+        throw "代理文件 $path 不是合法的代理 URL（scheme://host:port，http、socks5 或 socks5h）。请用户运行 working/proxy.ps1 set 修正，或 working/proxy.ps1 clear 改回直连。"
     }
     return $url
 }
@@ -1661,11 +1661,11 @@ function Get-ReasoningProxyState {
 function Format-ProxyState {
     param([Parameter(Mandatory)][string]$State)
     switch ($State) {
-        'direct' { '直连（未设置代理）' }
-        'reachable' { '已设置，代理可连通（详情不显示）' }
-        'unreachable' { '已设置，代理无法连通（详情不显示）' }
-        'invalid' { '代理文件无效' }
-        default { '未知（推理端未应答，或其技能版本没有 proxy.sh check）' }
+        'direct' { '直连' }
+        'reachable' { '已配置，可连通' }
+        'unreachable' { '已配置，无法连通' }
+        'invalid' { '配置无效' }
+        default { '未知（推理端未应答）' }
     }
 }
 

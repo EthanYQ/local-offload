@@ -7,6 +7,13 @@ side** is the host where the agent runs (Linux).
 Entries from v1.0.0 on are headed by the release tag: `## vX.Y.Z — <date>`. A protocol change
 (`PROTOCOL`) raises the minor version while at 1.x and is named in its entry.
 
+## v1.7.3 — 2026-12-20
+
+### Changed
+
+- Shorter proxy states in `start-bridge` and both probes: `直连`, `已配置，可连通`, `已配置，无法连通`, `配置无效` (probes: `set`). The remarks that the details are not shown are gone.
+- `start-bridge` prints each fact once. Progress lines appear only for actions taken and problems; the summary under the `OK` bar lists the reasoning host, tunnel ports, extension tunnel, idle watchdog, Mutagen and both proxies, without process IDs. The `handoff.ps1` hint appears only after a first-run setup.
+
 ## v1.7.2 — 2026-12-20
 
 ### Fixed

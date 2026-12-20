@@ -81,7 +81,6 @@ function Start-ReverseTunnel {
     $tracked = Get-TrackedProcess -State $state
     if ($tracked) {
         if ($state.reasoningHost -eq $Config.reasoningHost) {
-            Write-Host "SSH 反向隧道已在运行（PID $($tracked.Id)）。"
             return [int]$tracked.Id
         }
         throw "已有指向 $($state.reasoningHost) 的隧道（PID $($tracked.Id)）。请先运行 working/stop-bridge.ps1。"
@@ -130,7 +129,7 @@ function Start-ReverseTunnel {
     )
 
     for ($attempt = 1; $attempt -le 2; $attempt++) {
-        Write-Host "建立 SSH 反向隧道：$($Config.reasoningHost)（推理端 $($Config.sshReversePort)→工作端 22，$($Config.cdpPort)→工作端 $($Config.cdpPort)）"
+        Write-Host '建立 SSH 反向隧道...'
         # Without the caller's handles: run through `$WORK --cmd`, an inherited output pipe
         # would keep the call open for as long as the tunnel runs.
         $process = Invoke-WithoutInheritedStdHandles {
@@ -146,7 +145,6 @@ function Start-ReverseTunnel {
         if (-not $process.HasExited) {
             $script:TunnelStarted = $true
             Write-TunnelState -ProcessId $process.Id -StartedAt $process.StartTime -Config $Config -Command ($arguments -join ' ')
-            Write-Host "SSH 反向隧道已启动（PID $($process.Id)）。"
             return [int]$process.Id
         }
         $failedPort = Get-ForwardFailurePort -LogPath $stderrLog
@@ -181,8 +179,6 @@ function Test-RemoteTunnel {
     $capture = Invoke-SshCapture -ReasoningHost $Config.reasoningHost -Command "ss -ltn 2>/dev/null | grep -E '$pattern'; echo __LOCAL_OFFLOAD_END__" -Sentinel '__LOCAL_OFFLOAD_END__' -TimeoutSec 20
     $output = ($capture.Output -replace '(?m)^__LOCAL_OFFLOAD_END__\r?\n?', '').TrimEnd()
     if ($capture.Ok -and $output) {
-        $ports = @([regex]::Matches($output, '127\.0\.0\.1:(\d+)') | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)
-        Write-Host "推理端已监听隧道端口：$($ports -join '、')。"
         return $true
     }
     $why = if ($capture.TimedOut) { '超时' } elseif ($capture.Ok) { '未找到监听' } else { "exit $($capture.ExitCode)" }
@@ -209,10 +205,7 @@ function Start-BridgeWatchdog {
         $alive = @(Stop-ProcessTrees -ProcessIds $orphans)
         if ($alive.Count) { Write-StopFailure -What '空闲看门狗' -ProcessIds $alive }
     }
-    if ($running) {
-        Write-Host "空闲看门狗已在运行（PID $($running.Id)）。"
-        return $true
-    }
+    if ($running) { return $true }
     $watchdogPath = Join-Path (Get-LocalOffloadDir) 'bridge-watchdog.ps1'
     $command = "& '$($watchdogPath.Replace("'", "''"))' -ConfigPath '$($Config.configPath.Replace("'", "''"))'"
     # The detached process does not inherit this one's environment: pass the test overrides on.
@@ -230,8 +223,6 @@ function Start-BridgeWatchdog {
             pid       = $processId
             startedAt = (Get-Date).ToString('o')
         }) | Out-Null
-    $limit = if ($env:LOCAL_OFFLOAD_IDLE_MINUTES -and ($Config.tunnelIdleHours -gt 0 -or $dryRun)) { "$($env:LOCAL_OFFLOAD_IDLE_MINUTES) 分钟" } else { "$($Config.tunnelIdleHours) 小时" }
-    Write-Host "空闲看门狗已启动（PID $processId）：连续 ${limit}没有推理端 SSH 会话和 CDP 连接时停止桥接。"
     return $true
 }
 
@@ -283,7 +274,6 @@ function Start-MutagenDaemon {
         Write-Host "警告：Mutagen 守护进程未能启动：$($output.Trim())" -ForegroundColor Yellow
         return $false
     }
-    Write-Host 'Mutagen 守护进程已运行（项目同步由推理端的项目初始化 pair.sh --init 启动）。'
     return $true
 }
 
@@ -308,16 +298,22 @@ function Write-BridgeSummary {
     param($Config, [int]$TunnelPid, $MutagenUp, [string]$WorkingProxy, $ReasoningProxy, $ChromeReady, [string[]]$Warnings)
     Write-Host ''
     if (@($Warnings).Count -or $ChromeReady -eq $false) { Write-Banner -Text '就绪，有警告  见下方说明' -Color Yellow }
-    else { Write-Banner -Text 'OK  桥接已就绪，推理端可以工作' -Color Green }
-    $rows = [ordered]@{
-        '隧道'       = $(if ($TunnelPid) { "运行中（PID $TunnelPid；推理端 $($Config.sshReversePort)→22，$($Config.cdpPort)→$($Config.cdpPort)）" } else { '未启动（-SkipTunnel）' })
-        'Mutagen'    = $(if ($null -eq $MutagenUp) { '未启动（-SkipMutagen）' } elseif ($MutagenUp) { '运行中' } else { '未运行' })
-        '工作端代理' = Format-ProxyState $WorkingProxy
-        '推理端代理' = $(if ($null -eq $ReasoningProxy) { '未检查（没有隧道）' } else { Format-ProxyState $ReasoningProxy })
+    else { Write-Banner -Text 'OK  桥接已就绪' -Color Green }
+    $rows = [ordered]@{ '推理端' = $Config.reasoningHost }
+    $rows['隧道'] = if ($TunnelPid) { "运行中，推理端 $($Config.sshReversePort)→22、$($Config.cdpPort)→$($Config.cdpPort)" } else { '未启动（-SkipTunnel）' }
+    if ($TunnelPid) {
+        $extensionPorts = @(Get-ExtensionForwardSpecs -Config $Config | ForEach-Object { ($_ -split ':')[1] })
+        if ($extensionPorts.Count) {
+            $rows['扩展隧道'] = if ((Get-ExtensionTunnel).Process) { "运行中，推理端 $($extensionPorts -join '、')" } else { '未运行' }
+        }
+        $rows['空闲看门狗'] = if ($Config.tunnelIdleHours -le 0) { '关闭' } elseif (Get-BridgeWatchdog) { "空闲 $($Config.tunnelIdleHours) 小时后停止桥接" } else { '未运行' }
     }
-    if ($null -ne $ChromeReady) { $rows['调试 Chrome'] = $(if ($ChromeReady) { '就绪' } else { '未就绪' }) }
+    $rows['Mutagen'] = if ($null -eq $MutagenUp) { '未启动（-SkipMutagen）' } elseif ($MutagenUp) { '运行中' } else { '未运行' }
+    $reasoning = if ($null -eq $ReasoningProxy) { '未检查' } else { Format-ProxyState $ReasoningProxy }
+    $rows['代理'] = "工作端 $(Format-ProxyState $WorkingProxy)；推理端 $reasoning"
+    if ($null -ne $ChromeReady) { $rows['调试 Chrome'] = if ($ChromeReady) { '就绪' } else { '未就绪' } }
     foreach ($key in $rows.Keys) {
-        $value = $rows[$key]
+        $value = [string]$rows[$key]
         $bad = $value -match '无法连通|无效|未运行|未就绪'
         Write-Host ('  {0}：{1}' -f $key, $value) -ForegroundColor $(if ($bad) { 'Yellow' } else { 'Gray' })
     }
@@ -327,7 +323,8 @@ function Write-BridgeSummary {
 # ---------------------------------------------------------------- main
 try {
     $config = Read-LocalOffloadConfig -Path $ConfigPath -AllowMissing
-    if (-not $config) {
+    $firstRun = -not $config
+    if ($firstRun) {
         New-ConfigFromPrompt -TargetPath $ConfigPath
         $config = Read-LocalOffloadConfig -Path $ConfigPath
     }
@@ -340,13 +337,10 @@ try {
         throw '已配置代理，但找不到 connect.exe（Git for Windows 自带）：隧道不能经代理连接。安装 Git for Windows，或运行 working/proxy.ps1 clear 改回直连。'
     }
 
-    Write-Host ''
-    Write-Host '=== LocalOffload 桥接启动 ===' -ForegroundColor Cyan
-    Write-Host "推理端主机     : $($config.reasoningHost)"
+    Write-Host "=== LocalOffload 桥接 · $($config.reasoningHost) ===" -ForegroundColor Cyan
     # Only the state of each side's proxy, never its address.
     $workingProxy = Test-ProxyReachable
-    Write-Host "工作端网络代理 : $(Format-ProxyState $workingProxy)" -ForegroundColor $(if ($workingProxy -eq 'unreachable') { 'Red' } else { 'Gray' })
-    Write-Host ''
+    if ($workingProxy -eq 'unreachable') { Write-Host '工作端代理无法连通。' -ForegroundColor Red }
 
     $warnings = @()
     if ($workingProxy -eq 'unreachable') {
@@ -392,7 +386,10 @@ try {
         # does not depend on it.
         try {
             if (@(Get-ExtensionForwardSpecs -Config $config).Count -or (Get-ExtensionTunnel).State) {
-                if ((Start-ExtensionTunnel -Config $config) -ne 0) {
+                $extensionOutput = @(Start-ExtensionTunnel -Config $config 6>&1)
+                $extensionCode = @($extensionOutput | Where-Object { $_ -is [int] })[-1]
+                if ($extensionCode -ne 0) {
+                    $extensionOutput | Where-Object { $_ -isnot [int] } | ForEach-Object { Write-Host $_ }
                     $warnings += '扩展隧道未能启动（见上方输出与 working/ext-tunnel.log）；主隧道不受影响。'
                 }
             }
@@ -406,9 +403,11 @@ try {
         $chromeReady = Enable-DebugChrome -Config $config
     }
 
-    Write-Host ''
-    Write-Host '推理端首次配置所需的参数与交接消息：' -ForegroundColor DarkGray
-    Write-Host "  pwsh -NoProfile -File `"$(Join-Path (Get-LocalOffloadDir) 'handoff.ps1')`"" -ForegroundColor DarkGray
+    if ($firstRun) {
+        Write-Host ''
+        Write-Host '推理端首次配置所需的参数与交接消息：'
+        Write-Host "  pwsh -NoProfile -File `"$(Join-Path (Get-LocalOffloadDir) 'handoff.ps1')`""
+    }
     Write-BridgeSummary -Config $config -TunnelPid $tunnelPid -MutagenUp $mutagenUp -WorkingProxy $workingProxy `
         -ReasoningProxy $reasoningProxy -ChromeReady $(if ($WithChrome) { $chromeReady } else { $null }) -Warnings $warnings
     if (-not $chromeReady) {

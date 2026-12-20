@@ -79,8 +79,8 @@ fi
 # The proxy of this side's own internet calls. Only its state: the details are private.
 case "$(proxy_state)" in
   direct) add proxy info "direct (default)" ;;
-  set) add proxy info "set (details withheld; reasoning/proxy.sh)" ;;
-  *) add proxy fail "$(proxy_file) is not a valid proxy URL (contents withheld)" "ask the user to run reasoning/proxy.sh set (or clear)" ;;
+  set) add proxy info "set" ;;
+  *) add proxy fail "$(proxy_file) is not a valid proxy URL" "ask the user to run reasoning/proxy.sh set (or clear)" ;;
 esac
 
 # The project checked below: the one this directory is in, else the default from reasoning.env.

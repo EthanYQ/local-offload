@@ -76,11 +76,11 @@ switch (Get-ProxyState) {
         else { Add-Result 'proxy' 'info' 'direct (default)' }
     }
     'set' {
-        if (-not (Get-ConnectExecutable)) { Add-Result 'proxy' 'fail' 'set (details withheld), but connect.exe (Git for Windows) not found: ssh cannot use it' 'install Git for Windows, or set LOCAL_OFFLOAD_CONNECT' }
-        elseif (-not (Test-SshProxyBlock)) { Add-Result 'proxy' 'warn' 'set (details withheld), but ssh connects directly: no proxy block in ~/.ssh/config' "pwsh -NoProfile -File `"$proxyScript`" apply, then restart the bridge" }
-        else { Add-Result 'proxy' 'info' 'set (details withheld), ssh included' }
+        if (-not (Get-ConnectExecutable)) { Add-Result 'proxy' 'fail' 'set, but connect.exe (Git for Windows) not found: ssh cannot use it' 'install Git for Windows, or set LOCAL_OFFLOAD_CONNECT' }
+        elseif (-not (Test-SshProxyBlock)) { Add-Result 'proxy' 'warn' 'set, but ssh connects directly: no proxy block in ~/.ssh/config' "pwsh -NoProfile -File `"$proxyScript`" apply, then restart the bridge" }
+        else { Add-Result 'proxy' 'info' 'set, ssh included' }
     }
-    default { Add-Result 'proxy' 'fail' "$(Get-ProxyFilePath) is not a valid proxy URL (contents withheld)" "ask the user to run: pwsh -NoProfile -File `"$proxyScript`" set (or clear)" }
+    default { Add-Result 'proxy' 'fail' "$(Get-ProxyFilePath) is not a valid proxy URL" "ask the user to run: pwsh -NoProfile -File `"$proxyScript`" set (or clear)" }
 }
 
 $mutagen = Get-MutagenExecutable

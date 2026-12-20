@@ -100,7 +100,7 @@ reasoning/probe.sh                                       # 推理端
 
 ### 启动与停止
 
-开机或重新登录后，在工作端双击桌面上的 **local-offload bridge** 启动器（指向 `working\start-bridge.cmd`，部署时创建，也可用 `setup-host.ps1 -DesktopShortcut` 创建）。它启动同步和隧道；成功后窗口自动关闭，失败时保留窗口并显示原因。重复运行是安全的。停止桥接时双击 **local-offload bridge (stop)**（指向 `working\stop-bridge.cmd`，与启动器一同创建）。
+开机或重新登录后，在工作端双击桌面上的 **local-offload bridge** 启动器（指向 `working\start-bridge.cmd`，部署时创建，也可用 `setup-host.ps1 -DesktopShortcut` 创建）。它启动同步和隧道，结尾显示两端代理的状态和一条色带：绿色 `OK` 表示就绪，窗口 10 秒后关闭；有警告或失败时保留窗口并显示原因。重复运行是安全的。停止桥接时双击 **local-offload bridge (stop)**（指向 `working\stop-bridge.cmd`，与启动器一同创建）。
 
 设置 `tunnelIdleHours` 后，桥接在空闲该时长后自动停止（默认关闭），判断方法与限制见 [docs/setup-working-side.md](docs/setup-working-side.md#4-启动与停止)。
 
@@ -155,6 +155,7 @@ Mutagen 双向同步每个项目目录，排除 `node_modules`、`.git`、`dist`
 
 - 代理信息属于高一级的隐私信息。agent 未经用户明确同意，不读取、不显示、不修改代理设置，也不把代理或其他网络信息（主机、IP 地址、端口）写入笔记、任务系统、提交或回复。`guard-private` hook 拒绝读取 `proxy.url` 和输出代理变量的命令。
 - `status` 命令和两端探针只显示 `direct`、`set` 或 `invalid`，不显示地址。
+- 代理端口不响应时，经代理的调用失败，不会改为直连。`reasoning/proxy.sh check` 检查推理端代理端口能否连通（输出 `PROXY=direct`、`reachable`、`unreachable` 或 `invalid`）；`start-bridge` 启动时显示两端代理是否设置、能否连通。
 - 代理由用户本人设置：不带 URL 参数运行 `set` 时以不回显方式读取地址。
 - `proxy.url` 内容无效时，使用代理的调用直接失败（退出码 1，提示中不含文件内容），不会改为直连。
 - npm 不支持 `socks5` 代理；需要 npm 经代理时使用 `http`。

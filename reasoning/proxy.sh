@@ -3,6 +3,8 @@
 # Code installer). Default: direct connections.
 #
 #   proxy.sh status        prints PROXY=direct, PROXY=set or PROXY=invalid (never the URL)
+#   proxy.sh check         prints PROXY=direct, PROXY=reachable, PROXY=unreachable or
+#                          PROXY=invalid: whether the proxy's port answers (3 s)
 #   proxy.sh set [URL]     stores URL (scheme://host:port; http, socks5 or socks5h). Without
 #                          URL it is read from the terminal without echo, so it stays out of
 #                          the shell history and the agent's transcript.
@@ -15,12 +17,15 @@ set -euo pipefail
 # shellcheck source=common.sh
 source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/common.sh"
 
-usage() { sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 
 file="$(proxy_file)"
 case "${1:-status}" in
   status)
     echo "PROXY=$(proxy_state)"
+    ;;
+  check)
+    echo "PROXY=$(proxy_check)"
     ;;
   set)
     url="${2:-}"

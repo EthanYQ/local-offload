@@ -97,7 +97,7 @@ ssh <reasoningHost> echo ok               # 不应再要求输入密码
 
 ## 4. 启动与停止
 
-日常使用 `working\start-bridge.cmd`（或桌面快捷方式 “local-offload bridge”，由 `setup-host.ps1 -DesktopShortcut` 创建）。它查找 PowerShell 7 并运行 `start-bridge.ps1`（不带 `-WithChrome`：调试 Chrome 由推理端的 `chrome-ready.sh` 按需启动）；成功后 5 秒自动关闭，失败时保留窗口并指出日志位置。`working\stop-bridge.cmd`（桌面快捷方式 “local-offload bridge (stop)”）同理，停止隧道、扩展隧道和调试 Chrome，暂停同步。两个 `.cmd` 都将额外参数原样传给对应的 `.ps1`。
+日常使用 `working\start-bridge.cmd`（或桌面快捷方式 “local-offload bridge”，由 `setup-host.ps1 -DesktopShortcut` 创建）。它查找 PowerShell 7 并运行 `start-bridge.ps1`（不带 `-WithChrome`：调试 Chrome 由推理端的 `chrome-ready.sh` 按需启动）；成功后 10 秒自动关闭（按任意键立即关闭），失败时保留窗口并指出日志位置。`working\stop-bridge.cmd`（桌面快捷方式 “local-offload bridge (stop)”）同理，停止隧道、扩展隧道和调试 Chrome，暂停同步。两个 `.cmd` 都将额外参数原样传给对应的 `.ps1`。
 
 等价命令：
 
@@ -107,12 +107,14 @@ pwsh -NoProfile -File .\working\start-bridge.ps1
 
 `start-bridge.ps1` 依次：
 
+0. 显示工作端网络代理的状态：直连、已设置且可连通、已设置但无法连通，或代理文件无效（只检查代理端口能否建立 TCP 连接，3 秒，不显示地址）。无法连通时给出警告：经代理的连接会失败，不会改为直连；
 1. 在桌面会话启动 Mutagen 守护进程。桥接是全局环境，与项目无关：不创建也不恢复任何项目的会话。项目的会话由推理端的项目初始化（在项目目录运行 `reasoning/pair.sh --init`）创建或恢复（`two-way-resolved`，排除 `node_modules`、`.git`、`dist`、`.claude`），由这里启动的守护进程建立连接；
 2. 启动保活的 SSH 反向隧道：推理端 `127.0.0.1:<sshReversePort>` → 工作端 22，推理端 `127.0.0.1:<cdpPort>` → 工作端 `<cdpPort>`。启动前先请推理端清理这些端口上残留的 sshd 会话（见第 3 节）；推理端仍报告端口被占用（`remote port forwarding failed`）时，再清理一次并重试一次，仍失败则指出端口；
-3. 从推理端确认端口已监听；
+3. 从推理端确认端口已监听，并经 `reasoning/proxy.sh check` 读取推理端代理的状态（推理端技能版本没有 `check` 时显示“未知”）；推理端代理无法连通或无效时给出警告；
 4. `tunnelIdleHours` 大于 0 时启动空闲看门狗；
 5. 有扩展时另起扩展隧道。扩展隧道失败只给出警告，不影响主隧道和看门狗；有警告时 `start-bridge.ps1` 以退出码 3 结束，`start-bridge.cmd` 的窗口保持打开；
-6. 指定 `-WithChrome` 时，通过计划任务立即启动调试 Chrome。一般不需要：推理端在第一次浏览器调用前按需启动它。
+6. 指定 `-WithChrome` 时，通过计划任务立即启动调试 Chrome。一般不需要：推理端在第一次浏览器调用前按需启动它；
+7. 结尾显示一条色带和摘要：没有警告时为绿色 `OK  桥接已就绪`，有警告时为黄色，启动失败时为红色。摘要列出隧道、Mutagen、两端代理的状态（及 `-WithChrome` 时调试 Chrome 的状态），其后是警告。
 
 其他参数：`-SkipMutagen`（不启动 Mutagen 守护进程）、`-SkipTunnel`、`-ConfigPath`。重复运行不会产生重复进程：隧道、扩展隧道和看门狗以 `working/.state/` 中的状态文件记录。状态文件丢失时，`start-bridge.ps1` 按命令行找到本工具启动的进程：转发端口与当前配置一致的隧道被接管（重新写入状态文件），其他的先停止。`stop-bridge.ps1` 同样停止没有状态文件的这些进程。
 

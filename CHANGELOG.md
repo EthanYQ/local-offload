@@ -7,6 +7,22 @@ side** is the host where the agent runs (Linux).
 Entries from v1.0.0 on are headed by the release tag: `## vX.Y.Z — <date>`. A protocol change
 (`PROTOCOL`) raises the minor version while at 1.x and is named in its entry.
 
+## v1.7.1 — 2026-12-20
+
+### Added
+
+- `start-bridge` shows the network proxy of both sides: direct, set and reachable, set but unreachable, or invalid (a 3-second TCP check of the proxy's port; no details shown). An unreachable or invalid proxy is a warning: calls through it fail and never fall back to a direct connection.
+- `reasoning/proxy.sh check` prints `PROXY=direct`, `reachable`, `unreachable` or `invalid`.
+
+### Changed
+
+- `start-bridge` ends with a colored bar and a summary of the tunnel, Mutagen and both proxies: green `OK` when the bridge is up, yellow with warnings, red when it failed. The reasoning-side port check prints one line instead of raw `ss` output.
+- `start-bridge.cmd` keeps the window open 10 seconds after a successful start (any key closes it).
+
+### Upgrade
+
+- Update both sides. With an older reasoning side, `start-bridge` shows its proxy as unknown.
+
 ## v1.7.0 — 2026-12-18
 
 Protocol 7.

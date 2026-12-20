@@ -181,8 +181,8 @@ function Test-RemoteTunnel {
     $capture = Invoke-SshCapture -ReasoningHost $Config.reasoningHost -Command "ss -ltn 2>/dev/null | grep -E '$pattern'; echo __LOCAL_OFFLOAD_END__" -Sentinel '__LOCAL_OFFLOAD_END__' -TimeoutSec 20
     $output = ($capture.Output -replace '(?m)^__LOCAL_OFFLOAD_END__\r?\n?', '').TrimEnd()
     if ($capture.Ok -and $output) {
-        Write-Host '推理端监听检查：'
-        Write-Host $output
+        $ports = @([regex]::Matches($output, '127\.0\.0\.1:(\d+)') | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)
+        Write-Host "推理端已监听隧道端口：$($ports -join '、')。"
         return $true
     }
     $why = if ($capture.TimedOut) { '超时' } elseif ($capture.Ok) { '未找到监听' } else { "exit $($capture.ExitCode)" }
@@ -287,6 +287,43 @@ function Start-MutagenDaemon {
     return $true
 }
 
+# A colored bar with Text in it: the one line to look for at the end.
+function Write-Banner {
+    param([Parameter(Mandatory)][string]$Text, [Parameter(Mandatory)][System.ConsoleColor]$Color)
+    $width = 52
+    # CJK characters take two columns.
+    $columns = 0
+    foreach ($char in $Text.ToCharArray()) { $columns += $(if ([int]$char -ge 0x1100) { 2 } else { 1 }) }
+    $line = '    ' + $Text + (' ' * [Math]::Max(0, $width - 4 - $columns))
+    $blank = ' ' * [Math]::Max($width, $line.Length)
+    $foreground = if ($Color -eq [System.ConsoleColor]::Yellow) { [System.ConsoleColor]::Black } else { [System.ConsoleColor]::White }
+    Write-Host $blank -BackgroundColor $Color
+    Write-Host $line -BackgroundColor $Color -ForegroundColor $foreground
+    Write-Host $blank -BackgroundColor $Color
+}
+
+# The end of every successful start: a green OK bar (yellow with warnings), the state of
+# each part, then the warnings. $null marks a part this run did not start or check.
+function Write-BridgeSummary {
+    param($Config, [int]$TunnelPid, $MutagenUp, [string]$WorkingProxy, $ReasoningProxy, $ChromeReady, [string[]]$Warnings)
+    Write-Host ''
+    if (@($Warnings).Count -or $ChromeReady -eq $false) { Write-Banner -Text '就绪，有警告  见下方说明' -Color Yellow }
+    else { Write-Banner -Text 'OK  桥接已就绪，推理端可以工作' -Color Green }
+    $rows = [ordered]@{
+        '隧道'       = $(if ($TunnelPid) { "运行中（PID $TunnelPid；推理端 $($Config.sshReversePort)→22，$($Config.cdpPort)→$($Config.cdpPort)）" } else { '未启动（-SkipTunnel）' })
+        'Mutagen'    = $(if ($null -eq $MutagenUp) { '未启动（-SkipMutagen）' } elseif ($MutagenUp) { '运行中' } else { '未运行' })
+        '工作端代理' = Format-ProxyState $WorkingProxy
+        '推理端代理' = $(if ($null -eq $ReasoningProxy) { '未检查（没有隧道）' } else { Format-ProxyState $ReasoningProxy })
+    }
+    if ($null -ne $ChromeReady) { $rows['调试 Chrome'] = $(if ($ChromeReady) { '就绪' } else { '未就绪' }) }
+    foreach ($key in $rows.Keys) {
+        $value = $rows[$key]
+        $bad = $value -match '无法连通|无效|未运行|未就绪'
+        Write-Host ('  {0}：{1}' -f $key, $value) -ForegroundColor $(if ($bad) { 'Yellow' } else { 'Gray' })
+    }
+    foreach ($warning in @($Warnings)) { Write-Host "警告：$warning" -ForegroundColor Yellow }
+}
+
 # ---------------------------------------------------------------- main
 try {
     $config = Read-LocalOffloadConfig -Path $ConfigPath -AllowMissing
@@ -305,17 +342,29 @@ try {
 
     Write-Host ''
     Write-Host '=== LocalOffload 桥接启动 ===' -ForegroundColor Cyan
-    Write-Host "推理端主机 : $($config.reasoningHost)"
-    Write-Host "网络代理   : $(if ((Get-ProxyState) -eq 'set') { '已设置（详情不显示）' } else { '直连' })"
+    Write-Host "推理端主机     : $($config.reasoningHost)"
+    # Only the state of each side's proxy, never its address.
+    $workingProxy = Test-ProxyReachable
+    Write-Host "工作端网络代理 : $(Format-ProxyState $workingProxy)" -ForegroundColor $(if ($workingProxy -eq 'unreachable') { 'Red' } else { 'Gray' })
     Write-Host ''
 
     $warnings = @()
-    if (-not $SkipMutagen -and -not (Start-MutagenDaemon)) {
-        $warnings += 'Mutagen 守护进程未运行；项目同步不可用。'
+    if ($workingProxy -eq 'unreachable') {
+        $warnings += '工作端代理无法连通：隧道、Mutagen 和联网任务都经过它，会连接失败（不会改为直连）。启动代理程序，或运行 working/proxy.ps1 clear 改回直连。'
+    }
+    $mutagenUp = $null
+    $reasoningProxy = $null
+    $tunnelPid = 0
+    if (-not $SkipMutagen) {
+        $mutagenUp = Start-MutagenDaemon
+        if (-not $mutagenUp) { $warnings += 'Mutagen 守护进程未运行；项目同步不可用。' }
     }
     if (-not $SkipTunnel) {
         $tunnelPid = Start-ReverseTunnel -Config $config
-        if ($tunnelPid -eq 0) { throw 'SSH 反向隧道未能启动。' }
+        if ($tunnelPid -eq 0) {
+            if ($workingProxy -eq 'unreachable') { throw 'SSH 反向隧道未能启动：工作端代理无法连通。启动代理程序，或运行 working/proxy.ps1 clear 改回直连，然后重新启动桥接。' }
+            throw 'SSH 反向隧道未能启动。'
+        }
         # The code this bridge runs, for bridge-restart -IfStale: recorded only with a tunnel
         # started here (an adopted or already running one may run older code).
         if ($script:TunnelStarted) {
@@ -327,6 +376,12 @@ try {
         }
         Start-Sleep -Milliseconds 800
         [void](Test-RemoteTunnel -Config $config)
+        $reasoningProxy = Get-ReasoningProxyState -ReasoningHost $config.reasoningHost
+        if ($reasoningProxy -eq 'unreachable') {
+            $warnings += '推理端代理无法连通：推理端的 git fetch、self-update 和 npm 会失败（不会改为直连）。在推理端启动代理程序，或运行 reasoning/proxy.sh clear 改回直连。'
+        } elseif ($reasoningProxy -eq 'invalid') {
+            $warnings += '推理端代理文件无效：在推理端运行 reasoning/proxy.sh set 修正，或 reasoning/proxy.sh clear 改回直连。'
+        }
         # The watchdog first: a failing extension step must never leave the idle close off.
         try {
             if (-not (Start-BridgeWatchdog -Config $config)) { $warnings += '空闲看门狗未能启动；隧道不会自动关闭。' }
@@ -352,11 +407,10 @@ try {
     }
 
     Write-Host ''
-    if ($warnings.Count) { Write-Host '桥接已就绪，但有警告：' -ForegroundColor Yellow }
-    else { Write-Host '桥接已就绪。' -ForegroundColor Green }
-    foreach ($warning in $warnings) { Write-Host "警告：$warning" -ForegroundColor Yellow }
-    Write-Host '  推理端首次配置所需的参数与交接消息：'
-    Write-Host "    pwsh -NoProfile -File `"$(Join-Path (Get-LocalOffloadDir) 'handoff.ps1')`""
+    Write-Host '推理端首次配置所需的参数与交接消息：' -ForegroundColor DarkGray
+    Write-Host "  pwsh -NoProfile -File `"$(Join-Path (Get-LocalOffloadDir) 'handoff.ps1')`"" -ForegroundColor DarkGray
+    Write-BridgeSummary -Config $config -TunnelPid $tunnelPid -MutagenUp $mutagenUp -WorkingProxy $workingProxy `
+        -ReasoningProxy $reasoningProxy -ChromeReady $(if ($WithChrome) { $chromeReady } else { $null }) -Warnings $warnings
     if (-not $chromeReady) {
         Write-Host '注意：隧道已建立，但调试 Chrome 未就绪。' -ForegroundColor Yellow
         exit 1
@@ -365,6 +419,8 @@ try {
     if ($warnings.Count) { exit 3 }
     exit 0
 } catch {
+    Write-Host ''
+    Write-Banner -Text '失败  桥接未能启动' -Color Red
     Write-Host "错误：$($_.Exception.Message)" -ForegroundColor Red
     exit 1
 }

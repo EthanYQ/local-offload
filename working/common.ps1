@@ -1626,6 +1626,47 @@ function Get-ProxyState {
     try { if (Get-ProxyUrl) { return 'set' } else { return 'direct' } } catch { return 'invalid' }
 }
 
+# direct, reachable, unreachable or invalid. Safe to print: whether the proxy's port accepts
+# a TCP connection within TimeoutMs, nothing about the proxy itself.
+function Test-ProxyReachable {
+    param([int]$TimeoutMs = 3000)
+    try { $url = Get-ProxyUrl } catch { return 'invalid' }
+    if (-not $url) { return 'direct' }
+    $null = $url -match '^[a-z0-9]+://([^:/]+):([0-9]+)'
+    $client = [System.Net.Sockets.TcpClient]::new()
+    try {
+        $task = $client.ConnectAsync($Matches[1], [int]$Matches[2])
+        if ($task.Wait($TimeoutMs) -and $client.Connected) { return 'reachable' }
+        return 'unreachable'
+    } catch {
+        return 'unreachable'
+    } finally {
+        $client.Dispose()
+    }
+}
+
+# The reasoning side's proxy state over ssh (reasoning/proxy.sh check): direct, reachable,
+# unreachable, invalid, or unknown (no answer, or an install without `check`).
+function Get-ReasoningProxyState {
+    param([Parameter(Mandatory)][string]$ReasoningHost, [int]$TimeoutSec = 20)
+    $command = 'bash ~/.claude/skills/local-offload/reasoning/proxy.sh check 2>/dev/null; echo __LOCAL_OFFLOAD_END__'
+    $capture = Invoke-SshCapture -ReasoningHost $ReasoningHost -Command $command -Sentinel '__LOCAL_OFFLOAD_END__' -TimeoutSec $TimeoutSec
+    if ($capture.Output -match '(?m)^PROXY=(direct|reachable|unreachable|invalid)\s*$') { return $Matches[1] }
+    return 'unknown'
+}
+
+# One line for a proxy state, Chinese, without any proxy details.
+function Format-ProxyState {
+    param([Parameter(Mandatory)][string]$State)
+    switch ($State) {
+        'direct' { '直连（未设置代理）' }
+        'reachable' { '已设置，代理可连通（详情不显示）' }
+        'unreachable' { '已设置，代理无法连通（详情不显示）' }
+        'invalid' { '代理文件无效' }
+        default { '未知（推理端未应答，或其技能版本没有 proxy.sh check）' }
+    }
+}
+
 # Sets the proxy variables in this process (children inherit them); clears them for direct
 # so a stale value from the parent never applies. Throws on an invalid file: a silent direct
 # connection would send the traffic another way than the user chose.

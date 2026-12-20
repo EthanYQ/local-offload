@@ -220,6 +220,22 @@ proxy_state() {
   if ((rc)); then echo invalid; elif [[ -n "$url" ]]; then echo set; else echo direct; fi
 }
 
+# proxy_check: direct, reachable, unreachable or invalid. Safe to print: whether
+# the proxy's port accepts a TCP connection (3 s), nothing about the proxy itself.
+proxy_check() {
+  local url rc=0
+  url="$(proxy_url)" || rc=$?
+  if ((rc)); then echo invalid; return 0; fi
+  [[ -n "$url" ]] || { echo direct; return 0; }
+  [[ "$url" =~ ^[a-z0-9]+://([^:/]+):([0-9]+) ]]
+  # shellcheck disable=SC2016  # expanded by the inner bash
+  if timeout 3 bash -c 'exec 3<>"/dev/tcp/$1/$2"' _ "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" 2>/dev/null; then
+    echo reachable
+  else
+    echo unreachable
+  fi
+}
+
 # Export the proxy variables for this process and its children (git, curl, npm). Does
 # nothing for direct. An invalid file stops the script: falling back to a direct connection
 # would send the traffic another way than the user chose.

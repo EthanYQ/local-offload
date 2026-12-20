@@ -16,7 +16,7 @@
 | `hooks/guard-chrome.sh` | Claude Code PreToolUse hook（`chrome-devtools` MCP）：拒绝 `bringToFront`；每个会话首次调用浏览器前运行 `chrome-ready.sh` |
 | `hooks/session-start.sh` | Claude Code SessionStart hook：当前目录位于推理端开发目录（`REASONING_DEV_ROOT`，未设置时取 `REASONING_PROJECT` 的上级目录）下时，在上下文中加入一行状态：隧道与 CDP 端口是否监听、目录是否已配对（读取 `pair.sh` 写入的 `~/.cache/local-offload/paired-projects`）。不使用 SSH，1 秒内完成 |
 | `clear-stale-listeners.sh` | 由工作端经自己的 SSH 登录调用（`ssh <reasoningHost> ~/.claude/skills/local-offload/reasoning/clear-stale-listeners.sh <端口>...`），在建立 `ssh -R` 前结束仍占用这些端口的残留 sshd 会话。只结束同一用户、监听 `127.0.0.1:<端口>`、SSH 对端 IP 等于调用方（`SSH_CLIENT`）、且不是调用方自身会话或其上级的 sshd 会话进程。输出 `KEY=value` 行：`CALLER=`、`FREE=`、`CLEARED=`、`KEPT=`（未处理及原因）、`BUSY=`；退出码 0 全部空闲 / 1 仍有端口被占用 / 2 用法错误、没有 `SSH_CLIENT` 或 `ss` 不可用（`ERROR=`） |
-| `proxy.sh` | 推理端网络代理：`status`（只输出 `PROXY=direct`、`set` 或 `invalid`）、`set [URL]`（不带 URL 时不回显读取）、`clear`。保存在 `~/.config/local-offload/proxy.url`（权限 600），默认直连；见 [README.md 的“网络代理”](../README.md#网络代理) |
+| `proxy.sh` | 推理端网络代理：`status`（只输出 `PROXY=direct`、`set` 或 `invalid`）、`check`（代理端口能否连通，3 秒：`PROXY=direct`、`reachable`、`unreachable` 或 `invalid`）、`set [URL]`（不带 URL 时不回显读取）、`clear`。保存在 `~/.config/local-offload/proxy.url`（权限 600），默认直连；见 [README.md 的“网络代理”](../README.md#网络代理) |
 | `hooks/guard-private.sh` | Claude Code PreToolUse hook（Bash、Read、Grep、Edit、Write）：拒绝读取或修改 `proxy.url`、输出代理变量或 git、npm 代理设置的命令；用户同意后，以 `LOCAL_OFFLOAD_ALLOW_PROXY_READ=1 ` 开头的 Bash 命令放行 |
 | `common.sh` | 以上脚本共用的函数，仅供 `source` |
 

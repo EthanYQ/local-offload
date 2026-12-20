@@ -73,6 +73,33 @@ Describe 'network proxy' {
         }
     }
 
+    Describe 'Test-ProxyReachable and Format-ProxyState' {
+        It 'is direct without a file and invalid for a bad one' {
+            Test-ProxyReachable | Should -Be 'direct'
+            Set-Content -LiteralPath $env:LOCAL_OFFLOAD_PROXY_FILE -Value 'garbage-secret'
+            Test-ProxyReachable | Should -Be 'invalid'
+        }
+
+        It 'tells a listening port from a closed one' {
+            $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
+            $listener.Start()
+            $port = $listener.LocalEndpoint.Port
+            try {
+                Set-Content -LiteralPath $env:LOCAL_OFFLOAD_PROXY_FILE -Value "http://127.0.0.1:$port"
+                Test-ProxyReachable | Should -Be 'reachable'
+            } finally { $listener.Stop() }
+            Test-ProxyReachable -TimeoutMs 2000 | Should -Be 'unreachable'
+        }
+
+        It 'describes every state without proxy details' -ForEach @(
+            @{ state = 'direct' }, @{ state = 'reachable' }, @{ state = 'unreachable' }, @{ state = 'invalid' }, @{ state = 'unknown' }
+        ) {
+            $text = Format-ProxyState $state
+            $text | Should -Not -BeNullOrEmpty
+            $text | Should -Not -Match '\d+\.\d+|:\d'
+        }
+    }
+
     Describe 'Get-ProxyLauncherLines' {
         It 'is empty for direct' {
             Get-ProxyLauncherLines | Should -BeNullOrEmpty

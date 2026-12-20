@@ -99,3 +99,31 @@ lib() { bash -c "source '$REASONING_DIR/common.sh'; $1"; }
   [[ "$output" == *proxy* ]]
   [[ "$output" != *10.9.8.7* ]]
 }
+
+@test "check is direct without a file and invalid for a bad file" {
+  run "$PROXY" check
+  [ "$output" = PROXY=direct ]
+  mkdir -p "$(dirname "$LOCAL_OFFLOAD_PROXY_FILE")"
+  echo "not a url" >"$LOCAL_OFFLOAD_PROXY_FILE"
+  run "$PROXY" check
+  [ "$output" = PROXY=invalid ]
+}
+
+@test "check tells a listening proxy port from a closed one, without printing the URL" {
+  port_file="$BATS_TEST_TMPDIR/port"
+  python3 -c 'import socket,sys,time
+s=socket.socket(); s.bind(("127.0.0.1",0)); s.listen(5)
+open(sys.argv[1],"w").write(str(s.getsockname()[1])); time.sleep(20)' "$port_file" 3>&- &
+  listener=$!
+  for _ in $(seq 50); do [[ -s "$port_file" ]] && break; sleep 0.1; done
+  port="$(cat "$port_file")"
+  "$PROXY" set "http://127.0.0.1:$port" >/dev/null
+  run "$PROXY" check
+  kill "$listener"
+  [ "$status" -eq 0 ]
+  [ "$output" = PROXY=reachable ]
+  "$PROXY" set "http://127.0.0.1:$port" >/dev/null
+  run "$PROXY" check
+  [ "$output" = PROXY=unreachable ]
+  [[ "$output" != *"$port"* ]]
+}

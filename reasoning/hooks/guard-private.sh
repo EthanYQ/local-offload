@@ -47,10 +47,12 @@ main() {
       [[ $cmd =~ (\.config/local-offload|\.local-offload)[/\\]+\* ]] &&
         deny "That command globs the folder that holds the proxy file."
       [[ $cmd =~ \$(\{|env:)?(https?|all|no)_proxy ]] && deny "That command expands a proxy variable."
-      [[ $cmd =~ (printenv|Get-ChildItem[[:space:]]+env:|ls[[:space:]]+env:|dir[[:space:]]+env:)[^\;\&]*proxy ]] &&
+      # Within one shell line: a newline ends the command these rules look into.
+      local stop=$'[^;&|\n]*' line=$'[^;&\n]*'
+      [[ $cmd =~ (printenv|Get-ChildItem[[:space:]]+env:|ls[[:space:]]+env:|dir[[:space:]]+env:)${line}proxy ]] &&
         deny "That command prints a proxy variable."
-      [[ $cmd =~ git[[:space:]][^\;\&\|]*config[^\;\&\|]*proxy ]] && deny "That command reads git's proxy setting."
-      [[ $cmd =~ npm[[:space:]][^\;\&\|]*config[[:space:]]+(get|list|ls)[^\;\&\|]*proxy ]] && deny "That command reads npm's proxy setting."
+      [[ $cmd =~ git[[:space:]]${stop}config${stop}proxy ]] && deny "That command reads git's proxy setting."
+      [[ $cmd =~ npm[[:space:]]${stop}config[[:space:]]+(get|list|ls)${stop}proxy ]] && deny "That command reads npm's proxy setting."
       ;;
   esac
   return 0

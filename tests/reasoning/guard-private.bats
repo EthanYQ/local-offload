@@ -54,6 +54,8 @@ bash_cmd() { guard Bash "$(jq -cn --arg c "$1" '{command:$c}')"; }
     'printenv | grep -i proxy'
     'git config --global --get http.proxy'
     'npm config get https-proxy'
+    $'cd /repo\ngit config --global --get http.proxy'
+    $'ls\nprintenv | grep -i proxy'
   )
   local c
   for c in "${cmds[@]}"; do
@@ -71,6 +73,8 @@ bash_cmd() { guard Bash "$(jq -cn --arg c "$1" '{command:$c}')"; }
     'ls ~/.config/local-offload'
     'git status'
     'grep -n proxy_apply reasoning/common.sh'
+    $'git branch --show-current\npython3 - <<\'EOF\'\nconfig = read()\nprint(proxy_state)\nEOF'
+    $'npm run build\necho "config get ok"\necho proxy'
   )
   local c
   for c in "${cmds[@]}"; do

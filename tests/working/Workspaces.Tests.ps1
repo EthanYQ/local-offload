@@ -7,7 +7,7 @@ BeforeAll {
     $script:SavedProfile = $env:USERPROFILE
     # Mutagen keeps using the real data folder (no daemon for the test profile in TestDrive).
     $script:SavedMutagenData = $env:MUTAGEN_DATA_DIRECTORY
-    if (-not $env:MUTAGEN_DATA_DIRECTORY) { $env:MUTAGEN_DATA_DIRECTORY = Join-Path $script:SavedProfile '.mutagen' }
+    if (-not $env:MUTAGEN_DATA_DIRECTORY -and $script:SavedProfile) { $env:MUTAGEN_DATA_DIRECTORY = Join-Path $script:SavedProfile '.mutagen' }
     $env:USERPROFILE = Join-Path $TestDrive 'profile'
     . (Join-Path $script:WorkingDir 'common.ps1')
     . (Join-Path $script:WorkingDir 'services.ps1')

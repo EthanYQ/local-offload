@@ -52,7 +52,7 @@ BeforeAll {
     # Mutagen keeps using the real data folder: a daemon started for the test profile would hold
     # daemon.lock in TestDrive. The tests only list sessions of temporary folders.
     $script:SavedMutagenData = $env:MUTAGEN_DATA_DIRECTORY
-    if (-not $env:MUTAGEN_DATA_DIRECTORY) { $env:MUTAGEN_DATA_DIRECTORY = Join-Path $script:SavedProfile '.mutagen' }
+    if (-not $env:MUTAGEN_DATA_DIRECTORY -and $script:SavedProfile) { $env:MUTAGEN_DATA_DIRECTORY = Join-Path $script:SavedProfile '.mutagen' }
     $env:USERPROFILE = $script:Profile
 }
 

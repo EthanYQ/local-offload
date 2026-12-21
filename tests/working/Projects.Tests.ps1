@@ -49,11 +49,16 @@ BeforeAll {
 
     # Child processes inherit this: git backups land under $TestDrive, never in the real profile.
     $script:SavedProfile = $env:USERPROFILE
+    # Mutagen keeps using the real data folder: a daemon started for the test profile would hold
+    # daemon.lock in TestDrive. The tests only list sessions of temporary folders.
+    $script:SavedMutagenData = $env:MUTAGEN_DATA_DIRECTORY
+    if (-not $env:MUTAGEN_DATA_DIRECTORY) { $env:MUTAGEN_DATA_DIRECTORY = Join-Path $script:SavedProfile '.mutagen' }
     $env:USERPROFILE = $script:Profile
 }
 
 AfterAll {
     $env:USERPROFILE = $script:SavedProfile
+    $env:MUTAGEN_DATA_DIRECTORY = $script:SavedMutagenData
 }
 
 Describe 'project-prepare' {

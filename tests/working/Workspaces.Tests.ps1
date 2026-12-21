@@ -5,6 +5,9 @@ BeforeAll {
     . (Join-Path $PSScriptRoot 'TestHelpers.ps1')
     $script:WorkingDir = (Resolve-Path (Join-Path $PSScriptRoot '..\..\working')).Path
     $script:SavedProfile = $env:USERPROFILE
+    # Mutagen keeps using the real data folder (no daemon for the test profile in TestDrive).
+    $script:SavedMutagenData = $env:MUTAGEN_DATA_DIRECTORY
+    if (-not $env:MUTAGEN_DATA_DIRECTORY) { $env:MUTAGEN_DATA_DIRECTORY = Join-Path $script:SavedProfile '.mutagen' }
     $env:USERPROFILE = Join-Path $TestDrive 'profile'
     . (Join-Path $script:WorkingDir 'common.ps1')
     . (Join-Path $script:WorkingDir 'services.ps1')
@@ -32,6 +35,7 @@ BeforeAll {
 
 AfterAll {
     $env:USERPROFILE = $script:SavedProfile
+    $env:MUTAGEN_DATA_DIRECTORY = $script:SavedMutagenData
     Remove-Item Env:LOCAL_OFFLOAD_SERVICES_ROOT -ErrorAction SilentlyContinue
 }
 

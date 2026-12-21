@@ -1399,7 +1399,7 @@ try {
         'bridge-restart-status' { exit (Show-BridgeRestartStatus) }
         'svc-list' {
             # The caller's project only; -All, or a caller in no project: every project's.
-            $only = if (-not $All -and (Select-TaskProject -Config $config -Quiet)) { Select-ConfigProject -Config $config -Name $config.project }
+            $only = if (-not $All -and ($Project -or $ReasoningPathB64) -and (Select-TaskProject -Config $config -Quiet)) { Select-ConfigProject -Config $config -Name $config.project }
             exit (Show-ServiceList -Config $config -Only $only)
         }
         '__list__' {

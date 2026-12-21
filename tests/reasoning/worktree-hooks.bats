@@ -43,6 +43,23 @@ create() { jq -n --arg d "$1" --arg n "$2" '{hook_event_name:"WorktreeCreate",cw
   [ "$status" -eq 1 ]
 }
 
+@test "remove deletes a merged worktree branch and keeps one with unmerged commits" {
+  export HOME="$BATS_TEST_TMPDIR/home"; mkdir -p "$HOME"
+  run --separate-stderr create "$REPO" merged
+  local path=$output
+  run --separate-stderr bash -c "jq -n --arg p '$path' '{worktree_path:\$p}' | '$REMOVE'"
+  [ "$status" -eq 0 ]
+  ! git -C "$REPO" rev-parse -q --verify refs/heads/worktree-merged
+  run --separate-stderr create "$REPO" ahead
+  path=$output
+  git -C "$path" -c user.name=t -c user.email=t@t commit -q --allow-empty -m work
+  run --separate-stderr bash -c "jq -n --arg p '$path' '{worktree_path:\$p}' | '$REMOVE'"
+  [ "$status" -eq 0 ]
+  [ ! -e "$path" ]
+  git -C "$REPO" rev-parse -q --verify refs/heads/worktree-ahead
+  [[ "$stderr" == *"kept branch worktree-ahead"* ]]
+}
+
 @test "remove deletes a clean worktree and keeps one with changes" {
   export HOME="$BATS_TEST_TMPDIR/home"; mkdir -p "$HOME"
   run --separate-stderr create "$REPO" gone

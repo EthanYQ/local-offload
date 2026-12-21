@@ -1,3 +1,9 @@
+## Unreleased
+
+### Changed
+
+- The WorktreeRemove hook also deletes the worktree's branch `worktree-<name>` with `git branch -d`: a merged branch goes, a branch with unmerged commits stays and the hook says so.
+
 # Changelog
 
 Notable changes, newest first. Each entry lists what changed and the steps an existing

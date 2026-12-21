@@ -12,13 +12,24 @@ Run `~/.claude/skills/local-offload/reasoning/pair.sh` in the project folder her
 | `--clone` | Exit 11: pair with `<mirror root>\<name>` |
 | `--with '<path>'` | Only when the user asks: pair with that folder; it must lie in the mirror root (else exit 2). Its old contents move to `<path>.local-offload-bak-<time>` (nothing deleted; tell the user the path) |
 | `--relocate` | A paired project outside the mirror root (`pair.sh` or probe `working-mirror` warns): moves its folder to `<mirror root>\<name>` and restarts its sync. Tell the user the old and new path |
+| `--unpair [--delete-mirror]` | End this folder's pairing (services stopped, sync ended); `--delete-mirror` also deletes its working-side folder (mirror root only) |
+| `--prune` | Any folder: unpair every worktree workspace whose folder is gone here and delete its working-side folder |
 | `--name <name>` | The folder name is taken or has characters other than `A-Z a-z 0-9 . _ -` |
 
 Every working-side folder local-offload creates or pairs lives in the mirror root (`mirrorRoot` in the working side's `config.local.json`, default `<workingDevRoot>\local-offload-mirror`), never next to the user's own repositories. Never pair the user's own checkout.
 
 At exit 10, ask first only when the user wants another way than `--copy`: no copy (`--clone`), another folder in the mirror root (`--with`), or none.
 
-Exit 2 (refused: the folder overlaps a paired project, is already paired, or the name is taken) and 1 (error, e.g. a file held open by an editor or dev server): show the message. To unpair: `$WORK project-remove -Project <name>` (both folders stay).
+Exit 2 (refused: the folder overlaps a paired project, is already paired, or the name is taken) and 1 (error, e.g. a file held open by an editor or dev server): show the message. To unpair: `pair.sh --unpair` in the folder (both folders stay).
+
+## Workspaces: one pairing and one set of ports each
+
+Every workspace is a project of its own: the main checkout and each git worktree (`git worktree add`, `EnterWorktree`) have their own mirror, sync, services and ports. Never work on a worktree's branch through the main checkout's project (no files dropped into the main folder to preview them).
+
+- Starting in a worktree: run `pair.sh --init` there (the first `$WORK` call does it too). When the main checkout is paired, it pairs the worktree as `<base>-<folder>` without asking, copies `node_modules` and `dist` from the base's mirror, and prints the ports of every service. Tell the user the workspace name and ports. Exit 14 (over 1 GiB): ask, as for `--copy`.
+- Services and tasks are the base project's, with ports of their own: use `$WORK svc-list` here for the URLs, never the base's ports. Write output folders in config tasks as `%TEMP%\{{project}}-…` and service addresses as `{{port:<service>}}`.
+- A worktree nested inside the repository outside `.claude/`: `pair.sh` leaves it out of the outer project's sync (and remakes that sync once).
+- After the worktree is merged and removed (`git worktree remove`): `pair.sh --prune` from any folder. It stops the workspace's services, ends its sync and deletes its mirror. Before removing it, `pair.sh --unpair --delete-mirror` in the worktree does the same.
 
 ## First-sync conflicts (exit 13)
 

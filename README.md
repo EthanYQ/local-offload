@@ -210,6 +210,8 @@ pwsh -NoProfile -File $skill\working\handoff.ps1 -Format env          # 输出�
 
 工作端的项目目录都在镜像根目录（`mirrorRoot`，默认 `<workingDevRoot>\local-offload-mirror`）中，与用户自己的仓库分开。目录在镜像根目录之外的项目，在推理端的项目目录中运行 `pair.sh --relocate` 迁入。
 
+每个工作空间（主检出和每个 git worktree）是一个独立项目，有自己的镜像目录、同步会话、服务和端口。在 worktree 中运行 `pair.sh --init`（或第一次调用 `work-task.sh`）即按主项目自动配对；删除 worktree 后运行 `pair.sh --prune` 清理。见 [docs/projects.md](docs/projects.md#工作空间git-worktree)。
+
 ## 用户文件
 
 Skill 仓库只包含预装内容：行为、默认值和模板。属于某台机器或某个用户的内容保存在用户文件中，不纳入仓库，也不受 skill 更新影响：

@@ -1,5 +1,7 @@
 #!/usr/bin/env bats
 
+bats_require_minimum_version 1.5.0
+
 load helpers
 
 setup() {
@@ -209,4 +211,68 @@ SSH
   for _ in $(seq 30); do grep -q eof "$BATS_TEST_TMPDIR/stdin.state" && break; sleep 0.1; done
   pkill -f "$BATS_TEST_TMPDIR/bin/ssh" || true
   grep -q eof "$BATS_TEST_TMPDIR/stdin.state"
+}
+
+# ---------------------------------------------------------------- workspaces (git worktrees)
+
+worktree_setup() {
+  git -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+  TREE="$BATS_TEST_TMPDIR/x/tree one"
+  git worktree add -q "$TREE" -b tree-one
+  TREE="$(cd "$TREE" && pwd -P)"
+  CACHE="$HOME/.cache/local-offload/paired-projects"
+  mkdir -p "$(dirname "$CACHE")"
+  printf '%s\t%s\n' "$(pwd -P)" main-proj >"$CACHE"
+  # A fake pair.sh: logs its call and adds the worktree to the cache.
+  export PAIR_LOG="$BATS_TEST_TMPDIR/pair.log"
+  cat >"$BATS_TEST_TMPDIR/bin/fake-pair" <<'PAIR'
+#!/usr/bin/env bash
+printf '%s %s\n' "$PWD" "$*" >>"$PAIR_LOG"
+[[ -n "${FAKE_PAIR_EXIT:-}" ]] && exit "$FAKE_PAIR_EXIT"
+printf '%s\t%s\n' "$PWD" tree-ws >>"$HOME/.cache/local-offload/paired-projects"
+echo "paired"
+PAIR
+  chmod +x "$BATS_TEST_TMPDIR/bin/fake-pair"
+  export LOCAL_OFFLOAD_PAIR="$BATS_TEST_TMPDIR/bin/fake-pair"
+}
+
+@test "in an unpaired worktree the first task pairs it, then runs in its own project" {
+  worktree_setup
+  cd "$TREE"
+  run --separate-stderr "$WORK_TASK" build
+  [ "$status" -eq 0 ]
+  [ "$(cat "$PAIR_LOG")" = "$TREE --init" ]
+  [[ "$(last_ssh_cmdline)" == *" -Task build -Project tree-ws"* ]]
+  [[ "$(last_ssh_cmdline)" != *"-ReasoningPathB64"* ]]
+  [[ "$stderr" == *"git worktree without a pairing of its own"* ]]
+  # Next time the cache names it: no second pairing.
+  run "$WORK_TASK" build
+  [ "$(wc -l <"$PAIR_LOG")" -eq 1 ]
+}
+
+@test "a pair.sh failure in a worktree is returned and nothing runs" {
+  worktree_setup
+  export FAKE_PAIR_EXIT=14
+  cd "$TREE"
+  run "$WORK_TASK" --cmd 'npm install'
+  [ "$status" -eq 14 ]
+  [ "$(ssh_call_count)" -eq 0 ]
+}
+
+@test "global tasks, --project and LOCAL_OFFLOAD_NO_AUTOPAIR do not pair a worktree" {
+  worktree_setup
+  cd "$TREE"
+  run "$WORK_TASK" projects
+  run "$WORK_TASK" --project other build
+  [[ "$(last_ssh_cmdline)" == *" -Project other"* ]]
+  LOCAL_OFFLOAD_NO_AUTOPAIR=1 run "$WORK_TASK" svc-start -Port 5180
+  [[ "$(last_ssh_cmdline)" == *" -ReasoningPathB64 $(b64url_of "$TREE")"* ]]
+  [ ! -e "$PAIR_LOG" ]
+}
+
+@test "the main worktree is not a linked one: no pairing" {
+  worktree_setup
+  run "$WORK_TASK" build
+  [ ! -e "$PAIR_LOG" ]
+  [[ "$(last_ssh_cmdline)" == *" -ReasoningPathB64 "* ]]
 }

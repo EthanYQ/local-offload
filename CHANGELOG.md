@@ -7,6 +7,31 @@ side** is the host where the agent runs (Linux).
 Entries from v1.0.0 on are headed by the release tag: `## vX.Y.Z — <date>`. A protocol change
 (`PROTOCOL`) raises the minor version while at 1.x and is named in its entry.
 
+## v1.8.0 — 2026-12-21
+
+Protocol 8.
+
+### Added
+
+- Every workspace is a project of its own: the main checkout and each git worktree have their own working-side folder, sync, services and ports. In a linked worktree whose main checkout is paired, `pair.sh --init`, or the first `work-task.sh` project task, pairs it without asking: name `<base>-<folder>`, folder `<mirror root>\<name>`, `node_modules` and `dist` copied from the base project's folder, the base's tasks and services inherited.
+- Every service gets a port of its own, not only `dev`. A port that an earlier project already uses moves to a free one, saved in the project's `ports`. Literal `127.0.0.1:<port>` and `localhost:<port>` addresses in commands follow the moved ports; a worktree's commands point at its own services.
+- Placeholders `{{port:<service>}}` and `{{project}}` in task and service commands, for example `%TEMP%\{{project}}-public` as a build output folder per workspace.
+- Worktrees nested in a project outside `.claude/` are left out of that project's sync (`syncIgnores`, kept up to date by `pair.sh --init`).
+- `pair.sh --unpair [--delete-mirror]` ends a pairing; `pair.sh --prune` unpairs the worktree workspaces whose folder is gone and deletes their working-side folders (only inside the mirror root). `pair.sh --init` names such workspaces.
+- `project-remove -DeleteMirror`; `projects` lists every service's port and the base project.
+
+### Changed
+
+- `svc-start` never stops another project's service on its port: it exits 1 with `PORT_BUSY=`.
+- `svc-list` lists the caller's project only; `-All` lists every project's.
+- Projects that shared a service port (for example several on the default dev port 5173) now get ports of their own on the next call.
+- The SessionStart line names the deepest paired project and says when the folder is an unpaired worktree.
+
+### Upgrade
+
+- Update both sides (protocol 8). An older working side makes `pair.sh` stop at the new parameters.
+- Optional: write build output folders in config tasks with `{{project}}`, and addresses between services with `{{port:<service>}}`.
+
 ## v1.7.3 — 2026-12-20
 
 ### Changed

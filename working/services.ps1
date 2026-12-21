@@ -74,13 +74,33 @@ function Move-LegacyDevState {
     Remove-Item -LiteralPath $legacy -Force -ErrorAction SilentlyContinue
 }
 
-function Expand-ServiceCommand {
-    param([string]$Command, $Definition, $ProjectEntry, [int]$DevServerPort)
-    return $Command.
-        Replace('{{port}}', [string]$Definition.port).
-        Replace('{{devServerPort}}', [string]$DevServerPort).
+# Placeholders in a service or task command: {{port}} (the service's own port),
+# {{port:<service>}} (another service of the same project), {{devServerPort}}, {{project}},
+# {{workingProjectPath}}, {{reasoningProjectPath}}. Then every 127.0.0.1:<port> or
+# localhost:<port> that names a port the project moved (Get-PortRewrites) gets the new port.
+function Expand-ProjectCommand {
+    param([string]$Command, $ProjectEntry, $Ports, [int]$Port = 0, $Rewrites = $null)
+    $text = $Command.
+        Replace('{{port}}', [string]$Port).
+        Replace('{{devServerPort}}', [string]$Ports['dev']).
+        Replace('{{project}}', [string]$ProjectEntry.name).
         Replace('{{workingProjectPath}}', $ProjectEntry.workingPath).
         Replace('{{reasoningProjectPath}}', $ProjectEntry.reasoningPath)
+    $text = [regex]::Replace($text, '\{\{port:([A-Za-z0-9._-]+)\}\}', {
+            param($m)
+            $name = $m.Groups[1].Value
+            if ($Ports.Contains($name) -and $Ports[$name]) { return [string]$Ports[$name] }
+            return $m.Value
+        })
+    if ($Rewrites -and $Rewrites.Count) {
+        $text = [regex]::Replace($text, '(?<=\b(?:127\.0\.0\.1|localhost):)(\d{1,5})(?!\d)', {
+                param($m)
+                $key = [int]$m.Value
+                if ($Rewrites.ContainsKey($key)) { return [string]$Rewrites[$key] }
+                return $m.Value
+            })
+    }
+    return $text
 }
 
 # The project's dev server port: its own devServerPort, else the top-level one.
@@ -90,28 +110,104 @@ function Get-ProjectDevPort {
     return [int]$Config.globalDevServerPort
 }
 
+# A port the project was given for one of its services (config `ports`), or 0.
+function Get-AssignedPort {
+    param($ProjectEntry, [string]$Name)
+    if (-not ($ProjectEntry.PSObject.Properties['ports'] -and $ProjectEntry.ports)) { return 0 }
+    $property = $ProjectEntry.ports.PSObject.Properties[$Name]
+    if (-not $property) { return 0 }
+    try { return [int]$property.Value } catch { return 0 }
+}
+
+# Every service of a project before placeholders are expanded, in definition order (`dev`
+# first when it is implicit): objects with name, value (the definition), configured (its own
+# port: the definition's, for dev the project's devServerPort) and port (the one it uses: an
+# assigned port, else the configured one).
+function Get-ServicePlan {
+    param([Parameter(Mandatory)]$Config, [Parameter(Mandatory)]$ProjectEntry)
+    $devPort = Get-ProjectDevPort $Config $ProjectEntry
+    $table = Get-ProjectTable $Config $ProjectEntry services
+    $items = New-Object System.Collections.Generic.List[object]
+    if (-not $table.PSObject.Properties['dev']) {
+        $tasks = Get-ProjectTable $Config $ProjectEntry tasks
+        $devTask = $tasks.PSObject.Properties['dev-start']
+        $items.Add([pscustomobject]@{ name = 'dev'; value = $(if ($devTask -and $devTask.Value) { $devTask.Value } else { $script:DefaultDevCommand }) })
+    }
+    foreach ($property in $table.PSObject.Properties) { $items.Add([pscustomobject]@{ name = $property.Name; value = $property.Value }) }
+    foreach ($item in $items) {
+        $configured = 0
+        if ($item.value -is [System.Management.Automation.PSCustomObject]) {
+            try { $configured = [int](Get-ConfigProperty $item.value 'port' 0) } catch { $configured = -1 }
+        }
+        if ($item.name -eq 'dev' -and -not $configured) { $configured = $devPort }
+        $assigned = Get-AssignedPort $ProjectEntry $item.name
+        $item | Add-Member -NotePropertyName configured -NotePropertyValue $configured
+        $item | Add-Member -NotePropertyName port -NotePropertyValue $(if ($assigned -gt 0 -and $configured -gt 0) { $assigned } else { $configured })
+    }
+    return $items.ToArray()
+}
+
+# The ports a project's services use, by name (dev always present).
+function Get-ProjectPortTable {
+    param($Config, $ProjectEntry)
+    $ports = [ordered]@{ dev = Get-ProjectDevPort $Config $ProjectEntry }
+    foreach ($item in (Get-ServicePlan $Config $ProjectEntry)) { if ($item.port -gt 0) { $ports[$item.name] = [int]$item.port } }
+    return $ports
+}
+
+# Literal ports in a project's commands that point at a port the project does not use:
+# old port -> new port. A workspace made from another project maps each of the base's
+# service ports to its own; any project maps a configured port it was moved off.
+function Get-PortRewrites {
+    param($Config, $ProjectEntry)
+    $map = @{}
+    $plan = Get-ServicePlan $Config $ProjectEntry
+    $base = Get-BaseProject $Config $ProjectEntry
+    if ($base) {
+        $basePorts = Get-ProjectPortTable $Config $base
+        foreach ($item in $plan) {
+            if ($item.port -gt 0 -and $basePorts.Contains($item.name) -and $basePorts[$item.name] -ne $item.port) {
+                $map[[int]$basePorts[$item.name]] = [int]$item.port
+            }
+        }
+    }
+    foreach ($item in $plan) {
+        if ($item.configured -gt 0 -and $item.port -ne $item.configured -and -not $map.ContainsKey([int]$item.configured)) {
+            $map[[int]$item.configured] = [int]$item.port
+        }
+    }
+    return $map
+}
+
+# A task command of the active project with its placeholders and moved ports filled in.
+function Expand-TaskCommand {
+    param([string]$Command, $Config)
+    $entry = if ($Config.PSObject.Properties['projects'] -and $Config.project) { Select-ConfigProject -Config $Config -Name $Config.project }
+    if (-not $entry) {
+        return $Command.
+            Replace('{{devServerPort}}', [string]$Config.devServerPort).
+            Replace('{{workingProjectPath}}', $Config.workingProjectPath).
+            Replace('{{reasoningProjectPath}}', $Config.reasoningProjectPath)
+    }
+    $ports = Get-ProjectPortTable $Config $entry
+    return (Expand-ProjectCommand -Command $Command -ProjectEntry $entry -Ports $ports -Port $ports['dev'] -Rewrites (Get-PortRewrites $Config $entry))
+}
+
 # Every service of a project, in definition order (`dev` first when it is implicit): objects
 # with project, name, command (placeholders expanded), port (0: none), cwd, waitSec (0: the
 # caller's default) and error (a definition that cannot be used).
 function Get-ProjectServices {
     param([Parameter(Mandatory)]$Config, [Parameter(Mandatory)]$ProjectEntry)
-    $devPort = Get-ProjectDevPort $Config $ProjectEntry
-    $table = Merge-TaskTables $Config.globalServices $(if ($ProjectEntry.PSObject.Properties['services']) { $ProjectEntry.services })
-    $list = New-Object System.Collections.Generic.List[object]
-    if (-not $table.PSObject.Properties['dev']) {
-        $tasks = Merge-TaskTables $Config.globalTasks $ProjectEntry.tasks
-        $devTask = $tasks.PSObject.Properties['dev-start']
-        $value = if ($devTask -and $devTask.Value) { $devTask.Value } else { $script:DefaultDevCommand }
-        $list.Add((ConvertTo-ServiceDefinition 'dev' $value $ProjectEntry $devPort))
-    }
-    foreach ($property in $table.PSObject.Properties) {
-        $list.Add((ConvertTo-ServiceDefinition $property.Name $property.Value $ProjectEntry $devPort))
-    }
-    return $list.ToArray()
+    $plan = Get-ServicePlan $Config $ProjectEntry
+    $ports = Get-ProjectPortTable $Config $ProjectEntry
+    $rewrites = Get-PortRewrites $Config $ProjectEntry
+    return @(foreach ($item in $plan) { ConvertTo-ServiceDefinition $item $ProjectEntry $ports $rewrites })
 }
 
 function ConvertTo-ServiceDefinition {
-    param([string]$Name, $Value, $ProjectEntry, [int]$DevPort)
+    param($Item, $ProjectEntry, $Ports, $Rewrites)
+    $Name = $Item.name
+    $Value = $Item.value
     $definition = [pscustomobject]@{
         project = $ProjectEntry.name
         name    = $Name
@@ -128,16 +224,16 @@ function ConvertTo-ServiceDefinition {
     } elseif ($Value -is [System.Management.Automation.PSCustomObject]) {
         $command = [string](Get-ConfigProperty $Value 'command' '')
         try {
-            $definition.port = [int](Get-ConfigProperty $Value 'port' 0)
             $definition.waitSec = [int](Get-ConfigProperty $Value 'waitSec' 0)
         } catch { $definition.error = "服务 $Name 的 port / waitSec 不是整数"; return $definition }
+        if ($Item.configured -lt 0) { $definition.error = "服务 $Name 的 port / waitSec 不是整数"; return $definition }
         $cwd = [string](Get-ConfigProperty $Value 'cwd' '')
         if ($cwd) { $definition.cwd = if ([System.IO.Path]::IsPathRooted($cwd)) { $cwd } else { Join-Path $ProjectEntry.workingPath $cwd } }
     }
-    if ($Name -eq 'dev' -and -not $definition.port) { $definition.port = $DevPort }
+    $definition.port = [int]$Item.port
     if ($definition.port -lt 0 -or $definition.port -gt 65535) { $definition.error = "服务 $Name 的端口无效：$($definition.port)"; return $definition }
     if ([string]::IsNullOrWhiteSpace($command)) { $definition.error = "服务 $Name 没有 command"; return $definition }
-    $definition.command = Expand-ServiceCommand $command $definition $ProjectEntry $DevPort
+    $definition.command = Expand-ProjectCommand -Command $command -ProjectEntry $ProjectEntry -Ports $Ports -Port $definition.port -Rewrites $Rewrites
     return $definition
 }
 
@@ -213,9 +309,16 @@ function Invoke-ServiceStart {
         return (Wait-ServiceReady -Definition $Definition -ProcessId $self.process.Id -LogPath ([string]$self.state.log) -WaitSec $WaitSec -Lines $Lines)
     }
 
-    # The port belongs to the new service: another service of ours on it is stopped first
-    # (configs from before services give every project the same dev port).
+    # The port belongs to the new service: another service of the same project on it is
+    # stopped first. Another workspace's service is never stopped (each project has ports of
+    # its own: Update-ProjectPorts).
     if ($port) {
+        $foreign = @($instances | Where-Object { $_.port -eq $port -and $_.project -ne $Definition.project })
+        if ($foreign.Count) {
+            Write-Host "PORT_BUSY=$port`t$(Format-ServiceId $foreign[0])"
+            Write-Host "端口 $port 由另一个项目的服务 $(Format-ServiceId $foreign[0]) 使用，未启动 $id，也没有停止它。"
+            return 1
+        }
         foreach ($other in @($instances | Where-Object { $_.port -eq $port })) {
             Write-Host "端口 $port 由服务 $(Format-ServiceId $other) 使用，先停止它。"
             if (-not (Stop-ServiceInstance $other.project $other.name)) { return 1 }
@@ -384,12 +487,13 @@ function Show-ServiceLogs {
 # and every other one still running; then MAX_SERVICES=, RUNNING= and one PORT_CONFLICT= per
 # port that more than one defined service uses.
 function Show-ServiceList {
-    param($Config)
+    param($Config, $Only = $null)
     Move-LegacyDevState $Config
-    $running = @(Get-ServiceInstances)
+    $all = @(Get-ServiceInstances)
+    $running = if ($Only) { @($all | Where-Object { $_.project -eq $Only.name }) } else { $all }
     $seen = New-Object 'System.Collections.Generic.HashSet[string]'
     $byPort = [ordered]@{}
-    foreach ($project in $Config.projects) {
+    foreach ($project in $(if ($Only) { @($Only) } else { $Config.projects })) {
         foreach ($definition in (Get-ProjectServices $Config $project)) {
             $id = "$($definition.project)/$($definition.name)"
             [void]$seen.Add($id)
@@ -411,7 +515,8 @@ function Show-ServiceList {
         Write-Host "SERVICE=$id`t$(if ($item.port) { $item.port } else { '-' })`trunning`t$($item.process.Id)"
     }
     Write-Host "MAX_SERVICES=$($Config.maxServices)"
-    Write-Host "RUNNING=$($running.Count)"
+    # maxServices counts every project's services.
+    Write-Host "RUNNING=$($all.Count)"
     foreach ($port in $byPort.Keys) {
         if ($byPort[$port].Count -gt 1) { Write-Host "PORT_CONFLICT=$port`t$($byPort[$port] -join ',')" }
     }
@@ -445,18 +550,65 @@ function Find-ServiceByPort {
     return $null
 }
 
+# A free port from $Start up: not in $Taken (a set of ports), not the CDP port, nothing
+# listening. 0 when there is none.
+function Get-FreePort {
+    param($Config, [int]$Start, $Taken)
+    for ($port = [Math]::Max(1024, $Start); $port -le 65535; $port++) {
+        if ($port -eq [int]$Config.cdpPort -or ($Taken -and $Taken.Contains($port))) { continue }
+        if (Test-TcpPort -Port $port -TimeoutMilliseconds 200) { continue }
+        return $port
+    }
+    return 0
+}
+
 # A free dev server port for a new project: from the top-level devServerPort up, one that no
 # project or service uses and nothing listens on.
 function Get-FreeDevPort {
     param($Config)
     $used = New-Object 'System.Collections.Generic.HashSet[int]'
     foreach ($project in $Config.projects) {
-        foreach ($definition in (Get-ProjectServices $Config $project)) { if ($definition.port) { [void]$used.Add([int]$definition.port) } }
+        foreach ($item in (Get-ServicePlan $Config $project)) { if ($item.port -gt 0) { [void]$used.Add([int]$item.port) } }
     }
-    for ($port = [int]$Config.globalDevServerPort; $port -le 65535; $port++) {
-        if ($port -eq [int]$Config.cdpPort -or $used.Contains($port)) { continue }
-        if (Test-TcpPort -Port $port -TimeoutMilliseconds 200) { continue }
-        return $port
+    return (Get-FreePort $Config ([int]$Config.globalDevServerPort) $used)
+}
+
+# Every workspace gets ports of its own: a service port that an earlier project already uses
+# moves to a free port, recorded in the project's `ports` and saved. Projects not made from
+# another come first, in list order, so a base project keeps its ports and its worktrees move.
+# Services of one project that share a port keep sharing the new one. $true when it saved.
+function Update-ProjectPorts {
+    param([Parameter(Mandatory)]$Config, [switch]$NoSave)
+    $taken = @{}
+    foreach ($port in @($Config.sshReversePort, $Config.rescueReversePort)) { if ($port) { $taken[[int]$port] = '' } }
+    $ordered = @($Config.projects | Where-Object { -not (Get-BaseProject $Config $_) }) + @($Config.projects | Where-Object { Get-BaseProject $Config $_ })
+    $changed = $false
+    foreach ($project in $ordered) {
+        $moved = @{}
+        $own = New-Object 'System.Collections.Generic.HashSet[int]'
+        foreach ($item in (Get-ServicePlan $Config $project)) {
+            $port = [int]$item.port
+            if ($port -le 0) { continue }
+            $owner = if ($taken.ContainsKey($port)) { $taken[$port] } else { $null }
+            if ($null -ne $owner -and $owner -ne $project.name -and -not $own.Contains($port)) {
+                if (-not $moved.ContainsKey($port)) {
+                    $keys = New-Object 'System.Collections.Generic.HashSet[int]'
+                    foreach ($key in $taken.Keys) { [void]$keys.Add([int]$key) }
+                    $free = Get-FreePort $Config ($port + 1) $keys
+                    if (-not $free) { continue }
+                    $moved[$port] = $free
+                }
+                $port = [int]$moved[$port]
+                if (-not ($project.PSObject.Properties['ports'] -and $project.ports)) {
+                    $project | Add-Member -NotePropertyName ports -NotePropertyValue ([pscustomobject]@{}) -Force
+                }
+                $project.ports | Add-Member -NotePropertyName $item.name -NotePropertyValue $port -Force
+                $changed = $true
+            }
+            $taken[$port] = $project.name
+            [void]$own.Add($port)
+        }
     }
-    return 0
+    if ($changed -and -not $NoSave) { Save-ConfigProjects -Config $Config }
+    return $changed
 }

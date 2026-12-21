@@ -20,12 +20,16 @@
 # folder when the current directory is in no paired project). Before them and before config
 # tasks (typecheck, build...) the working side flushes Mutagen once, so they see the edits
 # just made here; -NoFlush skips that. -Isolated runs the command in its own pwsh.
+# A git worktree is a project of its own: in a linked worktree that is not paired yet, the
+# first project task runs pair.sh --init, which pairs it as a workspace of its base project
+# (its output goes to stderr; a pair.sh exit other than 0 is returned as is).
+# LOCAL_OFFLOAD_NO_AUTOPAIR=1 skips that (hooks with a time limit).
 set -euo pipefail
 source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/common.sh"
 load_env
 require_env WORK_ALIAS WORK_PWSH WORK_RUN_TASK
 
-usage() { sed -n '2,23s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"; exit "${1:-2}"; }
+usage() { sed -n '2,28s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"; exit "${1:-2}"; }
 
 project="${LOCAL_OFFLOAD_PROJECT:-}"
 timeout_sec=""
@@ -90,6 +94,26 @@ esac
 # all must keep working against an older run-task.ps1 that does not know these parameters,
 # and project-* tasks name their folders themselves.
 global_re='^(self-update|bridge-restart.*|host-repair|chrome-task-repair|chrome-.*|projects|project-.*|ext-.*)$'
+# In a linked git worktree, project tasks run in the worktree's own project, never in a
+# project that merely contains its folder: by name from the paired-projects cache, after
+# pairing it (pair.sh --init) when the cache does not list it.
+if [[ ! "$mode" =~ $global_re && -z "$project" && "$mode" != --list ]]; then
+  caller_dir="$(caller_project_dir)"
+  if [[ -n "$(main_worktree_of "$caller_dir")" ]]; then
+    project="$(cached_project_of "$caller_dir")"
+    if [[ -z "$project" && -z "${LOCAL_OFFLOAD_NO_AUTOPAIR:-}" ]]; then
+      echo "[local-offload] $caller_dir is a git worktree without a pairing of its own: pair.sh --init" >&2
+      set +e
+      (cd "$caller_dir" && LOCAL_OFFLOAD_PROJECT_DIR="$caller_dir" "${LOCAL_OFFLOAD_PAIR:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/pair.sh}" --init) >&2
+      pair_code=$?
+      set -e
+      ((pair_code == 0)) || exit "$pair_code"
+      project="$(cached_project_of "$caller_dir")"
+      [[ -n "$project" ]] || die "pair.sh --init did not pair $caller_dir: run it there and read its output."
+    fi
+  fi
+fi
+
 if [[ ! "$mode" =~ $global_re ]]; then
   if [[ -n "$project" ]]; then
     args+=(-Project "$project")

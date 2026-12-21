@@ -15,15 +15,16 @@
                       -Port 找不到服务时 NO_SERVICE=，退出 5
       svc-stop        停止一个服务（-Service，默认 dev）；-All 停止本项目的所有服务
       svc-logs        查看服务日志最近 N 行（-Service，-Lines）
-      svc-list        列出所有项目的服务：SERVICE=<项目>/<服务>⇥端口⇥running|stopped⇥PID，
-                      MAX_SERVICES=，RUNNING=，PORT_CONFLICT=
+      svc-list        列出调用方项目的服务（-All：所有项目）：SERVICE=<项目>/<服务>⇥端口⇥running|stopped⇥PID，
+                      MAX_SERVICES=，RUNNING=（所有项目），PORT_CONFLICT=
       dev-start       同 svc-start -Service dev（Vite）
       dev-stop        同 svc-stop -Service dev
       dev-logs        同 svc-logs -Service dev
       sync-status     查看本项目的 Mutagen 会话；Watching 退出 0，有冲突退出 2，其他退出 1
       sync-resume     恢复暂停的 Mutagen 会话并 flush 一次，然后同 sync-status
       sync-flush      立即同步一轮（推理端刚改完文件时用，比等 Mutagen 的 10 秒轮询快）
-      sync-create     （重新）创建本项目的 Mutagen 会话，-SyncMode two-way-resolved|two-way-safe
+      sync-create     （重新）创建本项目的 Mutagen 会话，-SyncMode two-way-resolved|two-way-safe；
+                      -IgnoreB64：不同步的子目录（嵌套的其他工作空间），保存为项目的 syncIgnores
       sync-pause      暂停本项目的 Mutagen 会话
       host-repair     把计划任务（conhost --headless，不抢焦点）和桌面快捷方式（启动、停止）重新指向本仓库；
                       改名前的配置键一并改写。chrome-task-repair 是它的旧名
@@ -36,7 +37,8 @@
                       和 bridge-restart.log 最近 -Lines 行
 
     项目（多项目与配对，见 references/projects.md；参数里的路径用 base64url 传递）：
-      projects        列出已配对的项目、两端的开发目录和镜像根目录（MIRROR_ROOT=）
+      projects        列出已配对的项目、两端的开发目录和镜像根目录（MIRROR_ROOT=）：
+                      PROJECT=<name>⇥推理端目录⇥工作端目录⇥dev 端口⇥<服务>:<端口>,...⇥基础项目（无则 -）
       project-lookup  -ReasoningPathB64 [-WorkingPathB64]：该推理端目录是否已配对、配对的工作端目录
                       里有没有 .git（PAIRED_HAS_GIT）、是否在镜像根目录之外（PAIRED_OUTSIDE）；
                       镜像根目录（MIRROR_ROOT）和该项目的镜像目录（MIRROR=<镜像根目录>\<同名>）；
@@ -58,9 +60,12 @@
                       改写 workingPath。输出 RELOCATED_FROM=、RELOCATED_TO=；已在镜像根目录内时
                       RELOCATED=already。目标已有内容、跨卷时 REFUSED=，退出 2；移动失败 ERROR=，退出 1。
                       之后由推理端重建会话（pair.sh --relocate）
-      project-add     -Project <name> -WorkingPathB64 -ReasoningPathB64：登记到 config.local.json，
-                      并分配一个没有被其他项目或服务使用的 devServerPort（DEV_SERVER_PORT=）
-      project-remove  -Project <name>：停止该项目的服务，结束它的 Mutagen 会话并从配置删除（两端目录保留）
+      project-add     -Project <name> -WorkingPathB64 -ReasoningPathB64 [-Base <项目>]：登记到 config.local.json，
+                      并分配一个没有被其他项目或服务使用的 devServerPort（DEV_SERVER_PORT=），
+                      其他服务的端口同样另配（PORTS=）。-Base：该工作空间（git worktree）沿用基础项目的
+                      tasks 和 services；project-prepare 也认 -Base（允许嵌套在基础项目的推理端目录里）
+      project-remove  -Project <name>：停止该项目的服务，结束它的 Mutagen 会话并从配置删除（两端目录保留）；
+                      -DeleteMirror：工作端目录在镜像根目录之内时一并删除（MIRROR_DELETED= / MIRROR_KEPT=）
 
     扩展（自定义工具的端口转发，见 docs/extending.md；extension.json 放在 extensionsPath 下）：
       ext-list        列出扩展、各自的转发、工作端端口是否在监听、扩展隧道是否在运行
@@ -76,6 +81,10 @@
     配置任务（typecheck、build 等）和 -CommandBase64 运行前会先 flush 一次 Mutagen，
     保证工作端看到推理端刚做的修改；-NoFlush 跳过。临时命令默认在本进程内运行，
     -Isolated 改为新开一个 pwsh 进程（命令会改动进程级状态时使用）。
+
+    每个项目（工作空间）的服务都用自己的端口：与更早的项目冲突的端口自动另配，存入项目的 ports。
+    命令里的占位符：{{port}}、{{port:<服务>}}、{{devServerPort}}、{{project}}、{{workingProjectPath}}、
+    {{reasoningProjectPath}}；127.0.0.1:<端口> / localhost:<端口> 指向被另配的端口时自动改写。
 
     -TimeoutSec N：N 秒后结束本次运行及其启动的所有进程，退出 124（默认不限时）。
     -WatchCaller：标准输入到达末尾（推理端 work-task.sh 已退出或被杀、连接断开）时，
@@ -125,6 +134,15 @@ param(
     # hold more than this many bytes. 0: no limit.
     [ValidateRange(0, [long]::MaxValue)][long]$CopyLimitBytes = 0,
     [ValidateSet('two-way-resolved', 'two-way-safe')][string]$SyncMode = 'two-way-resolved',
+    # sync-create: the folders (relative, one per line, base64url) the project's sync leaves
+    # out because other workspaces live there (git worktrees nested in the project). Saved in
+    # the project's syncIgnores; without it sync-create keeps the saved list.
+    [ValidatePattern('^[A-Za-z0-9_-]*$')][string]$IgnoreB64 = '',
+    # project-add / project-prepare: the project this workspace is made from (a git worktree of
+    # it). It inherits that project's tasks and services, with ports of its own.
+    [ValidatePattern('^[A-Za-z0-9._-]*$')][string]$Base = '',
+    # project-remove: also delete the working-side folder when it lies in the mirror root.
+    [switch]$DeleteMirror,
     # ext-start / ext-stop
     [ValidatePattern('^[A-Za-z0-9._-]*$')][string]$Extension = '',
     # svc-*: the service (default dev), or for svc-start the port it listens on; svc-stop -All
@@ -152,8 +170,18 @@ Initialize-Utf8Console
 
 # The config, read once; for project tasks main() has already made the task's project active.
 function Get-RequiredConfig {
-    if (-not $script:Config) { $script:Config = Read-LocalOffloadConfig -Path $ConfigPath }
+    if (-not $script:Config) {
+        $script:Config = Read-LocalOffloadConfig -Path $ConfigPath
+        # Every workspace's services get ports of their own (services.ps1).
+        try { [void](Update-ProjectPorts -Config $script:Config) }
+        catch { Write-Host "警告：无法为服务分配端口：$($_.Exception.Message)" }
+    }
     return $script:Config
+}
+
+function ConvertTo-Base64Url {
+    param([string]$Value)
+    return [System.Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($Value)).TrimEnd('=').Replace('+', '-').Replace('/', '_')
 }
 
 function ConvertFrom-Base64Url {
@@ -188,14 +216,6 @@ function Select-TaskProject {
         throw "项目 $($Config.project) 的工作端目录不存在：$($Config.workingProjectPath)"
     }
     return $true
-}
-
-function Expand-TaskCommand {
-    param([string]$Command, $Config)
-    return $Command.
-        Replace('{{devServerPort}}', [string]$Config.devServerPort).
-        Replace('{{workingProjectPath}}', $Config.workingProjectPath).
-        Replace('{{reasoningProjectPath}}', $Config.reasoningProjectPath)
 }
 
 function Invoke-ChildCommand {
@@ -498,6 +518,10 @@ function Invoke-SyncTask {
     $project = Select-ConfigProject -Config $config -Name $config.project
     switch ($Action) {
         'create' {
+            if ($IgnoreB64) {
+                $project.syncIgnores = @((ConvertFrom-Base64Url $IgnoreB64) -split "`n" | ForEach-Object { $_.Trim().Trim('/') } | Where-Object { $_ } | Sort-Object -Unique)
+                Save-ConfigProjects -Config $config
+            }
             # Replaces an existing session (to change its mode). The Mutagen daemon runs in the
             # desktop session and makes the connection, so this works over SSH too.
             & $mutagen sync list $session *> $null
@@ -668,9 +692,12 @@ function Show-Projects {
     Write-Host "WORKING_DEV_ROOT=$($config.workingDevRoot)"
     Write-Host "REASONING_DEV_ROOT=$($config.reasoningDevRoot)"
     Write-Host "MIRROR_ROOT=$($config.mirrorRoot)"
+    # PROJECT=<name> <reasoning path> <working path> <dev port> <service:port,...> <base or ->
     foreach ($project in $config.projects) {
-        $port = if ($project.devServerPort) { $project.devServerPort } else { $config.globalDevServerPort }
-        Write-Host "PROJECT=$($project.name)`t$($project.reasoningPath)`t$($project.workingPath)`t$port"
+        $ports = Get-ProjectPortTable $config $project
+        $list = ($ports.Keys | ForEach-Object { "${_}:$($ports[$_])" }) -join ','
+        $base = if ($project.base) { $project.base } else { '-' }
+        Write-Host "PROJECT=$($project.name)`t$($project.reasoningPath)`t$($project.workingPath)`t$($ports['dev'])`t$list`t$base"
     }
     return 0
 }
@@ -699,6 +726,9 @@ function Invoke-ProjectLookup {
         PAIRED_WORKING    = if ($paired) { $paired.workingPath } else { '' }
         PAIRED_HAS_GIT    = if ($paired -and (Test-Path -LiteralPath (Join-Path $paired.workingPath '.git'))) { '1' } else { '0' }
         PAIRED_OUTSIDE    = if ($paired -and -not (Test-InMirrorRoot $config $paired.workingPath)) { '1' } else { '0' }
+        PAIRED_BASE       = if ($paired) { $paired.base } else { '' }
+        # The folders its sync leaves out, sorted, one per line, base64url ('' when none).
+        PAIRED_IGNORES    = if ($paired -and @($paired.syncIgnores).Count) { ConvertTo-Base64Url ((@($paired.syncIgnores) | Sort-Object) -join "`n") } else { '' }
         WORKING_DEV_ROOT  = $config.workingDevRoot
         MIRROR_ROOT       = $config.mirrorRoot
         MIRROR            = if ($config.mirrorRoot) { [System.IO.Path]::Combine($config.mirrorRoot, $leaf) } else { '' }
@@ -751,14 +781,21 @@ function Invoke-ProjectAdd {
             return 1
         }
     }
+    if ($Base -and -not (Select-ConfigProject -Config $config -Name $Base)) { Write-Host "没有基础项目 $Base，没有改动。"; return 1 }
     # Its own dev server port, so its services can run next to the other projects'.
     $devPort = Get-FreeDevPort $config
-    $config.projects.Add((New-ProjectEntry $Project $workingPath $reasoningPath $(if ($devPort -ne $config.globalDevServerPort) { $devPort } else { 0 }) $null))
+    $entry = New-ProjectEntry $Project $workingPath $reasoningPath $(if ($devPort -ne $config.globalDevServerPort) { $devPort } else { 0 }) $null
+    $entry.base = $Base
+    $config.projects.Add($entry)
+    # Its other services' ports: the base project's are taken.
+    [void](Update-ProjectPorts -Config $config -NoSave)
     if (-not $config.workingDevRoot) { $config.workingDevRoot = Split-Path -Parent $workingPath }
     if (-not $config.reasoningDevRoot) { $config.reasoningDevRoot = $reasoningPath -replace '/[^/]+$', '' }
     Save-ConfigProjects -Config $config
-    Write-Host "项目已登记：$Project  $reasoningPath <-> $workingPath"
+    Write-Host "项目已登记：$Project  $reasoningPath <-> $workingPath$(if ($Base) { "（基于 $Base）" })"
     Write-Host "DEV_SERVER_PORT=$devPort"
+    $ports = Get-ProjectPortTable $config $entry
+    Write-Host "PORTS=$(($ports.Keys | ForEach-Object { "${_}:$($ports[$_])" }) -join ',')"
     return 0
 }
 
@@ -780,7 +817,28 @@ function Invoke-ProjectRemove {
     }
     [void]$config.projects.Remove($entry)
     Save-ConfigProjects -Config $config
-    Write-Host "项目已删除：$($entry.name)（两端目录都保留）"
+    if (-not $DeleteMirror) {
+        Write-Host "项目已删除：$($entry.name)（两端目录都保留）"
+        return 0
+    }
+    # Only a folder local-offload made (in the mirror root) is deleted. Links inside it
+    # (junctions from pnpm, say) are removed as links: their targets stay.
+    $folder = $entry.workingPath
+    if (-not (Test-InMirrorRoot $config $folder)) {
+        Write-Host "项目已删除：$($entry.name)；$folder 不在镜像根目录之内，保留"
+        Write-Host "MIRROR_KEPT=$folder"
+        return 0
+    }
+    if (Test-Path -LiteralPath $folder) {
+        try { [System.IO.Directory]::Delete($folder, $true) }
+        catch {
+            Write-Host "项目已删除：$($entry.name)；无法删除 ${folder}：$($_.Exception.Message)"
+            Write-Host "MIRROR_KEPT=$folder"
+            return 1
+        }
+    }
+    Write-Host "项目已删除：$($entry.name)，镜像目录 $folder 已删除"
+    Write-Host "MIRROR_DELETED=$folder"
     return 0
 }
 
@@ -899,6 +957,9 @@ function Invoke-ProjectPrepare {
         }
     }
     $pairedHere = Select-ConfigProject -Config $config -ReasoningPath $reasoningPath
+    # A workspace nested in its base project (a git worktree inside the repository) is a project
+    # of its own; the base's sync leaves its folder out (syncIgnores, set by pair.sh).
+    if ($pairedHere -and $Base -and $pairedHere.name -eq $Base -and $pairedHere.reasoningPath -ne $reasoningPath) { $pairedHere = $null }
     if (-not $refused -and $pairedHere) {
         $refused = "推理端目录 $reasoningPath 已属于项目 $($pairedHere.name)（工作端目录 $($pairedHere.workingPath)）"
     }
@@ -1336,7 +1397,11 @@ try {
         'ext-stop' { exit (Invoke-ExtStop) }
         'bridge-restart' { exit (Invoke-BridgeRestart) }
         'bridge-restart-status' { exit (Show-BridgeRestartStatus) }
-        'svc-list' { exit (Show-ServiceList -Config $config) }
+        'svc-list' {
+            # The caller's project only; -All, or a caller in no project: every project's.
+            $only = if (-not $All -and (Select-TaskProject -Config $config -Quiet)) { Select-ConfigProject -Config $config -Name $config.project }
+            exit (Show-ServiceList -Config $config -Only $only)
+        }
         '__list__' {
             [void](Select-TaskProject -Config $config -Quiet)
             exit (Invoke-NamedTask -Name $name -Config $config)

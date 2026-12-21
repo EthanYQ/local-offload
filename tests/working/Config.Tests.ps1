@@ -5,11 +5,7 @@ BeforeAll {
     $script:SavedProfile = $env:USERPROFILE
     $env:USERPROFILE = Join-Path $TestDrive 'profile'
     . (Join-Path $script:WorkingDir 'common.ps1')
-    # Expand-TaskCommand lives in run-task.ps1, which cannot be dot-sourced (it runs main).
-    $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $script:WorkingDir 'run-task.ps1'), [ref]$null, [ref]$null)
-    $expand = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Expand-TaskCommand' }, $true)
-    if (-not $expand) { throw 'Expand-TaskCommand not found in working/run-task.ps1 (renamed or moved?)' }
-    . ([scriptblock]::Create($expand.Extent.Text))
+    . (Join-Path $script:WorkingDir 'services.ps1')  # Expand-TaskCommand
 }
 
 AfterAll {
@@ -101,6 +97,14 @@ Describe 'Expand-TaskCommand' {
         $config = [pscustomobject]@{ devServerPort = 5173; workingProjectPath = 'C:\dev\app'; reasoningProjectPath = '/srv/app' }
         Expand-TaskCommand -Command 'vite --port {{devServerPort}} {{workingProjectPath}}' -Config $config |
             Should -Be 'vite --port 5173 C:\dev\app'
+    }
+
+    It 'fills in {{project}}, {{port:<service>}} and the project''s dev port' {
+        $config = Read-LocalOffloadConfig -Path (New-TestConfig -Projects @(
+                @{ name = 'site'; workingPath = 'C:\w\site'; reasoningPath = '/site'; devServerPort = 6100; services = @{ api = @{ command = 'x'; port = 8800 } } }))
+        Use-ConfigProject -Config $config -Project $config.projects[0]
+        Expand-TaskCommand -Command 'out %TEMP%\{{project}}-public --api {{port:api}} --dev {{devServerPort}} {{port:none}}' -Config $config |
+            Should -Be 'out %TEMP%\site-public --api 8800 --dev 6100 {{port:none}}'
     }
 
     It 'keeps a path with spaces and Chinese characters intact' {

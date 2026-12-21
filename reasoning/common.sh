@@ -75,6 +75,57 @@ value_of() { sed -n "s/^$1=//p" <<<"$2" | tr -d '\r' | tail -n 1; }
 # base64url (no padding) of a string: how run-task.ps1 takes paths and URLs, since
 # cmd.exe on the working side passes these characters through untouched.
 b64url() { printf '%s' "$1" | base64 -w0 | tr '+/' '-_' | tr -d '='; }
+b64url_decode() {
+  local s=${1//-/+}
+  s=${s//_//}
+  case $((${#s} % 4)) in 2) s+='==' ;; 3) s+='=' ;; esac
+  [[ -n "$s" ]] && printf '%s' "$s" | base64 -d 2>/dev/null
+  return 0
+}
+
+# Workspaces: every git worktree is a project of its own (ETH-61).
+# The main worktree of the repository when $1 is the top level of a linked worktree (one made
+# with `git worktree add`); nothing otherwise.
+main_worktree_of() {
+  local dir=$1 top git_dir common
+  top=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null) || return 0
+  [[ "$(cd "$top" && pwd -P)" == "$(cd "$dir" && pwd -P)" ]] || return 0
+  git_dir=$(git -C "$dir" rev-parse --path-format=absolute --git-dir 2>/dev/null) || return 0
+  common=$(git -C "$dir" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || return 0
+  [[ "$git_dir" != "$common" ]] || return 0
+  git -C "$dir" worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p'
+}
+
+# The worktrees of the repository at $1 that lie inside $1 (relative paths, sorted, one per
+# line), except those in folders no project sync carries (.claude, node_modules, dist, .git).
+# The project's sync leaves them out: each is a workspace of its own.
+nested_worktrees() {
+  local dir path rel
+  dir=$(cd "$1" 2>/dev/null && pwd -P) || return 0
+  git -C "$dir" rev-parse --is-inside-work-tree >/dev/null 2>&1 || return 0
+  git -C "$dir" worktree list --porcelain 2>/dev/null | sed -n 's/^worktree //p' | while IFS= read -r path; do
+    path=$( (cd "$path" 2>/dev/null && pwd -P) || printf '%s' "$path")
+    [[ "$path" == "$dir"/* ]] || continue
+    rel=${path#"$dir"/}
+    [[ "/$rel/" =~ /(\.claude|node_modules|dist|\.git)/ ]] && continue
+    printf '%s\n' "$rel"
+  done | LC_ALL=C sort -u
+}
+
+# The project paired with exactly the folder $1, from the paired-projects cache; nothing when
+# the cache does not list it.
+cached_project_of() {
+  local cache line path name
+  cache=$(paired_cache_file)
+  [[ -r "$cache" ]] || return 0
+  while IFS= read -r line; do
+    path=${line%%$'\t'*}
+    [[ "$path" == "$1" ]] || continue
+    name=${line#"$path"}; name=${name#$'\t'}; name=${name%%$'\t'*}
+    printf '%s' "${name:-$(basename "$path")}"
+    return 0
+  done <"$cache"
+}
 
 # The protocol number of this checkout (the file PROTOCOL at the repository root), 0 when
 # missing. The working side reports its own with `run-task.ps1 -Task __version__`.

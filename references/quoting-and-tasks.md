@@ -14,11 +14,11 @@
 | Task | Exit codes and notes |
 | --- | --- |
 | `<config task>` (`typecheck`, `build`, …) | the command's own code. Unknown name: lists every task, exit 1 (`--list` exits 0) |
-| `svc-start [-Service <n>] [-WaitSec <s>]` | 0 listening, already running, still compiling, or port held by another program / 1 process exited (prints its log tail) or unknown service / 3 `SERVICES_FULL=` (`maxServices` reached; `RUNNING=` lists them) / 5 `NO_SERVICE=` (with `-Port`). Another service on the same port is stopped first. |
+| `svc-start [-Service <n>] [-WaitSec <s>]` | 0 listening, already running, still compiling, or port held by another program / 1 process exited (prints its log tail) or unknown service / 3 `SERVICES_FULL=` (`maxServices` reached; `RUNNING=` lists them) / 5 `NO_SERVICE=` (with `-Port`). Another service of this project on the same port is stopped first; another workspace's is never stopped: 1 with `PORT_BUSY=`. |
 | `svc-start -Port <n>` | the service on that port: the caller's project first, then any project |
 | `svc-stop [-Service <n>] [-All]` | 0 stopped or nothing to stop / 1 port held by an unknown process |
 | `svc-logs [-Service <n>] [-Lines <n>]` | 0 |
-| `svc-list` | 0; `SERVICE=<project>/<service>⇥<port>⇥running\|stopped⇥<pid>` lines, `MAX_SERVICES=`, `PORT_CONFLICT=` |
+| `svc-list [-All]` | 0; this workspace's services (`-All`: every project's): `SERVICE=<project>/<service>⇥<port>⇥running\|stopped⇥<pid>` lines, `MAX_SERVICES=`, `RUNNING=` (all projects), `PORT_CONFLICT=` |
 | `dev-start`, `dev-stop`, `dev-logs` | as `svc-*` for the `dev` service |
 | `chrome-start` | 0 ready / 1 timeout or scheduled task missing (`host-repair`) |
 | `chrome-restart` | as `chrome-start`; only the debug Chrome, never the user's |

@@ -21,7 +21,8 @@ Diagnose first: `probe.sh` (read-only, ~5 s) names the failing piece and its fix
 | --- | --- |
 | Page blank, Vite overlay, or `svc-start` says the process exited | `$WORK svc-logs -Lines 200` (`-Service <n>` for another), fix the error, `$WORK svc-stop; $WORK svc-start`. |
 | `svc-start` says the port is busy but the page does not load | `$WORK svc-stop`, then `$WORK svc-start`. |
-| `SERVICES_FULL=` | `$WORK svc-list`, stop one no longer needed (`--project <n> svc-stop -Service <n>`), retry; or raise `maxServices`. |
+| `PORT_BUSY=<port>⇥<project/service>` | Another workspace's service holds that port: never stop it. `$WORK projects` (the ports must differ; the working side reassigns them on the next call), then retry; if it persists, tell the user. |
+| `SERVICES_FULL=` | `$WORK svc-list -All`, stop one of yours no longer needed (`--project <n> svc-stop -Service <n>`), retry; or raise `maxServices`. |
 | `CONTEXT_LOST_WEBGL`, `Context Lost`, black canvas, or MCP calls hang | `$WORK chrome-restart`, then `new_page` again (old `pageId`s are gone). |
 | Renderer is SwiftShader / `software: true` | `$WORK chrome-restart`; if it persists, tell the user they must be logged in at the Windows desktop. |
 | `chrome-start` times out | `$WORK host-repair`, retry; then tell the user (not logged in at the desktop?). |

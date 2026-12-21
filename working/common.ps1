@@ -138,7 +138,13 @@ function Read-LocalOffloadConfig {
         $reasoningPath = [string](Get-ConfigProperty $entry 'reasoningPath' '')
         if (-not $workingPath -or -not $reasoningPath) { continue }
         $name = [string](Get-ConfigProperty $entry 'name' (Split-Path -Leaf $workingPath.TrimEnd('\')))
-        $projects.Add((New-ProjectEntry $name $workingPath $reasoningPath ([int](Get-ConfigProperty $entry 'devServerPort' 0)) (Get-ConfigProperty $entry 'tasks' $null) (Get-ConfigProperty $entry 'services' $null)))
+        $item = New-ProjectEntry $name $workingPath $reasoningPath ([int](Get-ConfigProperty $entry 'devServerPort' 0)) (Get-ConfigProperty $entry 'tasks' $null) (Get-ConfigProperty $entry 'services' $null)
+        # A workspace made from another project (a git worktree): it inherits that project's
+        # tasks and services and gets ports of its own. ports: service name -> port.
+        $item.base = [string](Get-ConfigProperty $entry 'base' '')
+        $item.ports = Get-ConfigProperty $entry 'ports' $null
+        $item.syncIgnores = @(Get-ConfigProperty $entry 'syncIgnores' @() | ForEach-Object { [string]$_ } | Where-Object { $_ })
+        $projects.Add($item)
     }
     if ($projects.Count -eq 0 -and $legacyWorking -and $legacyReasoning) {
         # Single-project config from before the project list: it becomes the first project.
@@ -200,6 +206,9 @@ function New-ProjectEntry {
         devServerPort = $DevServerPort
         tasks         = $Tasks
         services      = $Services
+        base          = ''
+        ports         = $null
+        syncIgnores   = @()
     }
 }
 
@@ -234,6 +243,23 @@ function Select-ConfigProject {
     return $null
 }
 
+# The project $Project was made from (its `base`), or $null.
+function Get-BaseProject {
+    param([Parameter(Mandatory)]$Config, [Parameter(Mandatory)]$Project)
+    if (-not ($Project.PSObject.Properties['base'] -and $Project.base) -or $Project.base -eq $Project.name) { return $null }
+    return ($Config.projects | Where-Object { $_.name -eq $Project.base } | Select-Object -First 1)
+}
+
+# A project's tasks or services: the top-level table, then its base project's, then its own.
+function Get-ProjectTable {
+    param([Parameter(Mandatory)]$Config, [Parameter(Mandatory)]$Project, [ValidateSet('tasks', 'services')][string]$Kind)
+    $global = if ($Kind -eq 'tasks') { $Config.globalTasks } else { $Config.globalServices }
+    $base = Get-BaseProject $Config $Project
+    $fromBase = if ($base -and $base.PSObject.Properties[$Kind]) { $base.$Kind }
+    $own = if ($Project.PSObject.Properties[$Kind]) { $Project.$Kind }
+    return (Merge-TaskTables (Merge-TaskTables $global $fromBase) $own)
+}
+
 # Make $Project the active one: paths, dev server port and task table follow it.
 function Use-ConfigProject {
     param([Parameter(Mandatory)]$Config, [Parameter(Mandatory)]$Project)
@@ -241,7 +267,7 @@ function Use-ConfigProject {
     $Config.workingProjectPath = $Project.workingPath
     $Config.reasoningProjectPath = $Project.reasoningPath
     $Config.devServerPort = if ($Project.devServerPort) { $Project.devServerPort } else { $Config.globalDevServerPort }
-    $Config.tasks = Merge-TaskTables $Config.globalTasks $Project.tasks
+    $Config.tasks = Get-ProjectTable $Config $Project tasks
 }
 
 # Write the project list (and dev roots) back to config.local.json, keeping every other
@@ -254,6 +280,9 @@ function Save-ConfigProjects {
             if ($project.devServerPort) { $entry.devServerPort = $project.devServerPort }
             if ($null -ne $project.tasks) { $entry.tasks = $project.tasks }
             if ($project.PSObject.Properties['services'] -and $null -ne $project.services) { $entry.services = $project.services }
+            if ($project.PSObject.Properties['base'] -and $project.base) { $entry.base = $project.base }
+            if ($project.PSObject.Properties['ports'] -and $project.ports -and @($project.ports.PSObject.Properties).Count) { $entry.ports = $project.ports }
+            if ($project.PSObject.Properties['syncIgnores'] -and @($project.syncIgnores).Count) { $entry.syncIgnores = @($project.syncIgnores) }
             [pscustomobject]$entry
         })
     foreach ($legacy in 'reasoningProjectPath', 'workingProjectPath', 'remoteProjectPath', 'localProjectPath') {
@@ -1124,7 +1153,13 @@ function Ensure-ProjectSync {
             '--ignore=node_modules',
             '--ignore=.git',
             '--ignore=dist',
-            '--ignore=.claude',
+            '--ignore=.claude'
+        )
+        # Workspaces nested in this one (git worktrees inside the folder) sync on their own.
+        if ($Project.PSObject.Properties['syncIgnores']) {
+            foreach ($ignore in @($Project.syncIgnores)) { if ($ignore) { $arguments += "--ignore=/$($ignore.Trim('/'))" } }
+        }
+        $arguments += @(
             $Project.workingPath,
             "$($Config.reasoningHost):$($Project.reasoningPath)"
         )

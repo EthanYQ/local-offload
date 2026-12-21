@@ -24,6 +24,8 @@ printf '%s\n' "$*" >>"$WORK_LOG"
 [[ "${1:-}" == --project ]] && shift 2
 task="$1"
 [[ "$task" == sync-create && " $* " == *" two-way-safe "* ]] && task=sync-create-safe
+# A lookup of the base project's folder ($FAKE_BASE_B64) reads project-lookup-base.*.
+[[ "$task" == project-lookup && -n "${FAKE_BASE_B64:-}" && " $* " == *" -ReasoningPathB64 $FAKE_BASE_B64 "* ]] && task=project-lookup-base
 # A lookup of an explicit folder reads project-lookup-with.* when that exists.
 [[ "$task" == project-lookup && " $* " == *" -WorkingPathB64 "* && -f "$FAKE_DIR/project-lookup-with.out" ]] && task=project-lookup-with
 [[ -f "$FAKE_DIR/$task.out" ]] && cat "$FAKE_DIR/$task.out"
@@ -614,4 +616,140 @@ lookup_mirror() {
   run "$PAIR" --relocate
   [ "$status" -eq 1 ]
   [[ "$output" == *"not paired"* ]]
+}
+
+# ---------------------------------------------------------------- workspaces (git worktrees)
+
+# A git repository at $PROJECT with one commit, and a linked worktree $1 of it.
+make_worktree() {
+  git -C "$PROJECT" init -q
+  git -C "$PROJECT" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+  local branch
+  branch="wt-$(basename "$1")"
+  git -C "$PROJECT" worktree add -q "$1" -b "${branch// /-}"
+}
+
+base_paired() {
+  export FAKE_BASE_B64
+  FAKE_BASE_B64="$(b64url_of "$(cd "$PROJECT" && pwd -P)")"
+  answer project-lookup-base "PAIRED=my-app"$'\r\nPAIRED_REASONING='"$(cd "$PROJECT" && pwd -P)"$'\r\nPAIRED_WORKING=D:\\mirror\\my-app\r\nPAIRED_IGNORES=\r'
+  answer project-lookup $'PAIRED=\r\nNAME_TAKEN=0\r\nCANDIDATE=D:\\dev\\x\r\nEXISTS=0\r'
+  answer project-prepare $'PREPARED=D:\\mirror\\my-app-eth-60\r\nMOVED_TO=\r\nCOPIED=node_modules\r\nCOPY_BYTES=10\r'
+  answer project-add $'DEV_SERVER_PORT=5179\r\nPORTS=dev:5179,api:8788\r'
+}
+
+@test "--init in a worktree of a paired project pairs it as a workspace of its own" {
+  local tree="$BATS_TEST_TMPDIR/dev/eth-60"
+  make_worktree "$tree"
+  base_paired
+  cd "$tree"
+  run "$PAIR" --init
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"a git worktree of project my-app: pairing it as workspace my-app-eth-60"* ]]
+  [[ "$output" == *"registered workspace my-app-eth-60 (a worktree of my-app)"* ]]
+  [[ "$output" == *"dev:5179,api:8788"* ]]
+  grep -q "^project-prepare -WorkingPathB64 $(b64url_of 'D:\mirror\my-app-eth-60') .* -Base my-app -CopyFromB64 $(b64url_of 'D:\mirror\my-app')" "$WORK_LOG"
+  grep -q "^project-add -Project my-app-eth-60 .* -Base my-app$" "$WORK_LOG"
+  grep -q '^--project my-app-eth-60 sync-create -SyncMode two-way-safe$' "$WORK_LOG"
+  # The worktree lies outside the base's folder: the base's sync is not touched.
+  ! grep -q '^--project my-app sync-create' "$WORK_LOG"
+}
+
+@test "a worktree whose folder starts with the base's name keeps it" {
+  local tree="$BATS_TEST_TMPDIR/dev/my-app-eth-60"
+  make_worktree "$tree"
+  base_paired
+  cd "$tree"
+  run "$PAIR" --init
+  [ "$status" -eq 0 ]
+  grep -q '^project-add -Project my-app-eth-60 ' "$WORK_LOG"
+}
+
+@test "--status in an unpaired worktree names the workspace --init would make (exit 11)" {
+  local tree="$BATS_TEST_TMPDIR/dev/eth-60"
+  make_worktree "$tree"
+  base_paired
+  cd "$tree"
+  run "$PAIR" --status
+  [ "$status" -eq 11 ]
+  [[ "$output" == *"a git worktree of project my-app"* ]]
+  [[ "$output" == *"pair.sh --init pairs it as workspace my-app-eth-60"* ]]
+  ! grep -q '^project-prepare' "$WORK_LOG"
+}
+
+@test "a worktree nested in the base's folder is left out of the base's sync first" {
+  make_worktree "$PROJECT/wt/eth 60"
+  base_paired
+  # The working side finds the base project for a folder inside it.
+  answer project-lookup "PAIRED=my-app"$'\r\nPAIRED_REASONING='"$(cd "$PROJECT" && pwd -P)"$'\r\nNAME_TAKEN=0\r'
+  cd "$PROJECT/wt/eth 60"
+  run "$PAIR" --init
+  [ "$status" -eq 0 ]
+  grep -q "^--project my-app sync-create -SyncMode two-way-safe -IgnoreB64 $(b64url_of 'wt/eth 60')$" "$WORK_LOG"
+  grep -q '^project-add -Project my-app-eth-60 ' "$WORK_LOG"
+  ! grep -q '^--project my-app sync-resume' "$WORK_LOG"
+  # The base's sync is made again before the workspace is prepared.
+  [ "$(grep -n 'sync-create -SyncMode two-way-safe -IgnoreB64' "$WORK_LOG" | cut -d: -f1)" -lt "$(grep -n '^project-prepare' "$WORK_LOG" | cut -d: -f1)" ]
+}
+
+@test "worktrees under .claude/ are not added: .claude is never synced" {
+  make_worktree "$PROJECT/.claude/worktrees/x"
+  answer project-lookup $'PAIRED=my-app\r\nPAIRED_IGNORES=\r'
+  cd "$PROJECT"
+  run "$PAIR" --init
+  [ "$status" -eq 0 ]
+  ! grep -q 'IgnoreB64' "$WORK_LOG"
+}
+
+@test "--init in a paired project with a new nested worktree makes its sync again without it" {
+  make_worktree "$PROJECT/trees/one"
+  answer project-lookup $'PAIRED=my-app\r\nPAIRED_IGNORES=\r'
+  cd "$PROJECT"
+  run "$PAIR" --init
+  [ "$status" -eq 0 ]
+  grep -q "^--project my-app sync-create -SyncMode two-way-safe -IgnoreB64 $(b64url_of 'trees/one')$" "$WORK_LOG"
+  : >"$WORK_LOG"
+  # Already left out: nothing to do.
+  answer project-lookup "PAIRED=my-app"$'\r\nPAIRED_IGNORES='"$(b64url_of 'trees/one')"$'\r'
+  run "$PAIR" --init
+  [ "$status" -eq 0 ]
+  ! grep -q 'sync-create' "$WORK_LOG"
+}
+
+@test "--unpair removes the pairing; --delete-mirror deletes the working-side folder" {
+  answer project-lookup $'PAIRED=my-app\r'
+  answer project-remove $'MIRROR_DELETED=D:\\mirror\\my-app\r'
+  cd "$PROJECT"
+  run "$PAIR" --unpair --delete-mirror
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'deleted D:\mirror\my-app'* ]]
+  grep -q '^project-remove -Project my-app -DeleteMirror$' "$WORK_LOG"
+  : >"$WORK_LOG"
+  answer project-remove $'done\r'
+  run "$PAIR" --unpair
+  [ "$status" -eq 0 ]
+  grep -q '^project-remove -Project my-app$' "$WORK_LOG"
+  run "$PAIR" --status --delete-mirror
+  [ "$status" -ne 0 ]
+}
+
+@test "--prune unpairs worktree workspaces whose folder is gone and leaves other projects" {
+  answer projects "PROJECT=gone-wt"$'\t'"$BATS_TEST_TMPDIR/nope/wt"$'\tD:\\mirror\\gone-wt\t5180\tdev:5180\tmy-app\r\n'"PROJECT=gone-main"$'\t'"$BATS_TEST_TMPDIR/nope/main"$'\tD:\\mirror\\gone-main\t5181\tdev:5181\t-\r\n'"PROJECT=my-app"$'\t'"$PROJECT"$'\tD:\\mirror\\my-app\t5174\tdev:5174\t-\r'
+  answer project-remove $'MIRROR_DELETED=D:\\mirror\\gone-wt\r'
+  cd "$BATS_TEST_TMPDIR"
+  run "$PAIR" --prune
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'unpaired workspace gone-wt; deleted D:\mirror\gone-wt'* ]]
+  [[ "$output" == *"project gone-main"*"not a worktree workspace"* ]]
+  [ "$(grep -c '^project-remove' "$WORK_LOG")" -eq 1 ]
+  grep -q '^project-remove -Project gone-wt -DeleteMirror$' "$WORK_LOG"
+}
+
+@test "--init warns about worktree workspaces whose folder is gone" {
+  answer project-lookup $'PAIRED=my-app\r'
+  answer projects "PROJECT=my-app"$'\t'"$PROJECT"$'\tD:\\mirror\\my-app\t5174\tdev:5174\t-\r\n'"PROJECT=old-wt"$'\t'"$BATS_TEST_TMPDIR/nope"$'\tD:\\mirror\\old-wt\t5180\tdev:5180\tmy-app\r'
+  cd "$PROJECT"
+  run "$PAIR" --init
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"worktree workspaces whose folder is gone: old-wt"*"pair.sh --prune"* ]]
 }

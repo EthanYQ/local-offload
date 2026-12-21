@@ -67,7 +67,7 @@ start_service() {
   [[ -x $work ]] || return 0
   mkdir -p "$dir" && : >"$svc_marker"
   [[ -n $cwd && -d $cwd ]] || cwd=.
-  (cd "$cwd" && timeout "$left" "$work" svc-start -Port "$port" -WaitSec $((left - 10 < 30 ? left - 10 : 30))) </dev/null >&2 || true
+  (cd "$cwd" && LOCAL_OFFLOAD_NO_AUTOPAIR=1 timeout "$left" "$work" svc-start -Port "$port" -WaitSec $((left - 10 < 30 ? left - 10 : 30))) </dev/null >&2 || true
 }
 
 main

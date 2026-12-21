@@ -23,8 +23,9 @@ Bridge health is never stored: probe it (`reasoning/probe.sh`, read-only, ~5 s).
 1. **No heavy work here** (vite, tsc, builds, test runners, browsers: 2 GB host). Run them with `$WORK`; the `guard-bash` hook refuses them here. Editing, `git`, `grep`, `jq` and small scripts are fine. `node_modules` is not synced: `$WORK --cmd 'npm install'`.
 2. **All compute goes through `$WORK`**: a named task when one exists, else `--cmd` (PowerShell). Never hand-write `ssh working-side …`. A command with `'` or several lines goes on stdin: `$WORK --cmd - <<'PS'` … `PS`.
 3. **Pages only through the `chrome-devtools` MCP** (the working side's GPU Chrome). Never install or launch a browser here. The `guard-chrome` hook starts Chrome before the first browser call. Never pass `bringToFront`; `new_page` is fine (it does not take the user's window). If an MCP call still cannot connect (`ECONNREFUSED`, `fetch failed`), run `~/.claude/skills/local-offload/reasoning/chrome-ready.sh` and retry.
-4. **A dev server is `http://127.0.0.1:<port>` on the working side** (port: last column of `$WORK projects`, default 5173). Open it in the MCP browser, never `curl` it here. `new_page` / `navigate_page` to that URL starts the service; `reload` does not: on `net::ERR_CONNECTION_REFUSED` run `$WORK svc-start`, then retry. Service ports are not forwarded here: call an API with `$WORK --cmd 'Invoke-RestMethod http://127.0.0.1:<port>/…'`.
-5. **The network proxy is private.** The state (direct / set / invalid) is always fine: `reasoning/proxy.sh status`, `$WORK --cmd 'pwsh -NoProfile -File "$HOME\.claude\skills\local-offload\working\proxy.ps1" status' -NoFlush`. Read or show the details (`proxy.url`, proxy variables, git/npm proxy settings) only when the user explicitly asks; then start the Bash command with `LOCAL_OFFLOAD_ALLOW_PROXY_READ=1`. Never write proxy or other network details (hosts, IPs, ports) into trackers, notes, commits or docs. Only the user sets a proxy: ask them to run `reasoning/proxy.sh set` or `working\proxy.ps1 set`.
+4. **A dev server is `http://127.0.0.1:<port>` on the working side** (this workspace's ports: `$WORK svc-list`). Open it in the MCP browser, never `curl` it here. `new_page` / `navigate_page` to that URL starts the service; `reload` does not: on `net::ERR_CONNECTION_REFUSED` run `$WORK svc-start`, then retry. Service ports are not forwarded here: call an API with `$WORK --cmd 'Invoke-RestMethod http://127.0.0.1:<port>/…'`.
+5. **Browser tabs: only your workspace's.** Other sessions share the debug Chrome. Touch (navigate, reload, emulate, close) only tabs on your own workspace's ports; open a new tab rather than reuse another's.
+6. **The network proxy is private.** The state (direct / set / invalid) is always fine: `reasoning/proxy.sh status`, `$WORK --cmd 'pwsh -NoProfile -File "$HOME\.claude\skills\local-offload\working\proxy.ps1" status' -NoFlush`. Read or show the details (`proxy.url`, proxy variables, git/npm proxy settings) only when the user explicitly asks; then start the Bash command with `LOCAL_OFFLOAD_ALLOW_PROXY_READ=1`. Never write proxy or other network details (hosts, IPs, ports) into trackers, notes, commits or docs. Only the user sets a proxy: ask them to run `reasoning/proxy.sh set` or `working\proxy.ps1 set`.
 
 ## Tasks
 
@@ -33,10 +34,10 @@ WORK=~/.claude/skills/local-offload/reasoning/work-task.sh   # returns the task'
 $WORK --cmd 'npm run lint -- --fix'      # ad hoc PowerShell in the project root
 $WORK typecheck / build                  # config tasks; --list shows every task
 $WORK svc-start [-Service api]           # start a service (default dev = Vite); returns once its port listens
-$WORK svc-stop [-Service api] [-All] · svc-logs [-Lines 200] · svc-list
+$WORK svc-stop [-Service api] [-All] · svc-logs [-Lines 200] · svc-list [-All]   # this workspace's services and ports
 $WORK chrome-start · chrome-restart · chrome-gpu   # chrome-gpu: 0 hardware, 2 SwiftShader
 $WORK sync-flush · sync-status · sync-resume       # Mutagen for this project
-$WORK projects                           # paired projects, dev ports
+$WORK projects                           # paired projects, ports, base project
 $WORK --project <name> <task>            # another project than the current folder's
 $WORK --timeout <s> <task>               # stop after s seconds (exit 124)
 ```
@@ -68,6 +69,8 @@ Each project here is paired with a working-side folder and has its own sync. The
 | 13 | Files differ on both sides: [references/projects.md](references/projects.md#first-sync-conflicts-exit-13). |
 | 14 | The copy is over 1 GB: tell the user the size, ask: `pair.sh --copy --large-ok`, or another way ([references/projects.md](references/projects.md)). |
 | 2, 1 | Refused / error: show the message. |
+
+**Each workspace is a project**: the main checkout and every git worktree have their own mirror, sync, services and ports. In a worktree, `pair.sh --init` (or the first `$WORK` call) pairs it from its base project without asking; tell the user the name and ports it prints. After `git worktree remove`: `pair.sh --prune`. Details: [references/projects.md](references/projects.md#workspaces-one-pairing-and-one-set-of-ports-each).
 
 A successful `--copy` / `--clone` leaves the sync running; no second `--init` is needed. If `pair.sh` warns that the folder is outside the mirror root, run `pair.sh --relocate` and tell the user where the folder went. When `pair.sh` prints "moved the folder's old contents to <folder>", tell the user that path. Then run the `npm install` it suggests.
 

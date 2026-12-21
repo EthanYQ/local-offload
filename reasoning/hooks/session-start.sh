@@ -13,7 +13,7 @@
 # shows from the session after the fetch. LOCAL_OFFLOAD_UPDATE_CHECK=0 turns both off.
 
 main() {
-  local cwd root cache line path name paired="" cdp msg update
+  local cwd root cache line path name paired="" best="" top cdp msg update
   command -v jq >/dev/null || return 0
   cwd=$(jq -r '.cwd // empty' 2>/dev/null) || return 0
   [[ -n $cwd ]] || return 0
@@ -37,20 +37,24 @@ main() {
   fi
   tcp_listening "$CDP_PORT" && cdp=up || cdp=down
 
+  # The project whose folder holds cwd, the deepest one (a worktree nested in a project is a
+  # project of its own).
   cache=$(paired_cache_file)
   if [[ -r $cache ]]; then
     while IFS= read -r line; do
       path=${line%%$'\t'*}
       [[ -n $path ]] || continue
-      if [[ $cwd == "$path" || $cwd == "$path"/* ]]; then
+      if [[ $cwd == "$path" || $cwd == "$path"/* ]] && ((${#path} > ${#best})); then
         name=${line#"$path"}; name=${name#$'\t'}; name=${name%%$'\t'*}
         paired=${name:-$(basename "$path")}
-        break
+        best=$path
       fi
     done <"$cache"
   fi
-
-  if [[ -n $paired ]]; then
+  top=$(git -C "$cwd" rev-parse --show-toplevel 2>/dev/null) || top=""
+  if [[ -n $top && $top != "$best" && -n $(main_worktree_of "$top") ]]; then
+    msg="local-offload: tunnel up, CDP $cdp; this folder is a git worktree without a pairing of its own — run pair.sh --init (pairs it as a workspace: own mirror, own ports) before the first \$WORK call."
+  elif [[ -n $paired ]]; then
     msg="local-offload: tunnel up, CDP $cdp; this folder is paired (project $paired) — run pair.sh --init (starts its sync) before the first \$WORK call."
   else
     msg="local-offload: tunnel up, CDP $cdp; this folder is not known to be paired — run pair.sh --init before the first \$WORK call."

@@ -254,9 +254,21 @@ Describe 'services' {
             $result.Kv['NO_SERVICE'] | Should -Be '1'
         }
 
-        It 'svc-start -Port with an ambiguous port outside any project exits 5' {
-            $result = Invoke-RunTask -Task svc-start -Port 5173 -ConfigPath $script:RunConfig -ReasoningPathB64 (ConvertTo-Base64Url '/elsewhere')
-            $result.ExitCode | Should -Be 5
+        It 'svc-list in a project lists only that project''s services' {
+            $result = Invoke-RunTask -Task svc-list -ConfigPath $script:RunConfig -ReasoningPathB64 (ConvertTo-Base64Url '/srv/a')
+            $result.ExitCode | Should -Be 0
+            $result.Output | Should -Match 'SERVICE=a/dev'
+            $result.Output | Should -Not -Match 'SERVICE=b/'
+            (Invoke-RunTask -Task svc-list -All -ConfigPath $script:RunConfig -ReasoningPathB64 (ConvertTo-Base64Url '/srv/a')).Output | Should -Match 'SERVICE=b/api'
+        }
+
+        It 'gives the second project''s dev service a port of its own' {
+            $result = Invoke-RunTask -Task projects -ConfigPath $script:RunConfig
+            $lines = $result.Output -split "`n" | Where-Object { $_ -like 'PROJECT=*' }
+            ($lines[0] -split "`t")[3] | Should -Be '5173'
+            ($lines[1] -split "`t")[3] | Should -Not -Be '5173'
+            ($lines[1] -split "`t")[4] | Should -Match '^dev:\d+,api:8082$'
+            ($lines[1] -split "`t")[5] | Should -Be '-'
         }
 
         It 'svc-start with an unknown service exits 1 and names the defined ones' {

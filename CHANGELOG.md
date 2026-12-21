@@ -7,6 +7,18 @@ side** is the host where the agent runs (Linux).
 Entries from v1.0.0 on are headed by the release tag: `## vX.Y.Z — <date>`. A protocol change
 (`PROTOCOL`) raises the minor version while at 1.x and is named in its entry.
 
+## v1.9.0 — 2026-12-21
+
+### Changed
+
+- Worktrees live next to the repository, `<parent>/<repo>-<name>`, never inside it. Claude Code's `EnterWorktree`, `claude --worktree` and isolated subagents create them there (new WorktreeCreate hook; branch `worktree-<name>`, from `origin/HEAD` when there is one), not in `.claude/worktrees/`. The WorktreeRemove hook runs `git worktree remove` (a worktree with changes stays) and then `pair.sh --prune`.
+- The `guard-bash` hook refuses `git worktree add` and `git worktree move` into a repository, even with `LOCAL_OFFLOAD_ALLOW_HEAVY=1`.
+- `pair.sh` refuses (exit 2) to pair a worktree inside its repository and prints the `git worktree move` command; `--unpair` still works there. The SessionStart line says the same.
+
+### Upgrade
+
+- Update the reasoning side (`self-update.sh` runs `setup-claude.sh`, which registers the two new hooks), then restart Claude Code.
+
 ## v1.8.0 — 2026-12-21
 
 Protocol 8.

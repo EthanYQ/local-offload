@@ -92,7 +92,9 @@ write_hooks_settings() {
   for s in "$@"; do args+=("\"\$HOME/.claude/skills/local-offload/reasoning/hooks/$s\" #local-offload"); done
   jq -n '$ARGS.positional as $c | {hooks: {
       PreToolUse: [$c[] | select(test("guard-")) | {matcher: (if test("guard-bash") then "Bash" else "^mcp__chrome-devtools__.*$" end), hooks: [{type: "command", command: .}]}],
-      SessionStart: [$c[] | select(test("session-start")) | {hooks: [{type: "command", command: .}]}]
+      SessionStart: [$c[] | select(test("session-start")) | {hooks: [{type: "command", command: .}]}],
+      WorktreeCreate: [$c[] | select(test("worktree-create")) | {hooks: [{type: "command", command: .}]}],
+      WorktreeRemove: [$c[] | select(test("worktree-remove")) | {hooks: [{type: "command", command: .}]}]
     }}' --args "${args[@]}" >"$HOME/.claude/settings.json"
 }
 
@@ -111,9 +113,9 @@ write_hooks_settings() {
   [[ "$(hooks_line)" != *"guard-bash"* ]]
 }
 
-@test "all four hooks installed: [ OK ] hooks" {
+@test "all six hooks installed: [ OK ] hooks" {
   export FAKE_VERSION_OUT=$'PROTOCOL='"$LOCAL_PROTOCOL"
-  write_hooks_settings guard-bash.sh guard-chrome.sh guard-private.sh session-start.sh
+  write_hooks_settings guard-bash.sh guard-chrome.sh guard-private.sh session-start.sh worktree-create.sh worktree-remove.sh
   run "$PROBE"
   [[ "$output" == *"[ OK ] hooks"* ]]
 }

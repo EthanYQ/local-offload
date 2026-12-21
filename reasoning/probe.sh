@@ -210,7 +210,7 @@ fi
 # ------------------------------------------------------------------ hooks
 # The entries setup-claude.sh writes: marked " #local-offload", pointing at the installed skill.
 missing_hooks=()
-for entry in PreToolUse:guard-bash.sh PreToolUse:guard-chrome.sh PreToolUse:guard-private.sh SessionStart:session-start.sh; do
+for entry in PreToolUse:guard-bash.sh PreToolUse:guard-chrome.sh PreToolUse:guard-private.sh SessionStart:session-start.sh WorktreeCreate:worktree-create.sh WorktreeRemove:worktree-remove.sh; do
   if ! jq -e --arg e "${entry%%:*}" --arg s "/.claude/skills/local-offload/reasoning/hooks/${entry#*:}" \
       'any(.hooks[$e][]?.hooks[]?.command // ""; contains($s) and endswith(" #local-offload"))' \
       "$HOME/.claude/settings.json" >/dev/null 2>&1; then
@@ -218,7 +218,7 @@ for entry in PreToolUse:guard-bash.sh PreToolUse:guard-chrome.sh PreToolUse:guar
   fi
 done
 if ((${#missing_hooks[@]} == 0)); then
-  add hooks ok "guard-bash, guard-chrome, guard-private, session-start in ~/.claude/settings.json"
+  add hooks ok "guard-bash, guard-chrome, guard-private, session-start, worktree-create, worktree-remove in ~/.claude/settings.json"
 else
   add hooks warn "not installed: ${missing_hooks[*]%.sh}" "reasoning/setup-claude.sh, then restart Claude Code"
 fi

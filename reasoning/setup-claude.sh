@@ -4,7 +4,9 @@
 #    CDP port (no browser is ever downloaded onto this host);
 # 2. the local-offload hooks in ~/.claude/settings.json: PreToolUse Bash -> guard-bash.sh,
 #    PreToolUse chrome-devtools MCP -> guard-chrome.sh, PreToolUse Bash|Read|Grep|Edit|Write
-#    -> guard-private.sh (the proxy details stay private), SessionStart -> session-start.sh;
+#    -> guard-private.sh (the proxy details stay private), SessionStart -> session-start.sh,
+#    WorktreeCreate / WorktreeRemove -> worktree-create.sh / worktree-remove.sh (worktrees
+#    next to the repository);
 # 3. a `claude` shell wrapper sourced from ~/.bashrc (reasoning/shell/claude-relaunch.bash),
 #    so Claude Code can restart itself in place (reasoning/relaunch-claude.sh).
 #
@@ -217,18 +219,21 @@ fi
 # ------------------------------------------------------------------ register hooks
 current="$(read_settings)"
 desired="$(jq --arg bash "$(hook_cmd guard-bash.sh)" --arg chrome "$(hook_cmd guard-chrome.sh)" \
-  --arg start "$(hook_cmd session-start.sh)" --arg private "$(hook_cmd guard-private.sh)" "$STRIP_OURS"'
+  --arg start "$(hook_cmd session-start.sh)" --arg private "$(hook_cmd guard-private.sh)" \
+  --arg wtcreate "$(hook_cmd worktree-create.sh)" --arg wtremove "$(hook_cmd worktree-remove.sh)" "$STRIP_OURS"'
   | .hooks.PreToolUse += [
       {matcher: "Bash", hooks: [{type: "command", command: $bash, timeout: 10}]},
       {matcher: "^mcp__chrome-devtools__.*$", hooks: [{type: "command", command: $chrome, timeout: 60}]},
       {matcher: "Bash|Read|Grep|Edit|Write", hooks: [{type: "command", command: $private, timeout: 10}]}
     ]
   | .hooks.SessionStart += [{hooks: [{type: "command", command: $start, timeout: 5}]}]
+  | .hooks.WorktreeCreate += [{hooks: [{type: "command", command: $wtcreate, timeout: 60}]}]
+  | .hooks.WorktreeRemove += [{hooks: [{type: "command", command: $wtremove, timeout: 60}]}]
   ' <<<"$current")"
 
 if write_settings "$current" "$desired"; then
   changed=1
-  ok "Registered the local-offload hooks in $SETTINGS (guard-bash, guard-chrome, guard-private, session-start)."
+  ok "Registered the local-offload hooks in $SETTINGS (guard-bash, guard-chrome, guard-private, session-start, worktree-create, worktree-remove)."
 else
   ok "local-offload hooks already registered in $SETTINGS."
 fi

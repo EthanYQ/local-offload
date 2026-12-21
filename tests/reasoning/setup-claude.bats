@@ -28,7 +28,7 @@ hook_entries() {
     '[.hooks[$e][]? | . as $g | .hooks[] | select(.command | contains($s)) | {matcher: $g.matcher, command, timeout, type}]' "$SETTINGS"
 }
 
-@test "the first run registers the four hooks with the marker and the installed path" {
+@test "the first run registers the six hooks with the marker and the installed path" {
   run "$SETUP"
   [ "$status" -eq 0 ]
   [ "$(hook_entries PreToolUse guard-bash.sh)" = \
@@ -39,7 +39,11 @@ hook_entries() {
     "$(jq -cn --arg c "\"$HOOKS/guard-private.sh\" #local-offload" '[{matcher:"Bash|Read|Grep|Edit|Write",command:$c,timeout:10,type:"command"}]')" ]
   [ "$(hook_entries SessionStart session-start.sh)" = \
     "$(jq -cn --arg c "\"$HOOKS/session-start.sh\" #local-offload" '[{matcher:null,command:$c,timeout:5,type:"command"}]')" ]
-  [ "$(jq '[.. | .command? // empty | select(endswith(" #local-offload"))] | length' "$SETTINGS")" -eq 4 ]
+  [ "$(hook_entries WorktreeCreate worktree-create.sh)" = \
+    "$(jq -cn --arg c "\"$HOOKS/worktree-create.sh\" #local-offload" '[{matcher:null,command:$c,timeout:60,type:"command"}]')" ]
+  [ "$(hook_entries WorktreeRemove worktree-remove.sh)" = \
+    "$(jq -cn --arg c "\"$HOOKS/worktree-remove.sh\" #local-offload" '[{matcher:null,command:$c,timeout:60,type:"command"}]')" ]
+  [ "$(jq '[.. | .command? // empty | select(endswith(" #local-offload"))] | length' "$SETTINGS")" -eq 6 ]
 }
 
 @test "a second run leaves settings.json byte-identical and makes no backup" {

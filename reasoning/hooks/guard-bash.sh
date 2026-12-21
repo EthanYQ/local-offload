@@ -13,6 +13,11 @@
 # checked after stripping VAR=value prefixes and wrappers (sudo, env, time, nice, nohup,
 # exec, command, timeout N). Commands that start with $WORK or work-task.sh are allowed.
 # Escape hatch: a command that starts with "LOCAL_OFFLOAD_ALLOW_HEAVY=1 " is always allowed.
+#
+# Also denies `git worktree add <path>` and `git worktree move <worktree> <path>` when <path>
+# lies inside the repository (its main worktree or the current one): worktrees live next to
+# the repository, <parent>/<repo>-<name>. The path is read from the original text (quotes
+# kept) and resolved against `git -C <dir>` or the hook's cwd.
 # Not inspected: text inside quotes (bash -c '...', eval '...'), heredoc bodies, xargs.
 
 HEAVY_CMDS=" vite tsc vue-tsc webpack webpack-cli rollup esbuild vitest jest playwright next nuxt astro chromium chromium-browser google-chrome google-chrome-stable "
@@ -382,6 +387,89 @@ runner_heavy() {
 
 # ---------------------------------------------------------------------------------------
 
+# Words of a simple command, quotes removed (no expansion): into WORDS.
+split_words() {
+  local text=$1 i=0 n=${#1} c q="" word="" have=0
+  WORDS=()
+  while ((i < n)); do
+    c=${text:i:1}
+    if [[ -n $q ]]; then
+      if [[ $c == "$q" ]]; then q=""; else word+=$c; fi
+    elif [[ $c == "'" || $c == '"' ]]; then q=$c; have=1
+    elif [[ $c == "\\" ]]; then ((i++)); word+=${text:i:1}; have=1
+    elif [[ $c == [[:space:]] ]]; then ((have)) && WORDS+=("$word"); word="" have=0
+    else word+=$c; have=1; fi
+    ((i++))
+  done
+  ((have)) && WORDS+=("$word")
+  return 0
+}
+
+# Whether segment $1 (original text) puts a worktree inside a repository; sets WT_REPO and
+# WT_PATH. $2: the hook's cwd.
+worktree_inside() {
+  local cwd=$2 dir k wd sub="" n=0 path="" top main
+  split_words "$1"
+  # Leading VAR=value words and wrappers are not expected here; git must come first.
+  k=0
+  while ((k < ${#WORDS[@]})) && [[ ${WORDS[k]} == [A-Za-z_]*=* ]]; do ((k++)); done
+  [[ ${WORDS[k]:-} == git ]] || return 1
+  ((k++))
+  dir=$cwd
+  while ((k < ${#WORDS[@]})); do
+    wd=${WORDS[k]}
+    case $wd in
+      -C) ((k++)); wd=${WORDS[k]:-.}; wd=${wd/#\~/$HOME}; [[ $wd == /* ]] && dir=$wd || dir=$dir/$wd ;;
+      -c) ((k++)) ;;
+      -*) ;;
+      worktree) break ;;
+      *) return 1 ;;
+    esac
+    ((k++))
+  done
+  [[ ${WORDS[k]:-} == worktree ]] || return 1
+  sub=${WORDS[k+1]:-}
+  [[ $sub == add || $sub == move ]] || return 1
+  k=$((k + 2))
+  while ((k < ${#WORDS[@]})); do
+    wd=${WORDS[k]}
+    case $wd in
+      -b|-B|--reason) ((k++)) ;;
+      --) ;;
+      -*) ;;
+      *)
+        ((n++))
+        if [[ $sub == add && $n == 1 ]] || [[ $sub == move && $n == 2 ]]; then path=$wd; break; fi ;;
+    esac
+    ((k++))
+  done
+  [[ -n $path ]] || return 1
+  path=${path/#\~/$HOME}
+  [[ $path == /* ]] || path=$dir/$path
+  path=$(realpath -m -- "$path" 2>/dev/null) || return 1
+  top=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null) || return 1
+  main=$(git -C "$dir" worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p')
+  for wd in "$top" "$main"; do
+    [[ -n $wd ]] || continue
+    wd=$(realpath -m -- "$wd")
+    if [[ $path == "$wd" || $path == "$wd"/* ]]; then
+      WT_REPO=$wd WT_PATH=$path
+      return 0
+    fi
+  done
+  return 1
+}
+
+deny_worktree() {
+  local repo=$WT_REPO name
+  name=${WT_PATH##*/}
+  # The main worktree names the repository.
+  repo=$(git -C "$repo" worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p') || repo=$WT_REPO
+  repo=${repo:-$WT_REPO}
+  jq -cn --arg r "local-offload: worktrees live next to the repository, never inside it ($WT_PATH is inside $repo). Use $(dirname "$repo")/$(basename "$repo")-$name instead." \
+    '{hookSpecificOutput:{hookEventName:"PreToolUse",permissionDecision:"deny",permissionDecisionReason:$r}}'
+}
+
 deny() {
   local seg=$1 quoted reason
   quoted=${seg//\'/\'\\\'\'}
@@ -391,12 +479,34 @@ deny() {
 }
 
 main() {
-  local cmd k seg
+  local input cmd cwd k seg
   command -v jq >/dev/null || return 0
-  cmd=$(jq -r 'if (.tool_input.command | type) == "string" then .tool_input.command else empty end') || return 0
+  input=$(cat)
+  cmd=$(jq -r 'if (.tool_input.command | type) == "string" then .tool_input.command else empty end' <<<"$input") || return 0
+  cwd=$(jq -r '.cwd // empty' <<<"$input") || cwd=""
+  [[ -n $cwd && -d $cwd ]] || cwd=$PWD
   cmd=${cmd#"${cmd%%[![:space:]]*}"}
-  [[ -z $cmd || $cmd == "LOCAL_OFFLOAD_ALLOW_HEAVY=1 "* ]] && return 0
+  [[ -z $cmd ]] && return 0
   scan "$cmd"
+  # Worktrees inside a repository: refused even with the heavy-work escape hatch.
+  for ((k = 0; k < ${#SEG_TEXT[@]}; k++)); do
+    seg=${cmd:SEG_FROM[k]:SEG_TO[k]-SEG_FROM[k]}
+    # Follow `cd <dir>` in the same command line.
+    if [[ ${SEG_TEXT[k]} =~ ^[[:space:]]*(cd|pushd)([[:space:]]|$) ]]; then
+      split_words "$seg"
+      local to=${WORDS[1]:-$HOME}
+      to=${to/#\~/$HOME}
+      [[ $to == /* ]] || to=$cwd/$to
+      cwd=$(realpath -m -- "$to" 2>/dev/null) || true
+      continue
+    fi
+    [[ ${SEG_TEXT[k]} == *worktree* ]] || continue
+    if worktree_inside "$seg" "$cwd"; then
+      deny_worktree
+      return 0
+    fi
+  done
+  [[ $cmd == "LOCAL_OFFLOAD_ALLOW_HEAVY=1 "* ]] && return 0
   for ((k = 0; k < ${#SEG_TEXT[@]}; k++)); do
     if is_heavy "${SEG_TEXT[k]}"; then
       seg=${cmd:SEG_FROM[k]:SEG_TO[k]-SEG_FROM[k]}

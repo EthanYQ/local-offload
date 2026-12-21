@@ -277,3 +277,39 @@ echo '$long' && npm run build"
   ((BEST_MS < limit)) || { echo "took $BEST_MS ms (limit $limit)"; return 1; }
   [ "$(jq -r '.hookSpecificOutput.permissionDecision' <<<"$OUT")" = deny ] || { echo "not denied"; return 1; }
 }
+
+# ---------------------------------------------------------------- worktrees next to the repository
+
+# guard_in <dir> <command>: the guard with cwd <dir>.
+guard_in() {
+  jq -n --arg c "$2" --arg d "$1" '{tool_name:"Bash",tool_input:{command:$c},session_id:"t",cwd:$d}' | "$GUARD"
+}
+
+wt_repo() {
+  REPO="$BATS_TEST_TMPDIR/dev/app"
+  mkdir -p "$REPO"
+  git -C "$REPO" init -q
+  git -C "$REPO" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+}
+
+wt_decision() { if [[ -z $output ]]; then echo allow; else jq -r '.hookSpecificOutput.permissionDecision // "allow"' <<<"$output"; fi; }
+
+@test "git worktree add inside the repository is denied, with the path next to it" {
+  wt_repo
+  for c in 'git worktree add .claude/worktrees/x' 'git worktree add -b x "sub dir/x"' "git -C '$REPO' worktree add '$REPO/in'" \
+    'LOCAL_OFFLOAD_ALLOW_HEAVY=1 git worktree add inner' 'git worktree move ../app-x inner' "cd '$REPO' && git worktree add wt"; do
+    run guard_in "$REPO" "$c"
+    [ "$(wt_decision)" = deny ] || { echo "not denied: $c"; return 1; }
+  done
+  run guard_in "$REPO" 'git worktree add .claude/worktrees/x'
+  [[ "$(jq -r '.hookSpecificOutput.permissionDecisionReason' <<<"$output")" == *"worktrees live next to the repository"*"Use $BATS_TEST_TMPDIR/dev/app-x instead."* ]]
+}
+
+@test "git worktree add next to the repository, and other commands, are allowed" {
+  wt_repo
+  for c in 'git worktree add ../app-x -b x' "git worktree add '$BATS_TEST_TMPDIR/dev/app-y'" 'git worktree list' 'echo git worktree add inner' \
+    'git worktree remove .claude/worktrees/x' "cd '$BATS_TEST_TMPDIR' && git -C dev/app worktree add ../app-z" 'git commit -m "git worktree add inner"'; do
+    run guard_in "$REPO" "$c"
+    [ "$(wt_decision)" = allow ] || { echo "denied: $c -> $output"; return 1; }
+  done
+}

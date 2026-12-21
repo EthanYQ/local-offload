@@ -33,7 +33,8 @@
 #                                 is gone on this side, and delete its working-side folder
 #   --name <name>                 project name (default: the folder name)
 #
-# Workspaces: a git worktree is a project of its own. In a linked worktree whose main
+# Workspaces: a git worktree is a project of its own. Worktrees live next to the repository:
+# one inside the repository (.claude/worktrees/... included) is refused (exit 2). In a linked worktree whose main
 # worktree is paired, --init pairs it without asking: name <base>-<folder> (or the folder name
 # when it starts with the base's name), folder <mirror root>\<name>, node_modules and dist
 # copied from the base's working-side folder, tasks and services inherited from the base with
@@ -397,6 +398,14 @@ base_lookup() {
 # ---------------------------------------------------------------- main
 [[ "$MODE" != prune ]] || prune
 MAIN_WT="$(main_worktree_of "$DIR")"
+# Worktrees live next to the repository, never inside it (the user's rule): one inside is not
+# paired. Unpairing one paired before the rule still works.
+if [[ -n "$MAIN_WT" && "$DIR" == "$MAIN_WT"/* && "$MODE" != unpair ]]; then
+  err "refused: this worktree lies inside its repository $MAIN_WT. Worktrees live next to the repository."
+  info "  move it: git -C '$MAIN_WT' worktree move '$DIR' '$(dirname "$MAIN_WT")/$(basename "$MAIN_WT")-$(basename "$DIR")'"
+  info "  then run pair.sh --init in the new folder"
+  exit 2
+fi
 [[ -z "$MAIN_WT" || "$MAIN_WT" == "$DIR" ]] || base_lookup "$MAIN_WT"
 [[ "$NAME" =~ ^[A-Za-z0-9._-]+$ ]] || die "The project name '$NAME' has characters the bridge does not accept; pass --name."
 lookup ""

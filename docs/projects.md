@@ -28,7 +28,7 @@
 - 每个项目的 `devServerPort`、`tasks` 和 `services` 均为可选；项目内的 `tasks`、`services` 覆盖顶层的同名条目。`pair.sh`（经 `project-add`）为新项目分配一个其他项目和服务都未使用的 `devServerPort`。
 - `base`（可选）：该项目是另一个项目的工作空间（git worktree），按“顶层 → 基础项目 → 自身”的顺序合并 `tasks` 和 `services`。
 - `ports`（工作端维护）：服务名 → 端口，记录为避免与其他项目冲突而另配的端口（见 [tasks.md](tasks.md#服务)）。
-- `syncIgnores`（`pair.sh` 维护）：项目同步不包含的子目录，即嵌套在项目目录中的其他工作空间。
+- `syncIgnores`（`pair.sh` 维护）：项目同步不包含的子目录，即仓库之内的 worktree。
 - `maxServices`（顶层，可选）：同时运行的服务数上限；未设置或为 0 时不限制。服务见 [tasks.md](tasks.md#服务)。
 - 项目列表由 `pair.sh`（经 `project-add`）维护，无需手动编辑。解除配对：`work-task.sh project-remove -Project <name>`（结束其同步会话，两端目录保留）。
 
@@ -47,7 +47,11 @@
   - 工作端目录：`<mirrorRoot>\<项目名>`；从主项目的工作端目录复制 `node_modules` 和 `dist`（同 `--copy`，超过 1 GiB 时退出码 14）。
   - 登记 `base=<主项目>`：沿用主项目的 `tasks` 和 `services`，每个服务另配端口，`pair.sh` 输出这些端口。
 - 主检出未配对时，worktree 与普通目录一样配对（退出码 10 / 11）。
-- 位于其他项目目录之内的 worktree（嵌套 worktree）：`.claude/` 下的（如 `EnterWorktree` 建立的 `.claude/worktrees/…`）本来就不同步；其他位置的，`pair.sh` 在配对它之前把其相对路径加入外层项目的 `syncIgnores`，并重建外层项目的会话。外层项目每次 `pair.sh --init` 时按 `git worktree list` 核对该列表。
+- worktree 一律建在仓库同级的 `<父目录>/<仓库名>-<名字>`，不建在仓库之内（包括 `.claude/worktrees/…`），不论由谁创建：
+  - Claude Code：`setup-claude.sh` 注册的 WorktreeCreate hook 让 `EnterWorktree`、`claude --worktree` 建在同级目录；WorktreeRemove hook 删除时同时清理配对。
+  - agent 的命令：`guard-bash` hook 拒绝把 worktree 建到或移到仓库之内。
+  - 用户在终端中创建的：git 无法拦截。`pair.sh` 拒绝配对位于仓库之内的 worktree（退出码 2），并给出 `git worktree move` 命令；SessionStart 的状态行同样提示。
+- 仓库之内仍有 worktree 时（规则之前建立的，或用户手动建立的），外层项目的同步不包含它：`.claude/` 本来就不同步；其他位置由外层项目每次 `pair.sh --init` 时按 `git worktree list` 写入 `syncIgnores`，并重建外层项目的会话。
 - `work-task.sh` 在 linked worktree 中按名称（已配对项目缓存中与该目录完全相同的项目）调用，不会落到包含它的外层项目。
 - 构建输出目录写成 `%TEMP%\{{project}}-public` 这样的形式，各工作空间的产物互不覆盖。
 - 收尾：删除 worktree（`git worktree remove`）后，在任意目录运行 `pair.sh --prune`：停止推理端目录已不存在的工作空间的服务，结束其同步，从配置中删除，并删除其工作端目录（仅限镜像根目录之内）。推理端目录仍在时，在其中运行 `pair.sh --unpair --delete-mirror`。`pair.sh --init` 和 `--status` 会提示目录已不存在的工作空间。

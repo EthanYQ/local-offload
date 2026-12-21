@@ -70,7 +70,7 @@ Each project here is paired with a working-side folder and has its own sync. The
 | 14 | The copy is over 1 GB: tell the user the size, ask: `pair.sh --copy --large-ok`, or another way ([references/projects.md](references/projects.md)). |
 | 2, 1 | Refused / error: show the message. |
 
-**Each workspace is a project**: the main checkout and every git worktree have their own mirror, sync, services and ports. In a worktree, `pair.sh --init` (or the first `$WORK` call) pairs it from its base project without asking; tell the user the name and ports it prints. After `git worktree remove`: `pair.sh --prune`. Details: [references/projects.md](references/projects.md#workspaces-one-pairing-and-one-set-of-ports-each).
+**Each workspace is a project**: the main checkout and every git worktree have their own mirror, sync, services and ports. Worktrees live next to the repository (`<parent>/<repo>-<name>`), never inside it. In a worktree, `pair.sh --init` (or the first `$WORK` call) pairs it from its base project without asking; tell the user the name and ports it prints. After `git worktree remove`: `pair.sh --prune`. Details: [references/projects.md](references/projects.md#workspaces-one-pairing-and-one-set-of-ports-each).
 
 A successful `--copy` / `--clone` leaves the sync running; no second `--init` is needed. If `pair.sh` warns that the folder is outside the mirror root, run `pair.sh --relocate` and tell the user where the folder went. When `pair.sh` prints "moved the folder's old contents to <folder>", tell the user that path. Then run the `npm install` it suggests.
 

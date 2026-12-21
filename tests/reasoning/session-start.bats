@@ -185,7 +185,7 @@ make_install() {
   git -C "$LOCAL_OFFLOAD_SKILL_DIR" rev-parse -q --verify v1.1.0
 }
 
-@test "a worktree nested in a paired project is not that project; an unpaired worktree says so" {
+@test "a worktree inside its repository: the line says to move it next to the repository" {
   write_env "$(listen)" "$(listen)" "REASONING_DEV_ROOT=$DEV_ROOT"
   git -C "$PROJECT" init -q
   git -C "$PROJECT" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
@@ -194,8 +194,19 @@ make_install() {
   printf '%s\t%s\n' "$PROJECT" my-app >"$CACHE"
   run --separate-stderr session "$PROJECT/trees/wt"
   [ "$status" -eq 0 ]
+  [[ "$(context)" == *"this git worktree lies inside its repository"*"git worktree move it to $DEV_ROOT/my-app-wt"* ]]
+}
+
+@test "an unpaired worktree next to its repository: the line says pair.sh --init pairs it" {
+  write_env "$(listen)" "$(listen)" "REASONING_DEV_ROOT=$DEV_ROOT"
+  git -C "$PROJECT" init -q
+  git -C "$PROJECT" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+  git -C "$PROJECT" worktree add -q "$DEV_ROOT/my-app-wt" -b wt
+  mkdir -p "$(dirname "$CACHE")"
+  printf '%s\t%s\n' "$PROJECT" my-app >"$CACHE"
+  run --separate-stderr session "$DEV_ROOT/my-app-wt"
   [[ "$(context)" == *"this folder is a git worktree without a pairing of its own"* ]]
-  printf '%s\t%s\n' "$PROJECT/trees/wt" my-app-wt >>"$CACHE"
-  run --separate-stderr session "$PROJECT/trees/wt"
+  printf '%s\t%s\n' "$DEV_ROOT/my-app-wt" my-app-wt >>"$CACHE"
+  run --separate-stderr session "$DEV_ROOT/my-app-wt"
   [[ "$(context)" == *"this folder is paired (project my-app-wt)"* ]]
 }

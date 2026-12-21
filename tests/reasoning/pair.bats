@@ -677,19 +677,25 @@ base_paired() {
   ! grep -q '^project-prepare' "$WORK_LOG"
 }
 
-@test "a worktree nested in the base's folder is left out of the base's sync first" {
-  make_worktree "$PROJECT/wt/eth 60"
+@test "a worktree inside its repository is refused, with the git worktree move command" {
+  make_worktree "$PROJECT/.claude/worktrees/eth-60"
   base_paired
-  # The working side finds the base project for a folder inside it.
-  answer project-lookup "PAIRED=my-app"$'\r\nPAIRED_REASONING='"$(cd "$PROJECT" && pwd -P)"$'\r\nNAME_TAKEN=0\r'
-  cd "$PROJECT/wt/eth 60"
+  cd "$PROJECT/.claude/worktrees/eth-60"
   run "$PAIR" --init
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"lies inside its repository"* ]]
+  [[ "$output" == *"worktree move '$(cd "$PROJECT" && pwd -P)/.claude/worktrees/eth-60' '$BATS_TEST_TMPDIR/dev/my-app-eth-60'"* ]]
+  ! grep -q '^project-prepare' "$WORK_LOG"
+}
+
+@test "an older nested worktree can still be unpaired" {
+  make_worktree "$PROJECT/wt/eth 60"
+  answer project-lookup "PAIRED=my-app-eth-60"$'\r\nPAIRED_REASONING='"$(cd "$PROJECT/wt/eth 60" && pwd -P)"$'\r'
+  answer project-remove $'done\r'
+  cd "$PROJECT/wt/eth 60"
+  run "$PAIR" --unpair
   [ "$status" -eq 0 ]
-  grep -q "^--project my-app sync-create -SyncMode two-way-safe -IgnoreB64 $(b64url_of 'wt/eth 60')$" "$WORK_LOG"
-  grep -q '^project-add -Project my-app-eth-60 ' "$WORK_LOG"
-  ! grep -q '^--project my-app sync-resume' "$WORK_LOG"
-  # The base's sync is made again before the workspace is prepared.
-  [ "$(grep -n 'sync-create -SyncMode two-way-safe -IgnoreB64' "$WORK_LOG" | cut -d: -f1)" -lt "$(grep -n '^project-prepare' "$WORK_LOG" | cut -d: -f1)" ]
+  grep -q '^project-remove -Project my-app-eth-60$' "$WORK_LOG"
 }
 
 @test "worktrees under .claude/ are not added: .claude is never synced" {

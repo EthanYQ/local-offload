@@ -7,6 +7,12 @@ side** is the host where the agent runs (Linux).
 Entries from v1.0.0 on are headed by the release tag: `## vX.Y.Z — <date>`. A protocol change
 (`PROTOCOL`) raises the minor version while at 1.x and is named in its entry.
 
+## v1.9.1 — 2026-12-21
+
+### Fixed
+
+- The `guard-bash` hook follows a `cd` whose folder is a glob (`cd ~/dev/app* && git worktree add …`) before judging where a worktree goes.
+
 ## v1.9.0 — 2026-12-21
 
 ### Changed

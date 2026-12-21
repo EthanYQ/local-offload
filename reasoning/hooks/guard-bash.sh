@@ -497,6 +497,12 @@ main() {
       local to=${WORDS[1]:-$HOME}
       to=${to/#\~/$HOME}
       [[ $to == /* ]] || to=$cwd/$to
+      # A glob in the folder name: its first match, as cd would take it.
+      if [[ $to == *[*?[]* ]]; then
+        local match
+        match=$(compgen -G "$to" | head -n 1)
+        [[ -n $match ]] && to=$match
+      fi
       cwd=$(realpath -m -- "$to" 2>/dev/null) || true
       continue
     fi

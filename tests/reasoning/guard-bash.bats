@@ -301,6 +301,9 @@ wt_decision() { if [[ -z $output ]]; then echo allow; else jq -r '.hookSpecificO
     run guard_in "$REPO" "$c"
     [ "$(wt_decision)" = deny ] || { echo "not denied: $c"; return 1; }
   done
+  # cd into the repository first, through a glob, from another folder.
+  run guard_in "$BATS_TEST_TMPDIR" "cd $BATS_TEST_TMPDIR/dev/a* && git worktree add .claude/worktrees/g"
+  [ "$(wt_decision)" = deny ]
   run guard_in "$REPO" 'git worktree add .claude/worktrees/x'
   [[ "$(jq -r '.hookSpecificOutput.permissionDecisionReason' <<<"$output")" == *"worktrees live next to the repository"*"Use $BATS_TEST_TMPDIR/dev/app-x instead."* ]]
 }

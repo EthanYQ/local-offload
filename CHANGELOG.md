@@ -2,6 +2,7 @@
 
 ### Changed
 
+- Short forms **W side** (working side) and **R side** (reasoning side) are in the skill description and `SKILL.md`, so the agent understands them.
 - The WorktreeRemove hook also deletes the worktree's branch `worktree-<name>` with `git branch -d`: a merged branch goes, a branch with unmerged commits stays and the hook says so.
 
 # Changelog

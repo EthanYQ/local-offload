@@ -17,8 +17,8 @@
 
 | 名称 | 说明 | 平台 | 仓库目录 | 脚本中的名称 |
 | --- | --- | --- | --- | --- |
-| **工作端**（working side） | 工作站：运行构建、开发服务器、GPU Chrome 等工具，并建立隧道 | Windows | `working/` | `$WORK`、`WORK_*`、`workingDevRoot`、`workingPath` |
-| **推理端**（reasoning side） | agent 编写代码和命令的主机 | Linux（小服务器） | `reasoning/` | `REASONING_*`、`reasoningHost`、`reasoningDevRoot`、`reasoningPath` |
+| **工作端**（working side，简称 W side） | 工作站：运行构建、开发服务器、GPU Chrome 等工具，并建立隧道 | Windows | `working/` | `$WORK`、`WORK_*`、`workingDevRoot`、`workingPath` |
+| **推理端**（reasoning side，简称 R side） | agent 编写代码和命令的主机 | Linux（小服务器） | `reasoning/` | `REASONING_*`、`reasoningHost`、`reasoningDevRoot`、`reasoningPath` |
 
 仅在描述平台本身（PowerShell、Windows 桌面、cmd.exe）时使用 Windows / Linux。
 

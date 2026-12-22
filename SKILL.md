@@ -1,6 +1,6 @@
 ---
 name: local-offload
-description: Offload heavy frontend work from this small Linux host (the reasoning side) to the user's Windows workstation (the working side) over an SSH reverse tunnel. Use whenever a task would run vite, npm run build/dev, tsc, webpack, a bundler, tests that need a browser, or Chromium; to start, stop or read logs of the Vite dev server; to look at a page, take a screenshot, check console errors, or verify Three.js / WebGL rendering on a real GPU. Also use it when starting work in a project folder (to pair it with the working side), to connect other working-side tools such as a Blender MCP (extensions), and, on either side, to deploy, set up, check or repair the local-offload bridge.
+description: Offload heavy frontend work from this small Linux host (the reasoning side, "R side") to the user's Windows workstation (the working side, "W side") over an SSH reverse tunnel. Use whenever a task would run vite, npm run build/dev, tsc, webpack, a bundler, tests that need a browser, or Chromium; to start, stop or read logs of the Vite dev server; to look at a page, take a screenshot, check console errors, or verify Three.js / WebGL rendering on a real GPU. Also use it when starting work in a project folder (to pair it with the working side), to connect other working-side tools such as a Blender MCP (extensions), and, on either side, to deploy, set up, check or repair the local-offload bridge.
 ---
 
 # local-offload
@@ -9,7 +9,8 @@ description: Offload heavy frontend work from this small Linux host (the reasoni
 
 - **Working side**: the user's Windows workstation. Runs builds, dev servers, the GPU Chrome and other tools; opens the tunnel. The user's "local".
 - **Reasoning side**: this Linux host, where you run and edit code. The user's "remote" or "server".
-- Say "working side" / "reasoning side", never "local" / "remote", in replies too.
+- Short forms: **W side** = working side, **R side** = reasoning side. The user may say only these.
+- Say "working side" / "reasoning side" (or W side / R side), never "local" / "remote", in replies too.
 
 Decide the side from the OS, never from memory:
 

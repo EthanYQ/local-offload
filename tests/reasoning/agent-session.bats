@@ -14,7 +14,7 @@ setup() {
   S="$REASONING_DIR/agent-session.sh"
 }
 
-teardown() { tmux -L "$LOCAL_OFFLOAD_TMUX_SOCKET" kill-server 2>/dev/null || true; }
+teardown() { tmux -L "$LOCAL_OFFLOAD_TMUX_SOCKET" kill-server 2>/dev/null || true; rm -f "/tmp/tmux-$(id -u)/${LOCAL_OFFLOAD_TMUX_SOCKET:?}"; }
 
 # A terminal running agent-session.sh in the background; its pid in $term.
 terminal() {
@@ -92,4 +92,58 @@ unclaim() { tmux -L "$LOCAL_OFFLOAD_TMUX_SOCKET" list-sessions -F '#{session_nam
   [ "$status" -eq 1 ]
   run "$S" --dir /nonexistent
   [ "$status" -eq 1 ]
+}
+
+# A fake claude that records its arguments, and a transcript <id> of $D, <minutes> old.
+fake_claude() {
+  mkdir -p "$BATS_TEST_TMPDIR/bin"
+  printf '#!/usr/bin/env bash\necho "args:$*" >>"%s"\nexec sleep 60\n' "$HOME/claude.log" >"$BATS_TEST_TMPDIR/bin/claude"
+  chmod +x "$BATS_TEST_TMPDIR/bin/claude"
+  export PATH="$BATS_TEST_TMPDIR/bin:$PATH"
+  unset CLAUDE_CONFIG_DIR
+  P="$HOME/.claude/projects/$(LC_ALL=C.UTF-8; printf '%s' "${D//[^A-Za-z0-9]/-}")"
+  mkdir -p "$P" "$HOME/.claude/sessions"
+}
+transcript() { printf '{"type":"user","entrypoint":"%s"}\n' "${3:-cli}" >"$P/$1.jsonl"; touch -d "-$2 minutes" "$P/$1.jsonl"; }
+logged() { grep -qxF -- "$1" "$HOME/claude.log" 2>/dev/null; }
+
+@test "without --command the most recent conversation goes on, not one of claude -p" {
+  fake_claude
+  transcript older 20; transcript newest 10; transcript printed 5 sdk-cli
+  terminal --client a
+  wait_for logged "args:--resume newest"
+}
+
+@test "a conversation open elsewhere is not opened twice: a new one starts and says where" {
+  fake_claude
+  transcript older 20; transcript newest 10
+  echo "{\"pid\":$$,\"sessionId\":\"newest\"}" >"$HOME/.claude/sessions/$$.json"
+  terminal --client a
+  wait_for logged "args:"
+  tmux -L "$LOCAL_OFFLOAD_TMUX_SOCKET" capture-pane -p | grep -q "未使用 tmux 的终端"
+}
+
+@test "a session record of a process that is gone does not count as open" {
+  fake_claude
+  transcript newest 10
+  bash -c 'exit 0' & pid=$!; wait "$pid"
+  echo "{\"pid\":$pid,\"sessionId\":\"newest\"}" >"$HOME/.claude/sessions/$pid.json"
+  terminal --client a
+  wait_for logged "args:--resume newest"
+}
+
+@test "two terminals opened together do not get the same conversation" {
+  fake_claude
+  transcript newest 10
+  terminal --client a
+  terminal --client b
+  wait_for logged "args:"
+  wait_for logged "args:--resume newest"
+  [ "$(grep -c resume "$HOME/claude.log")" -eq 1 ]
+}
+
+@test "without any conversation a new one starts" {
+  fake_claude
+  terminal --client a
+  wait_for logged "args:"
 }

@@ -7,6 +7,13 @@ side** is the host where the agent runs (Linux).
 Entries from v1.0.0 on are headed by the release tag: `## vX.Y.Z — <date>`. A protocol change
 (`PROTOCOL`) raises the minor version while at 1.x and is named in its entry.
 
+## v1.10.1 — 2026-12-23
+
+### Changed
+
+- A new agent terminal no longer opens a conversation that is already open elsewhere: it starts a new conversation and says where the other one is. Otherwise it continues the folder's most recent conversation, as before.
+- The window title of an agent terminal starts with `tmux ·`.
+
 ## v1.10.0 — 2026-12-23
 
 ### Added

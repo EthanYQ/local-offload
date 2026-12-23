@@ -110,6 +110,10 @@ Describe 'agent-terminal.ps1' {
         $line | Should -Match '^~/\.claude/skills/local-offload/reasoning/agent-session\.sh --client abc --dir-b64 [A-Za-z0-9_-]+ --command-b64 [A-Za-z0-9_-]+ --new$'
     }
 
+    It 'leaves the choice of the conversation to the reasoning side without -Command' {
+        Get-AgentSessionCommand -Client abc -Dir /home/u/dev | Should -Not -Match 'command'
+    }
+
     It 'runs the agent on the reasoning side only' {
         $text = Get-Content -LiteralPath (Join-Path $script:WorkingDir 'agent-terminal.ps1') -Raw
         $text | Should -Not -Match '(?m)^\s*&?\s*claude\b'

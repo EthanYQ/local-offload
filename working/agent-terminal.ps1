@@ -15,7 +15,7 @@
     推理端的目录，默认 config.local.json 的 reasoningDevRoot。
 
 .PARAMETER Command
-    新会话运行的命令，默认 claude -c（在推理端运行）。
+    新会话在推理端运行的命令。默认由推理端决定：继续该目录最近的对话；它已在别处打开时开始新对话。
 
 .PARAMETER New
     总是新建会话，不接回没有窗口的会话。
@@ -27,7 +27,7 @@
 [CmdletBinding()]
 param(
     [string]$Dir,
-    [string]$Command = 'claude -c',
+    [string]$Command,
     [switch]$New,
     [string]$ConfigPath
 )
@@ -42,8 +42,9 @@ function ConvertTo-Base64UrlText {
 }
 
 function Get-AgentSessionCommand {
-    param([Parameter(Mandatory)][string]$Client, [Parameter(Mandatory)][string]$Dir, [Parameter(Mandatory)][string]$Command, [switch]$New)
-    $line = "~/.claude/skills/local-offload/reasoning/agent-session.sh --client $Client --dir-b64 $(ConvertTo-Base64UrlText $Dir) --command-b64 $(ConvertTo-Base64UrlText $Command)"
+    param([Parameter(Mandatory)][string]$Client, [Parameter(Mandatory)][string]$Dir, [string]$Command, [switch]$New)
+    $line = "~/.claude/skills/local-offload/reasoning/agent-session.sh --client $Client --dir-b64 $(ConvertTo-Base64UrlText $Dir)"
+    if ($Command) { $line += " --command-b64 $(ConvertTo-Base64UrlText $Command)" }
     if ($New) { $line += ' --new' }
     return $line
 }

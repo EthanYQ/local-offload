@@ -7,6 +7,12 @@ side** is the host where the agent runs (Linux).
 Entries from v1.0.0 on are headed by the release tag: `## vX.Y.Z — <date>`. A protocol change
 (`PROTOCOL`) raises the minor version while at 1.x and is named in its entry.
 
+## v1.10.2 — 2026-12-24
+
+### Fixed
+
+- The window title of an agent terminal shows `✳` only while Claude Code is idle or waits for the user, and `◐` while it works. In tmux it showed `✳` all the time.
+
 ## v1.10.1 — 2026-12-23
 
 ### Changed

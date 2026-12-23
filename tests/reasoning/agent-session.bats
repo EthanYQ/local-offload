@@ -147,3 +147,41 @@ logged() { grep -qxF -- "$1" "$HOME/claude.log" 2>/dev/null; }
   terminal --client a
   wait_for logged "args:"
 }
+
+# The window title of the only session, as tmux sends it to the terminal.
+title_is() { [ "$(tmux -L "$LOCAL_OFFLOAD_TMUX_SOCKET" display-message -p '#{T:set-titles-string}')" = "$1" ]; }
+# A session record of a running Claude Code in the only session's pane, with status $1.
+record() {
+  local at
+  at="$(tmux -L "$LOCAL_OFFLOAD_TMUX_SOCKET" display-message -p '#{session_name}:#{window_id}.#{pane_id}')"
+  mkdir -p "$HOME/.claude/sessions"
+  echo "{\"pid\":${2:-$$},\"status\":\"$1\",\"tmux\":\"$at\"}" >"$HOME/.claude/sessions/1.json"
+}
+
+@test "the title shows ◐ while Claude Code works and ✳ when it is idle" {
+  unset CLAUDE_CONFIG_DIR
+  terminal --client a --command "printf '\\033]2;✳ topic\\007'; sleep 60"
+  wait_for title_is "tmux · ✳ topic"
+  record busy
+  wait_for title_is "tmux · ◐ topic"
+  record waiting
+  wait_for title_is "tmux · ✳ topic"
+  record busy
+  wait_for title_is "tmux · ◐ topic"
+  bash -c 'exit 0' & pid=$!; wait "$pid"
+  record busy "$pid"
+  wait_for title_is "tmux · ✳ topic"
+}
+
+@test "one title watcher per tmux server, which ends with it" {
+  watchers() { [ "$(pgrep -fc "agent-titles.sh $HOME/")" -eq "$1" ]; }
+  unset CLAUDE_CONFIG_DIR
+  terminal --client a --command 'sleep 60'
+  wait_for watchers 1
+  terminal --client b --command 'sleep 60'
+  wait_for count_is attached 2
+  sleep 0.5
+  wait_for watchers 1
+  tmux -L "$LOCAL_OFFLOAD_TMUX_SOCKET" kill-server
+  wait_for watchers 0
+}

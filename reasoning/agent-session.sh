@@ -155,6 +155,8 @@ else
   # The server may have started with an older release's settings.
   t source-file "$CONF" || true
 fi
+printf -v titles 'exec %q %q >/dev/null 2>&1' "$HERE/agent-titles.sh" "$CLAUDE_DIR"
+t run-shell -b "$titles" || true
 t set-option -t "=$target:" @lo_client "$client"
 t set-option -t "=$target:" @lo_claimed "$EPOCHSECONDS"
 exec 9>&-

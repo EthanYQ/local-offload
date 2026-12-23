@@ -2,7 +2,7 @@
 # Update both installs to the newest release and bring everything that runs them up to
 # date. Made for Claude to run and read: the last lines are KEY=value results.
 #
-#   reasoning/self-update.sh [--channel release|main] [--only reasoning|working]
+#   reasoning/self-update.sh [--channel release|main] [--only reasoning|working] [--force]
 #
 # Steps: this reasoning-side checkout (normally ~/.claude/skills/local-offload); the working
 # side's checkout (work-task.sh self-update); setup-claude.sh (hooks, browser MCP, the claude
@@ -10,11 +10,13 @@
 # code changed, through a rescue tunnel); probe.sh. Everything after the first step runs the
 # freshly updated scripts. A step runs only when the ones before it succeeded, so the two
 # sides never drift further apart.
+# While another session uses the bridge (bridge-users.sh) nothing is updated: REASONING=busy,
+# exit 3. Run it again later; --force updates anyway.
 # --only updates that side's checkout and does nothing else. Before the bridge is set up
 # (no reasoning.env) only this side is updated, with exit 0.
 #
 # Results:
-#   REASONING= / WORKING=  updated | dirty | failed | unreachable | skipped
+#   REASONING= / WORKING=  updated | dirty | failed | unreachable | skipped | busy (REASONING)
 #   REASONING_FROM= REASONING_TO= WORKING_FROM= WORKING_TO=  versions (git describe), for
 #                          reading the CHANGELOG entries in between
 #   CLAUDE_RESTART=        needed (hooks or MCP changed: reasoning/relaunch-claude.sh) |
@@ -22,7 +24,7 @@
 #   BRIDGE=                current | restarted | stale | failed | skipped (bridge-restart.sh;
 #                          after failed, RESCUE_PORT= names the rescue tunnel still open)
 #   PROBE=                 ok | fail | skipped
-# Exit code: 0 everything succeeded (CLAUDE_RESTART=needed included); 2 a side has
+# Exit code: 0 everything succeeded (CLAUDE_RESTART=needed included); 3 busy; 2 a side has
 # uncommitted changes (nothing touched there); 1 anything else failed.
 #
 # Each side:
@@ -42,6 +44,7 @@ REPO="$(cd "$HERE/.." && pwd -P)"
 
 channel=release
 only=""
+force=0
 phase=""
 reasoning_from=""
 while (($#)); do
@@ -56,6 +59,7 @@ while (($#)); do
       only="$2"
       shift 2
       ;;
+    --force) force=1; shift ;;
     # Internal: the steps after the reasoning side's update, run by the updated script.
     --after-reasoning)
       phase=rest
@@ -77,6 +81,12 @@ working_rev() {
 }
 
 if [[ -z "$only" && -z "$phase" ]]; then
+  if ((!force)) && ! users="$("$HERE/bridge-users.sh")"; then
+    printf '%s\n' "$users"
+    err "another session is using the bridge; nothing was updated. Run this again when it is done (--force: update now)."
+    printf '%s\n' REASONING=busy WORKING=skipped CLAUDE_RESTART=skipped BRIDGE=skipped PROBE=skipped
+    exit 3
+  fi
   # The reasoning side first, in its own process: its update replaces these scripts. The
   # rest then runs in the updated script, so a release's new steps apply at once.
   from="$(rev_of)"

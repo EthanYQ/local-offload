@@ -1,7 +1,7 @@
 #Requires -Version 7.0
 <#
 .SYNOPSIS
-    停止 LocalOffload 桥接：空闲看门狗、SSH 反向隧道、Mutagen 会话，可选调试 Chrome。
+    停止 LocalOffload 桥接：看门狗、SSH 反向隧道、Mutagen 会话，可选调试 Chrome。
 
 .EXAMPLE
     pwsh -NoProfile -File .\working\stop-bridge.ps1
@@ -58,8 +58,8 @@ function Stop-BridgeProcesses {
     param($Config)
     $survivors = @()
     $watchdog = Stop-BridgeWatchdog
-    if ($watchdog.Stopped) { Write-Host '已停止空闲看门狗。' }
-    if ($watchdog.Failed) { $survivors += '空闲看门狗' }
+    if ($watchdog.Stopped) { Write-Host '已停止看门狗。' }
+    if ($watchdog.Failed) { $survivors += '看门狗' }
     if (-not (Stop-ReverseTunnel -Config $Config)) { $survivors += 'SSH 反向隧道' }
     if (-not (Stop-ExtensionTunnel -Config $Config)) { $survivors += '扩展隧道' }
     return $survivors

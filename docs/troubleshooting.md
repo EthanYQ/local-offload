@@ -19,6 +19,14 @@
 | 中文输出乱码 | 所有入口均已设置 UTF-8；确认调用端终端也使用 UTF-8 解码 |
 | 经 `ssh working-side` 登录工作端后，再从工作端 `ssh` 推理端时无输出且不退出 | Win32-OpenSSH 客户端在服务会话（Session 0）中的已知行为。`probe.ps1 -Reasoning` 和部署流程须在 Windows 桌面会话中运行（工作端桌面上的 agent 或终端），不要通过 `work-task.sh --cmd` 运行。`work-task.sh` 退出或被结束后，工作端会结束该调用启动的进程（记录在 `working/run-task.log`） |
 
+## agent 终端
+
+| 现象 | 处理 |
+| --- | --- |
+| 反复显示“与推理端的连接已断开” | 推理端无法连接或公钥未授权：在工作端运行 `ssh <reasoningHost> echo ok` 查看原因。按 Ctrl+C 停止重连 |
+| 提示推理端没有 `agent-session.sh` 或 tmux | 更新推理端；安装 tmux（Debian/Ubuntu：`apt install tmux`，需要 root） |
+| 新窗口回到了旧会话 | 旧会话没有窗口，被接回。需要新会话时用 `agent-terminal.ps1 -New` |
+
 ## Chrome / WebGL
 
 | 现象 | 处理 |

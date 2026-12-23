@@ -1,0 +1,95 @@
+#!/usr/bin/env bats
+# agent-session.sh on a real tmux server with a socket of its own.
+
+load helpers
+
+setup() {
+  command -v tmux >/dev/null || skip "tmux not installed"
+  unset TMUX
+  export TERM=xterm-256color
+  export HOME="$BATS_TEST_TMPDIR/home"
+  export LOCAL_OFFLOAD_TMUX_SOCKET="lo-test-$BATS_TEST_NUMBER-$$"
+  D="$BATS_TEST_TMPDIR/dev 目录"
+  mkdir -p "$HOME" "$D"
+  S="$REASONING_DIR/agent-session.sh"
+}
+
+teardown() { tmux -L "$LOCAL_OFFLOAD_TMUX_SOCKET" kill-server 2>/dev/null || true; }
+
+# A terminal running agent-session.sh in the background; its pid in $term.
+terminal() {
+  local q
+  printf -v q '%q ' "$S" --dir "$D" "$@"
+  # script needs an open stdin; its own process group, so close_terminal ends all of it.
+  setsid script -qfc "$q" /dev/null < <(exec sleep 60) >/dev/null 2>&1 3>&- &
+  term=$!
+}
+close_terminal() { kill -KILL -- "-$1" 2>/dev/null || true; }
+wait_for() { local i; for i in $(seq 50); do "$@" && return 0; sleep 0.1; done; return 1; }
+count_is() { [ "$("$S" --list | grep -c "$1")" -eq "$2" ]; }
+# Forget the "picked just now" mark, as if the 15 s had passed.
+unclaim() { tmux -L "$LOCAL_OFFLOAD_TMUX_SOCKET" list-sessions -F '#{session_name}' | while read -r s; do tmux -L "$LOCAL_OFFLOAD_TMUX_SOCKET" set-option -t "=$s:" @lo_claimed 0; done; }
+
+@test "the command runs in the folder and survives its terminal" {
+  terminal --client a --command 'pwd >out; sleep 60'
+  wait_for count_is attached 1
+  wait_for test -s "$D/out"
+  [ "$(cat "$D/out")" = "$D" ]
+  close_terminal "$term"
+  wait_for count_is detached 1
+  [[ "$("$S" --list)" == *running* ]]
+}
+
+@test "the same client gets its session back, even while the lost terminal still holds it" {
+  terminal --client a --command 'sleep 60'
+  wait_for count_is attached 1
+  name="$("$S" --list | cut -f 1)"
+  terminal --client a --command 'sleep 60'
+  sleep 1
+  count_is attached 1
+  [ "$("$S" --list | cut -f 1)" = "$name" ]
+}
+
+@test "a new terminal takes over a session without a terminal, --new does not" {
+  terminal --client a --command 'sleep 60'
+  wait_for count_is attached 1
+  close_terminal "$term"
+  wait_for count_is detached 1
+  unclaim
+  terminal --client b --new --command 'sleep 60'
+  wait_for count_is attached 1
+  count_is detached 1
+  terminal --client c --command 'sleep 60'
+  wait_for count_is attached 2
+  count_is detached 0
+}
+
+@test "a second terminal never shares a session that has a terminal" {
+  terminal --client a --command 'sleep 60'
+  terminal --client b --command 'sleep 60'
+  wait_for count_is attached 2
+}
+
+@test "a session left at an idle shell without a terminal is removed" {
+  terminal --client a --command true
+  wait_for count_is shell 1
+  close_terminal "$term"
+  wait_for count_is detached 1
+  unclaim
+  terminal --client b --command 'sleep 60'
+  wait_for count_is running 1
+  count_is shell 0
+}
+
+@test "base64url values, --kill, and errors that are not exit 255" {
+  b64() { printf '%s' "$1" | base64 -w0 | tr '+/' '-_' | tr -d '='; }
+  terminal --dir-b64 "$(b64 "$D")" --command-b64 "$(b64 "echo 'a b' >out; sleep 60")"
+  wait_for test -s "$D/out"
+  [ "$(cat "$D/out")" = "a b" ]
+  "$S" --kill "$("$S" --list | cut -f 1)"
+  wait_for count_is . 0
+  run "$S" --kill nope
+  [ "$status" -eq 1 ]
+  run "$S" --dir /nonexistent
+  [ "$status" -eq 1 ]
+}

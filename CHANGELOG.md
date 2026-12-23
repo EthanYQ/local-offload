@@ -1,10 +1,3 @@
-## Unreleased
-
-### Changed
-
-- Short forms **W side** (working side) and **R side** (reasoning side) are in the skill description and `SKILL.md`, so the agent understands them.
-- The WorktreeRemove hook also deletes the worktree's branch `worktree-<name>` with `git branch -d`: a merged branch goes, a branch with unmerged commits stays and the hook says so.
-
 # Changelog
 
 Notable changes, newest first. Each entry lists what changed and the steps an existing
@@ -13,6 +6,28 @@ side** is the host where the agent runs (Linux).
 
 Entries from v1.0.0 on are headed by the release tag: `## vX.Y.Z — <date>`. A protocol change
 (`PROTOCOL`) raises the minor version while at 1.x and is named in its entry.
+
+## v1.10.0 — 2026-12-23
+
+### Added
+
+- Agent terminal: the desktop shortcut **local-offload agent** (`working\agent-terminal.cmd`) opens a terminal on the reasoning side whose agent runs in tmux (`reasoning/agent-session.sh`). The agent keeps working when the connection drops, and the terminal reconnects to the same session. Closing the window leaves the agent running; the next window returns to it.
+- The bridge reconnects by itself: the watchdog starts the main tunnel and the extension tunnel again after a lost connection. `stop-bridge` and the idle close are not undone. `tunnelReconnect: false` in `config.local.json` turns it off.
+- `reasoning/bridge-users.sh` tells whether another session is using the bridge.
+
+### Changed
+
+- `self-update.sh` updates nothing while another session is using the bridge (`REASONING=busy`, exit 3); `--force` updates anyway. `tools/release.sh` then publishes the release and leaves both installs alone (`UPDATE=deferred`, exit 3).
+- The watchdog runs whenever `tunnelReconnect` is on (the default), also with `tunnelIdleHours` 0. Time the working side slept or the tunnel was down no longer counts as idle.
+- `tools/test-working.sh` runs four test files at a time.
+- Short forms **W side** (working side) and **R side** (reasoning side) are in the skill description and `SKILL.md`, so the agent understands them.
+- The WorktreeRemove hook also deletes the worktree's branch `worktree-<name>` with `git branch -d`: a merged branch goes, a branch with unmerged commits stays and the hook says so.
+
+### Upgrade
+
+- The agent terminal needs tmux on the reasoning side (Debian/Ubuntu: `apt install tmux`).
+- After the update, create the new desktop shortcut: `$WORK host-repair`.
+- Sessions already open in a plain SSH terminal are not moved into tmux: open the new shortcut for the next one.
 
 ## v1.9.2 — 2026-12-21
 

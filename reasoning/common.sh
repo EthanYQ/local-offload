@@ -144,6 +144,18 @@ caller_project_dir() {
   (cd "$dir" 2>/dev/null && pwd -P) || printf '%s' "$dir"
 }
 
+# Who uses the bridge (bridge-users.sh): <session>.last is touched at each use,
+# <session>.run.<pid> exists while a work-task.sh call runs.
+bridge_use_dir() { printf '%s' "$HOME/.cache/local-offload/bridge-use"; }
+bridge_session_id() { local id="${1//[^A-Za-z0-9-]/_}"; printf '%s' "${id:-terminal}"; }
+# mark_bridge_use <session id> [<pid of a running call>]. Never fails its caller.
+mark_bridge_use() {
+  local dir id
+  dir="$(bridge_use_dir)"
+  id="$(bridge_session_id "$1")"
+  { mkdir -p "$dir" && : >"$dir/$id.last" && { [[ -z "${2:-}" ]] || : >"$dir/$id.run.$2"; }; } 2>/dev/null || true
+}
+
 # The paired-projects cache: one line per paired project, "<reasoning path><TAB><name>",
 # written by pair.sh from `work-task.sh projects`. A convenience for the SessionStart hook,
 # not a health check: a missing or stale file means "unknown".

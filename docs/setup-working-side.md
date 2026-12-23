@@ -68,6 +68,7 @@ pwsh -NoProfile -File .\working\init-config.ps1          # 显示当前值；缺
 | `chromePath` | 否 | 留空时自动查找 Chrome |
 | `chromeProfileDir` | 否 | 调试 Chrome 的独立数据目录，默认 `C:\Temp\chrome-remote-dev` |
 | `tunnelIdleHours` | 否 | 连续多少小时没有推理端 SSH 会话、CDP 连接和扩展连接后自动停止桥接，默认 `0`（关闭）。见第 4 步 |
+| `tunnelReconnect` | 否 | 隧道意外断开后自动重连，默认 `true`。见第 4 步 |
 | `extensionsPath` | 否 | 扩展目录（每个工具一个 `extension.json`），默认 `%USERPROFILE%\.local-offload\extensions`，见 [extending.md](extending.md) |
 | `tasks` | 否 | 推理端可调用的任务：`"name": "command"` 或 `"name": { "command": "…", "cwd": "…" }` |
 | `services` | 否 | 长期运行的服务（dev server、API、watcher）：`"name": "command"` 或 `"name": { "command": "…", "port": 8080, "cwd": "…", "waitSec": 60 }`。每个项目都有 `dev` 服务（默认使用 `dev-start` 任务的命令和 `devServerPort`） |
@@ -111,20 +112,24 @@ pwsh -NoProfile -File .\working\start-bridge.ps1
 1. 在桌面会话启动 Mutagen 守护进程。桥接是全局环境，与项目无关：不创建也不恢复任何项目的会话。项目的会话由推理端的项目初始化（在项目目录运行 `reasoning/pair.sh --init`）创建或恢复（`two-way-resolved`，排除 `node_modules`、`.git`、`dist`、`.claude`），由这里启动的守护进程建立连接；
 2. 启动保活的 SSH 反向隧道：推理端 `127.0.0.1:<sshReversePort>` → 工作端 22，推理端 `127.0.0.1:<cdpPort>` → 工作端 `<cdpPort>`。启动前先请推理端清理这些端口上残留的 sshd 会话（见第 3 节）；推理端仍报告端口被占用（`remote port forwarding failed`）时，再清理一次并重试一次，仍失败则指出端口；
 3. 从推理端确认端口已监听，并经 `reasoning/proxy.sh check` 读取推理端代理的状态（推理端技能版本没有 `check` 时显示“未知”）；推理端代理无法连通或无效时给出警告；
-4. `tunnelIdleHours` 大于 0 时启动空闲看门狗；
+4. 启动看门狗（`tunnelReconnect` 为 `false` 且 `tunnelIdleHours` 为 `0` 时不启动）；
 5. 有扩展时另起扩展隧道。扩展隧道失败只给出警告，不影响主隧道和看门狗；有警告时 `start-bridge.ps1` 以退出码 3 结束，`start-bridge.cmd` 的窗口保持打开；
 6. 指定 `-WithChrome` 时，通过计划任务立即启动调试 Chrome。一般不需要：推理端在第一次浏览器调用前按需启动它；
-7. 结尾显示一条色带和摘要：没有警告时为绿色 `OK  桥接已就绪`，有警告时为黄色，启动失败时为红色。摘要每项一行：推理端主机、隧道端口、扩展隧道、空闲看门狗、Mutagen、两端代理（及 `-WithChrome` 时调试 Chrome），其后是警告。过程中只显示实际执行的动作和问题；已在运行的部分只出现在摘要中。推理端首次配置的交接命令（`handoff.ps1`）只在首次生成配置时显示。
+7. 结尾显示一条色带和摘要：没有警告时为绿色 `OK  桥接已就绪`，有警告时为黄色，启动失败时为红色。摘要每项一行：推理端主机、隧道端口、扩展隧道、看门狗、Mutagen、两端代理（及 `-WithChrome` 时调试 Chrome），其后是警告。过程中只显示实际执行的动作和问题；已在运行的部分只出现在摘要中。推理端首次配置的交接命令（`handoff.ps1`）只在首次生成配置时显示。
 
 其他参数：`-SkipMutagen`（不启动 Mutagen 守护进程）、`-SkipTunnel`、`-ConfigPath`。重复运行不会产生重复进程：隧道、扩展隧道和看门狗以 `working/.state/` 中的状态文件记录。状态文件丢失时，`start-bridge.ps1` 按命令行找到本工具启动的进程：转发端口与当前配置一致的隧道被接管（重新写入状态文件），其他的先停止。`stop-bridge.ps1` 同样停止没有状态文件的这些进程。
 
-`tunnelIdleHours` 大于 0 时，`start-bridge.ps1` 另在后台启动空闲看门狗 `bridge-watchdog.ps1`（无窗口）。它每 5 分钟检查一次：
+看门狗 `bridge-watchdog.ps1` 在后台运行（无窗口），负责断线重连和空闲关闭。
+
+**断线重连**（`tunnelReconnect`，默认开启）：每 15 秒检查主隧道和扩展隧道。进程已结束而状态文件仍在，即为意外断开：立即重连，失败后依次等待 5、10、20、40 秒，之后每 60 秒一次，直到恢复。`stop-bridge.ps1` 先停止看门狗并删除状态文件，因此不会重连。网络中断时，`ssh` 最多约 90 秒后才判定连接断开。
+
+**空闲关闭**（`tunnelIdleHours` 大于 0）：每 5 分钟统计一次：
 
 - 推理端的 SSH 会话：隧道的 `ssh.exe` 到本机 `sshd`（22 端口）的连接，每个会话一条；
 - CDP 客户端：到 `127.0.0.1:<cdpPort>` 的连接；
 - 扩展客户端：到已启用扩展的工作端转发端口的本机连接（例如 Blender MCP 保持的连接）。
 
-三者连续 `tunnelIdleHours` 小时都为 0 时，看门狗运行 `stop-bridge.ps1`（关闭隧道和扩展隧道，暂停同步，不停止调试 Chrome），把原因写入 `working/.state/watchdog.log` 后退出。重新打开桥接：双击 “local-offload bridge”。`stop-bridge.ps1` 同时停止看门狗。推理端的 SSH 连接复用（`ControlPersist`）、保持连接的 CDP 客户端和保持连接的扩展客户端都算作活动。扩展客户端只在连接打开期间算作活动：每次调用才建立连接的扩展，在两次检查之间的使用不会被统计。
+三者连续 `tunnelIdleHours` 小时都为 0 时，看门狗运行 `stop-bridge.ps1`（关闭隧道和扩展隧道，暂停同步，不停止调试 Chrome），把原因写入 `working/.state/watchdog.log` 后退出。重新打开桥接：双击 “local-offload bridge”。工作端睡眠和隧道断开的时间不计入空闲。`stop-bridge.ps1` 同时停止看门狗。推理端的 SSH 连接复用（`ControlPersist`）、保持连接的 CDP 客户端和保持连接的扩展客户端都算作活动。扩展客户端只在连接打开期间算作活动：每次调用才建立连接的扩展，在两次检查之间的使用不会被统计。
 
 ```powershell
 pwsh -NoProfile -File .\working\stop-bridge.ps1                    # 停止隧道，暂停所有项目的 Mutagen 会话（下次项目初始化时恢复）
@@ -188,5 +193,5 @@ pwsh -NoProfile -File .\working\handoff.ps1 -Format args        # reasoning/setu
 | `working/logs/<项目>/<服务>.log` | `svc-start` 启动的服务（推理端用 `work-task.sh svc-logs -Service <服务>` 查看）。v1.5.0 之前为 `working/vite.log` |
 | `working/ext-<name>.log` | 扩展 `start` 命令的输出 |
 | `working/.state/*.json`、`working/.state/services/<项目>/<服务>.json` | 隧道、服务等进程的 PID 与启动时间 |
-| `working/.state/watchdog.log` | 空闲看门狗的启动、活动变化和停止桥接的原因 |
+| `working/.state/watchdog.log` | 看门狗的启动、断线与重连、活动变化和停止桥接的原因 |
 | `working/.state/setup-host-elevated.log` | `setup-host.ps1 -Elevate` 提权进程的输出 |

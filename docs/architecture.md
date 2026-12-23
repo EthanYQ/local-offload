@@ -65,14 +65,14 @@ Windows 服务（包括 OpenSSH Server 的 `sshd`）运行在 Session 0。Sessio
 | 调试 Chrome | 计划任务 → `Start-Process chrome.exe` | 独立于 SSH 会话；由 `chrome-cdp.ps1 -Action stop` 结束 |
 | SSH 反向隧道 | `Start-Process ssh -N` | 在工作端长期运行；状态记录在 `working/.state/ssh-tunnel.json` |
 | Mutagen | 常驻 daemon 与会话 | `pause` 保留配置，`resume` 恢复，`terminate` 删除会话 |
-| 服务（Vite 等）、扩展隧道、扩展的 `start` 命令、空闲看门狗 | WMI `Win32_Process.Create` → `conhost.exe --headless` → pwsh 启动脚本 | 独立于 SSH 会话，在任何会话中都不显示窗口；PID 记录在 `working/.state/*.json`，日志如 `working/logs/<项目>/<服务>.log` |
+| 服务（Vite 等）、扩展隧道、扩展的 `start` 命令、看门狗 | WMI `Win32_Process.Create` → `conhost.exe --headless` → pwsh 启动脚本 | 独立于 SSH 会话，在任何会话中都不显示窗口；PID 记录在 `working/.state/*.json`，日志如 `working/logs/<项目>/<服务>.log` |
 
 - Windows OpenSSH 在会话结束时会结束其 job object 中的子进程。WMI 创建的进程挂在 `WmiPrvSE` 下，不随 SSH 会话退出。
 - WMI 进程运行在调用者的会话中。从桌面（`start-bridge.cmd`）启动时即为用户桌面会话，因此经 `conhost.exe --headless` 启动，避免显示控制台窗口。
 
 ## 更新后重启桥接
 
-桥接中的常驻进程（主隧道、空闲看门狗、扩展隧道）在启动时加载代码，更新副本后仍运行旧代码。`start-bridge.ps1` 启动主隧道时，把 `start-bridge.ps1`、`bridge-watchdog.ps1`、`common.ps1` 的哈希记入 `working\.state\bridge.json`；哈希与副本不同即为过期（`bridge-restart -IfStale`）。
+桥接中的常驻进程（主隧道、看门狗、扩展隧道）在启动时加载代码，更新副本后仍运行旧代码。`start-bridge.ps1` 启动主隧道时，把 `start-bridge.ps1`、`bridge-watchdog.ps1`、`common.ps1` 的哈希记入 `working\.state\bridge.json`；哈希与副本不同即为过期（`bridge-restart -IfStale`）。
 
 - 重启在桌面会话中进行：计划任务 `LocalOffload-BridgeRestart` 运行 `bridge-restart.ps1`。它不属于任何 SSH 会话，主隧道停止时不受影响。
 - 主隧道承载推理端的全部 SSH 调用。重启前先建立救援隧道（`rescueReversePort` → 工作端 22），推理端在主隧道恢复前经它查看进度、读取日志、处理失败。救援隧道的远端命令是推理端上的 `sleep`，到时自动结束；重启成功后推理端提前结束它。救援隧道建立不了时不重启。

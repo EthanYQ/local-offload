@@ -15,6 +15,7 @@
 #    cwd (so the caller's project comes first), output to stderr. At most once per session
 #    and port every 15 s (marker svc-<session_id>-<port>); skipped when less than 15 s of the
 #    60 s hook timeout are left after step 2. Never denies a call.
+# It also records that this session uses the bridge (bridge-users.sh).
 # Reads the hook JSON on stdin. Always exits 0; any internal error allows.
 # LOCAL_OFFLOAD_CHROME_READY and LOCAL_OFFLOAD_WORK_TASK override the chrome-ready.sh and
 # work-task.sh paths (tests).
@@ -34,6 +35,8 @@ main() {
   fi
 
   sid=${sid//[^A-Za-z0-9._-]/_}
+  # shellcheck disable=SC2016  # expanded by the inner bash
+  bash -c 'source "$1" && mark_bridge_use "$2"' _ "$(dirname "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")")/common.sh" "$sid" >/dev/null 2>&1
   dir="${XDG_RUNTIME_DIR:-/tmp}/local-offload"
   marker="$dir/chrome-ready-${sid:-unknown}"
   failed="$dir/chrome-failed-${sid:-unknown}"

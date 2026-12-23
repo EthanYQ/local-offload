@@ -16,6 +16,7 @@
   "chromePath": "",
   "chromeProfileDir": "C:\\Temp\\chrome-remote-dev",
   "tunnelIdleHours": 0,
+  "tunnelReconnect": true,
   "tasks": {
     "typecheck": "npm run typecheck",
     "build": "npm run build",

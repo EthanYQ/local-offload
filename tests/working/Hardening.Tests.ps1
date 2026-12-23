@@ -275,14 +275,14 @@ Describe 'bridge-watchdog.ps1' {
         }
     }
 
-    It 'exits at once when tunnelIdleHours is 0' -Skip:$script:HasTunnel {
-        $result = Invoke-Watchdog -ConfigPath (New-TestConfig)
+    It 'exits at once when tunnelIdleHours is 0 and tunnelReconnect is false' -Skip:$script:HasTunnel {
+        $result = Invoke-Watchdog -ConfigPath (New-TestConfig -Extra @{ tunnelReconnect = $false })
         $result.ExitCode | Should -Be 0
         $result.Log | Should -Match 'idle close is off'
     }
 
     It 'ignores LOCAL_OFFLOAD_IDLE_MINUTES when tunnelIdleHours is 0 and it is not a dry run' -Skip:$script:HasTunnel {
-        $result = Invoke-Watchdog -ConfigPath (New-TestConfig) -NoDryRun -IdleMinutes '1'
+        $result = Invoke-Watchdog -ConfigPath (New-TestConfig -Extra @{ tunnelReconnect = $false }) -NoDryRun -IdleMinutes '1'
         $result.ExitCode | Should -Be 0
         $result.Log | Should -Match 'idle close is off'
         $result.Log | Should -Not -Match 'overrides'
@@ -299,6 +299,13 @@ Describe 'bridge-watchdog.ps1' {
         $result.ExitCode | Should -Be 0
         $result.Log | Should -Match 'watchdog started .*2 h.*dry run'
         $result.Log | Should -Match 'the tunnel is not running'
+    }
+}
+
+Describe 'tunnelReconnect setting' {
+    It 'defaults to true and can be turned off' {
+        (Read-LocalOffloadConfig -Path (New-TestConfig)).tunnelReconnect | Should -BeTrue
+        (Read-LocalOffloadConfig -Path (New-TestConfig -Extra @{ tunnelReconnect = $false })).tunnelReconnect | Should -BeFalse
     }
 }
 

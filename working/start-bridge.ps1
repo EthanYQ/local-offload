@@ -1,7 +1,7 @@
 #Requires -Version 7.0
 <#
 .SYNOPSIS
-    启动 LocalOffload 桥接（全局环境，与项目无关）：保活 SSH 反向隧道（22/9222）、扩展隧道、Mutagen 守护进程；tunnelIdleHours 大于 0 时另启空闲看门狗（bridge-watchdog.ps1）。
+    启动 LocalOffload 桥接（全局环境，与项目无关）：保活 SSH 反向隧道（22/9222）、扩展隧道、Mutagen 守护进程，以及看门狗（bridge-watchdog.ps1：断线重连、空闲关闭）。
 
 .DESCRIPTION
     不创建也不恢复任何项目的 Mutagen 会话：那是项目初始化的事，由推理端在项目目录里
@@ -24,7 +24,10 @@ param(
     # Start the tunnel's ssh.exe with no window of any kind (bridge-restart.ps1 runs this in the
     # desktop session while the user may be typing): a hidden console window can flash a
     # terminal and take the keyboard focus.
-    [switch]$Headless
+    [switch]$Headless,
+    # Run by the watchdog after a lost connection: the watchdog and anything else still
+    # running keep the code they were started with, so bridge.json keeps its code hash.
+    [switch]$Reconnect
 )
 
 $ErrorActionPreference = 'Stop'
@@ -123,6 +126,7 @@ function Start-ReverseTunnel {
         '-o', 'ExitOnForwardFailure=yes',
         '-o', 'ServerAliveInterval=30',
         '-o', 'ServerAliveCountMax=3',
+        '-o', 'ConnectTimeout=15',
         '-R', $forwards[0],
         '-R', $forwards[1],
         $Config.reasoningHost
@@ -187,23 +191,24 @@ function Test-RemoteTunnel {
     return $false
 }
 
-# Start bridge-watchdog.ps1 in the background when tunnelIdleHours is above 0 (or for a dry
-# run with the test override LOCAL_OFFLOAD_IDLE_MINUTES); stop a running one when it is 0.
+# Start bridge-watchdog.ps1 in the background when tunnelReconnect is on or tunnelIdleHours is
+# above 0 (or for a dry run with the test override LOCAL_OFFLOAD_IDLE_MINUTES); stop a running
+# one when neither holds.
 function Start-BridgeWatchdog {
     param([Parameter(Mandatory)]$Config)
     $dryRun = $env:LOCAL_OFFLOAD_WATCHDOG_DRYRUN -eq '1'
-    $enabled = $Config.tunnelIdleHours -gt 0 -or ($dryRun -and [bool]$env:LOCAL_OFFLOAD_IDLE_MINUTES)
+    $enabled = $Config.tunnelReconnect -or $Config.tunnelIdleHours -gt 0 -or ($dryRun -and [bool]$env:LOCAL_OFFLOAD_IDLE_MINUTES)
     $running = Get-BridgeWatchdog
     if (-not $enabled) {
-        if ((Stop-BridgeWatchdog).Stopped) { Write-Host 'tunnelIdleHours 为 0：已停止空闲看门狗。' }
+        if ((Stop-BridgeWatchdog).Stopped) { Write-Host '断线重连和空闲关闭都已关闭：已停止看门狗。' }
         return $true
     }
     # A watchdog no state file tracks (its settings are unknown) is stopped, never adopted.
     $orphans = @(Find-UntrackedBridgeProcess -Kind watchdog -TrackedId $(if ($running) { $running.Id } else { 0 }) | ForEach-Object Id)
     if ($orphans.Count) {
-        Write-Host "停止未记录在状态文件中的空闲看门狗（PID $($orphans -join ', ')）。"
+        Write-Host "停止未记录在状态文件中的看门狗（PID $($orphans -join ', ')）。"
         $alive = @(Stop-ProcessTrees -ProcessIds $orphans)
-        if ($alive.Count) { Write-StopFailure -What '空闲看门狗' -ProcessIds $alive }
+        if ($alive.Count) { Write-StopFailure -What '看门狗' -ProcessIds $alive }
     }
     if ($running) { return $true }
     $watchdogPath = Join-Path (Get-LocalOffloadDir) 'bridge-watchdog.ps1'
@@ -216,7 +221,7 @@ function Start-BridgeWatchdog {
     $logPath = Join-Path (Get-StateDirectory) 'watchdog.out.log'
     $processId = Start-DetachedCommand -Name 'watchdog' -Command $command -WorkingDirectory (Get-LocalOffloadDir) -LogPath $logPath
     if (-not $processId) {
-        Write-Host '警告：空闲看门狗未能启动；隧道不会自动关闭。' -ForegroundColor Yellow
+        Write-Host '警告：看门狗未能启动；隧道断开后不会重连，空闲时也不会关闭。' -ForegroundColor Yellow
         return $false
     }
     Write-StateJson -Name 'watchdog.json' -Value ([pscustomobject]@{
@@ -306,7 +311,11 @@ function Write-BridgeSummary {
         if ($extensionPorts.Count) {
             $rows['扩展隧道'] = if ((Get-ExtensionTunnel).Process) { "运行中，推理端 $($extensionPorts -join '、')" } else { '未运行' }
         }
-        $rows['空闲看门狗'] = if ($Config.tunnelIdleHours -le 0) { '关闭' } elseif (Get-BridgeWatchdog) { "空闲 $($Config.tunnelIdleHours) 小时后停止桥接" } else { '未运行' }
+        $duties = @(
+            if ($Config.tunnelReconnect) { '断线自动重连' }
+            if ($Config.tunnelIdleHours -gt 0) { "空闲 $($Config.tunnelIdleHours) 小时后停止桥接" }
+        )
+        $rows['看门狗'] = if (-not $duties.Count) { '关闭' } elseif (Get-BridgeWatchdog) { $duties -join '；' } else { '未运行' }
     }
     $rows['Mutagen'] = if ($null -eq $MutagenUp) { '未启动（-SkipMutagen）' } elseif ($MutagenUp) { '运行中' } else { '未运行' }
     $reasoning = if ($null -eq $ReasoningProxy) { '未检查' } else { Format-ProxyState $ReasoningProxy }
@@ -362,9 +371,11 @@ try {
         # The code this bridge runs, for bridge-restart -IfStale: recorded only with a tunnel
         # started here (an adopted or already running one may run older code).
         if ($script:TunnelStarted) {
+            $previous = Read-StateJson -Name 'bridge.json'
+            $keepHash = $Reconnect -and $previous -and $previous.PSObject.Properties['codeHash']
             Write-StateJson -Name 'bridge.json' -Value ([pscustomobject]@{
                     pid       = $tunnelPid
-                    codeHash  = Get-BridgeCodeHash
+                    codeHash  = $(if ($keepHash) { $previous.codeHash } else { Get-BridgeCodeHash })
                     startedAt = (Get-Date).ToString('o')
                 }) | Out-Null
         }
@@ -378,9 +389,9 @@ try {
         }
         # The watchdog first: a failing extension step must never leave the idle close off.
         try {
-            if (-not (Start-BridgeWatchdog -Config $config)) { $warnings += '空闲看门狗未能启动；隧道不会自动关闭。' }
+            if (-not (Start-BridgeWatchdog -Config $config)) { $warnings += '看门狗未能启动；隧道断开后不会重连，空闲时也不会关闭。' }
         } catch {
-            $warnings += "空闲看门狗未能启动：$($_.Exception.Message)"
+            $warnings += "看门狗未能启动：$($_.Exception.Message)"
         }
         # Ports of user extensions (docs/extending.md) ride a second tunnel; the main tunnel
         # does not depend on it.

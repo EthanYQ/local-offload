@@ -13,7 +13,9 @@
 #      tests/working/, PROTOCOL, the script itself) in the last 7 days; --retest runs it anyway.
 #   3. git tag -a vX.Y.Z, git push origin vX.Y.Z (--dry-run stops before this).
 #   4. the installed skill's reasoning/self-update.sh: both installs, Claude Code's setup,
-#      the bridge, the probe; both sides must end at vX.Y.Z.
+#      the bridge, the probe; both sides must end at vX.Y.Z. While another session uses the
+#      bridge (reasoning/bridge-users.sh) this step is left out: UPDATE=deferred, exit 3. The
+#      release is published; run the installed self-update.sh once the bridge is free.
 # Published tags are never moved: fix forward with a new version.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd -P)"
@@ -89,6 +91,12 @@ g push --quiet origin "$version" || die "git push origin $version failed; the lo
 ok "tagged and pushed $version"
 
 # ---------------------------------------------------------------- 4. update both installs
+if ! users="$("$ROOT/reasoning/bridge-users.sh")"; then
+  printf '%s\n' "$users"
+  warn "another session is using the bridge: neither install was updated. When it is done: $INSTALLED/reasoning/self-update.sh"
+  echo "UPDATE=deferred"
+  exit 3
+fi
 out="$("$INSTALLED/reasoning/self-update.sh")" || true
 printf '%s\n' "$out"
 [[ "$(value_of REASONING_TO "$out")" == "$version" && "$(value_of WORKING_TO "$out")" == "$version" ]] ||

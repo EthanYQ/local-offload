@@ -141,7 +141,9 @@ errlog="$(mktemp)"
 # script waits and reaches end of file when it is gone. -WatchCaller on the working side then
 # stops what the call started (the Windows sshd leaves it running otherwise).
 hold_dir="$(mktemp -d)"
-trap 'rm -f "$errlog"; rm -rf "$hold_dir"' EXIT
+mark_bridge_use "${CLAUDE_CODE_SESSION_ID:-}" "$$"
+use_file="$(bridge_use_dir)/$(bridge_session_id "${CLAUDE_CODE_SESSION_ID:-}")"
+trap 'rm -f "$errlog" "$use_file.run.$$"; rm -rf "$hold_dir"; mark_bridge_use "${CLAUDE_CODE_SESSION_ID:-}"' EXIT
 mkfifo "$hold_dir/in"
 # The read-write open never blocks; the read end handed to ssh then has a writer already.
 # shellcheck disable=SC2094

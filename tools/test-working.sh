@@ -2,7 +2,8 @@
 # Run the full Pester suite (tests/working, Windows-only tests included) on the working side,
 # from a throwaway copy of this checkout's working/, tests/working/ and PROTOCOL in
 # %TEMP%\lo-test-<random>. The installed skill is never touched; the copy is removed
-# afterwards, also on failure or Ctrl-C. For maintainers; needs the bridge up.
+# afterwards, also on failure or Ctrl-C. Four test files run at a time, each in a copy and a
+# process of its own. For maintainers; needs the bridge up.
 # A pass on committed code is recorded (tools/pester-cache.sh) so tools/release.sh can reuse it.
 #
 #   tools/test-working.sh [--timeout <seconds>]   (default 900)
@@ -43,9 +44,24 @@ info "running Pester in %TEMP%\\$name (up to ${timeout_sec}s)"
 script="$(cat <<PS
 if (-not (Get-Module -ListAvailable Pester | Where-Object Version -ge '5.5')) { Install-Module Pester -MinimumVersion 5.5 -Scope CurrentUser -Force -SkipPublisherCheck }
 Import-Module Pester -MinimumVersion 5.5
-\$r = Invoke-Pester "\$env:TEMP\\$name\\tests\\working" -Output Normal -PassThru
-"PESTER_PASSED=\$(\$r.PassedCount)"
-"PESTER_FAILED=\$(\$r.FailedCount)"
+\$root = "\$env:TEMP\\$name"
+\$files = @(Get-ChildItem "\$root\\tests\\working" -Filter *.Tests.ps1)
+# A file that dies without a result counts as one failure.
+\$results = @(\$files | ForEach-Object -ThrottleLimit 4 -Parallel {
+    \$copy = Join-Path \$using:root "run-\$(\$_.BaseName)"
+    New-Item -ItemType Directory -Force "\$copy\\tests" | Out-Null
+    Copy-Item "\$using:root\\working" "\$copy\\working" -Recurse
+    Copy-Item "\$using:root\\tests\\working" "\$copy\\tests\\working" -Recurse
+    Copy-Item "\$using:root\\PROTOCOL" \$copy
+    \$run = "Import-Module Pester -MinimumVersion 5.5; \`\$r = Invoke-Pester '\$copy\\tests\\working\\\$(\$_.Name)' -Output Normal -PassThru; 'FILE_RESULT=' + \`\$r.PassedCount + ' ' + (\`\$r.FailedCount + \`\$r.FailedContainersCount)"
+    \$output = @(& pwsh -NoProfile -NonInteractive -Command \$run 2>&1 | ForEach-Object { "\$_" })
+    \$match = \$output | Select-String '^FILE_RESULT=(\d+) (\d+)' | Select-Object -Last 1
+    \$passed, \$failed = if (\$match) { \$match.Matches[0].Groups[1, 2].Value } else { 0, 1 }
+    if ([int]\$failed) { \$output | Out-Host }
+    [pscustomobject]@{ Passed = [int]\$passed; Failed = [int]\$failed }
+})
+"PESTER_PASSED=\$((\$results | Measure-Object Passed -Sum).Sum)"
+"PESTER_FAILED=\$(if (\$files.Count) { (\$results | Measure-Object Failed -Sum).Sum } else { 1 })"
 PS
 )"
 out="$("$WORK" --timeout "$timeout_sec" --cmd - -NoFlush <<<"$script" 2>&1)" || true

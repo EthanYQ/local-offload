@@ -25,7 +25,7 @@ setup() {
   git init -q --bare -b main "$ORIGIN"
   git init -q -b main "$R"
   mkdir -p "$R/reasoning" "$R/tools" "$R/tests/working" "$R/working"
-  cp "$REPO_ROOT/reasoning/common.sh" "$R/reasoning/"
+  cp "$REPO_ROOT/reasoning/common.sh" "$REPO_ROOT/reasoning/bridge-users.sh" "$R/reasoning/"
   cp "$REPO_ROOT/tools/release.sh" "$REPO_ROOT/tools/pester-cache.sh" "$R/tools/"
   printf '#!/usr/bin/env bash\necho portable >>"$FAKE_LOG"\n' >"$R/tests/run-working-portable.sh"
   printf '#!/usr/bin/env bash\necho test-working >>"$FAKE_LOG"\n' >"$R/tools/test-working.sh"
@@ -136,4 +136,17 @@ pester_ran() { grep -qx test-working "$FAKE_LOG"; }
   f="$(echo "$LOCAL_OFFLOAD_PESTER_CACHE"/*)"
   grep -qx "commit=$(git -C "$R" rev-parse --short HEAD)" "$f"
   grep -qx "passed=42" "$f"
+}
+
+@test "a bridge in use publishes the release but updates neither install: exit 3" {
+  record_pass
+  mkdir -p "$BATS_TEST_TMPDIR/installed/reasoning" "$HOME/.cache/local-offload/bridge-use"
+  printf '#!/usr/bin/env bash\necho self-update >>"$FAKE_LOG"\n' >"$BATS_TEST_TMPDIR/installed/reasoning/self-update.sh"
+  chmod +x "$BATS_TEST_TMPDIR/installed/reasoning/self-update.sh"
+  touch "$HOME/.cache/local-offload/bridge-use/other.last"
+  LOCAL_OFFLOAD_INSTALLED="$BATS_TEST_TMPDIR/installed" run "$R/tools/release.sh" v1.1.0
+  [ "$status" -eq 3 ]
+  [[ "$output" == *"UPDATE=deferred"* ]]
+  git -C "$ORIGIN" rev-parse -q --verify refs/tags/v1.1.0
+  ! grep -q self-update "$FAKE_LOG"
 }

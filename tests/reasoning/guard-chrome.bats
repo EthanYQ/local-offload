@@ -7,6 +7,8 @@ load helpers
 
 setup() {
   GUARD="$REASONING_DIR/hooks/guard-chrome.sh"
+  export HOME="$BATS_TEST_TMPDIR/home"
+  mkdir -p "$HOME"
   export XDG_RUNTIME_DIR="$BATS_TEST_TMPDIR/run"
   mkdir -p "$XDG_RUNTIME_DIR"
   # Fake chrome-ready.sh: records each run and its arguments, exits FAKE_READY_EXIT (default 0).

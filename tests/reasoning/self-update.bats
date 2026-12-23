@@ -20,7 +20,7 @@ setup() {
   git init -q --bare -b main "$ORIGIN"
   git init -q -b main "$SRC"
   mkdir -p "$SRC/reasoning"
-  cp "$REASONING_DIR/self-update.sh" "$REASONING_DIR/common.sh" "$SRC/reasoning/"
+  cp "$REASONING_DIR/self-update.sh" "$REASONING_DIR/common.sh" "$REASONING_DIR/bridge-users.sh" "$SRC/reasoning/"
   # Stand-ins for the other steps: they log their arguments and answer as the test says.
   export FAKE_LOG="$BATS_TEST_TMPDIR/fake.log"
   cat >"$SRC/reasoning/work-task.sh" <<'EOF'
@@ -278,4 +278,18 @@ steps() { grep -v __version__ "$FAKE_LOG"; }
   [ "$status" -eq 0 ]
   [[ "$output" == *REASONING=updated* && "$output" == *WORKING=skipped* && "$output" == *PROBE=skipped* ]]
   [ ! -e "$FAKE_LOG" ]
+}
+
+@test "another session using the bridge defers the whole update; --force goes ahead" {
+  mkdir -p "$HOME/.cache/local-offload/bridge-use"
+  touch "$HOME/.cache/local-offload/bridge-use/other.last"
+  before="$(head_of)"
+  run "$INSTALL/reasoning/self-update.sh"
+  [ "$status" -eq 3 ]
+  [[ "$output" == *"USER=other"* && "$output" == *"REASONING=busy"* ]]
+  [ "$(head_of)" = "$before" ]
+  [ ! -e "$FAKE_LOG" ]
+  run "$INSTALL/reasoning/self-update.sh" --force
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"REASONING=updated"* ]]
 }

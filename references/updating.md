@@ -10,6 +10,7 @@ It updates this side, then the working side, re-runs `setup-claude.sh`, restarts
 
 | Result | Do this |
 | --- | --- |
+| `REASONING=busy` (exit 3) | Another session uses the bridge (`USER=` lines); nothing was updated. Tell the user, and run it again when `bridge-users.sh` prints `IN_USE=0`. Use `--force` only when the user says so. |
 | exit 0 | Read `~/.claude/skills/local-offload/CHANGELOG.md`: the entries after `REASONING_FROM` up to `REASONING_TO`. Do their Upgrade steps the script does not do; ask the user only for what needs them (a UAC prompt). |
 | `REASONING=dirty` / `WORKING=dirty` (exit 2) | That checkout has uncommitted changes, listed above. Tell the user; never overwrite them. |
 | `WORKING=unreachable` | The tunnel is down: [recovery.md](recovery.md), first row; then run the update again. |

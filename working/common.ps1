@@ -186,6 +186,8 @@ function Read-LocalOffloadConfig {
         chromeProfileDir     = [string](Get-ConfigProperty $raw 'chromeProfileDir' 'C:\Temp\chrome-remote-dev')
         # Hours without an SSH session or CDP client before the watchdog stops the bridge; 0 = never.
         tunnelIdleHours      = [int](Get-ConfigProperty $raw 'tunnelIdleHours' 0)
+        # Whether the watchdog opens the tunnels again after a lost connection.
+        tunnelReconnect      = [bool](Get-ConfigProperty $raw 'tunnelReconnect' $true)
         # User extensions live outside this checkout (docs/extending.md).
         extensionsPath       = [Environment]::ExpandEnvironmentVariables([string](Get-ConfigProperty $raw 'extensionsPath' (Join-Path $env:USERPROFILE '.local-offload\extensions')))
         globalTasks          = $globalTasks
@@ -1321,7 +1323,7 @@ function Stop-BridgeWatchdog {
     $ids = @(@($trackedId | Where-Object { $_ }) + @(Find-UntrackedBridgeProcess -Kind watchdog -TrackedId $trackedId | ForEach-Object Id))
     $alive = @(Stop-ProcessTrees -ProcessIds $ids)
     if ($trackedId -notin $alive) { Remove-StateJson -Name 'watchdog.json' }
-    if ($alive.Count) { Write-StopFailure -What '空闲看门狗' -ProcessIds $alive }
+    if ($alive.Count) { Write-StopFailure -What '看门狗' -ProcessIds $alive }
     return [pscustomobject]@{ Stopped = ($ids.Count -gt 0 -and -not $alive.Count); Failed = [bool]$alive.Count }
 }
 
@@ -1589,8 +1591,17 @@ function Get-BridgeCodeState {
     return 'current'
 }
 
-# Create (or overwrite) the desktop shortcuts "local-offload bridge" (start-bridge.cmd)
-# and "local-offload bridge (stop)" (stop-bridge.cmd) for this checkout. Returns the
+# Seconds to wait before the next attempt after $Failures failed ones in a row: 5, 10, 20,
+# 40, then 60.
+function Get-ReconnectDelay {
+    param([Parameter(Mandatory)][int]$Failures)
+    if ($Failures -le 0) { return 0 }
+    return [int][Math]::Min(60, 5 * [Math]::Pow(2, [Math]::Min($Failures, 10) - 1))
+}
+
+# Create (or overwrite) the desktop shortcuts "local-offload bridge" (start-bridge.cmd),
+# "local-offload bridge (stop)" (stop-bridge.cmd) and "local-offload agent"
+# (agent-terminal.cmd: a terminal on the reasoning side) for this checkout. Returns the
 # .lnk paths, comma-separated.
 function New-BridgeShortcutFile {
     $shell = New-Object -ComObject WScript.Shell
@@ -1599,7 +1610,9 @@ function New-BridgeShortcutFile {
             @{ Name = 'local-offload bridge'; Script = 'start-bridge.cmd'; Icon = 'imageres.dll,170'
                Description = 'Start the local-offload bridge (sync, tunnel, GPU Chrome)' },
             @{ Name = 'local-offload bridge (stop)'; Script = 'stop-bridge.cmd'; Icon = 'shell32.dll,27'
-               Description = 'Stop the local-offload bridge (tunnels, sync, debug Chrome)' })) {
+               Description = 'Stop the local-offload bridge (tunnels, sync, debug Chrome)' },
+            @{ Name = 'local-offload agent'; Script = 'agent-terminal.cmd'; Icon = 'imageres.dll,262'
+               Description = 'Agent terminal on the reasoning side; reconnects after a lost connection' })) {
         $target = Join-Path (Get-LocalOffloadDir) $entry.Script
         if (-not (Test-Path -LiteralPath $target)) { throw "找不到 $target" }
         $path = Join-Path $desktop "$($entry.Name).lnk"

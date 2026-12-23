@@ -102,9 +102,24 @@ reasoning/probe.sh                                       # 推理端
 
 开机或重新登录后，在工作端双击桌面上的 **local-offload bridge** 启动器（指向 `working\start-bridge.cmd`，部署时创建，也可用 `setup-host.ps1 -DesktopShortcut` 创建）。它启动同步和隧道，结尾显示两端代理的状态和一条色带：绿色 `OK` 表示就绪，窗口 10 秒后关闭；有警告或失败时保留窗口并显示原因。重复运行是安全的。停止桥接时双击 **local-offload bridge (stop)**（指向 `working\stop-bridge.cmd`，与启动器一同创建）。
 
+连接意外断开（网络中断、睡眠后唤醒）时，看门狗自动重新建立隧道。停止桥接或空闲关闭后不会重连。
+
 设置 `tunnelIdleHours` 后，桥接在空闲该时长后自动停止（默认关闭），判断方法与限制见 [docs/setup-working-side.md](docs/setup-working-side.md#4-启动与停止)。
 
-只有工作端能建立隧道，隧道是推理端访问工作端的唯一通道。桥接是全局环境，不涉及任何项目。隧道建立后，其余维护（Chrome 启动与重启、Vite 等服务的启停、各项目 Mutagen 会话的创建与恢复）由推理端的 agent 完成；隧道断开时，它会提示用户重新运行快捷方式。这些操作都在后台执行，不打开窗口、不抢占焦点；调试 Chrome 被其他窗口遮挡时仍正常渲染。
+只有工作端能建立隧道，隧道是推理端访问工作端的唯一通道。桥接是全局环境，不涉及任何项目。隧道建立后，其余维护（Chrome 启动与重启、Vite 等服务的启停、各项目 Mutagen 会话的创建与恢复）由推理端的 agent 完成；隧道没有自动恢复时，它会提示用户重新运行快捷方式。这些操作都在后台执行，不打开窗口、不抢占焦点；调试 Chrome 被其他窗口遮挡时仍正常渲染。
+
+### agent 终端
+
+双击桌面上的 **local-offload agent**（指向 `working\agent-terminal.cmd`）打开 agent 终端。agent 在推理端的 tmux 会话中运行，工作端只显示终端：
+
+- 连接断开时 agent 继续工作，终端自动重连并回到同一个会话。
+- 关闭窗口不会结束 agent。再次打开时回到最近使用的、没有窗口的会话，没有则新建并运行 `claude -c`。
+- 结束会话：退出 Claude Code，再在 shell 中运行 `exit`。
+- 滚轮翻看输出；拖动鼠标选中即复制；按住 Shift 拖动使用终端自身的选择。
+
+总是新建会话：`pwsh -NoProfile -File <skill>\working\agent-terminal.ps1 -New`（`-Dir`、`-Command` 指定推理端的目录和命令）。没有窗口的会话仍占用推理端内存，用 `reasoning/agent-session.sh --list` 查看，`--kill <会话>` 结束。推理端需要安装 tmux；推理端重启后会话不保留，对话用 `claude --resume` 继续。
+
+agent 终端不经过桥接的隧道，两者各自重连。隧道断开时正在运行的 `$WORK` 命令会失败，恢复后需要重新运行。
 
 ### 多个项目
 
@@ -168,12 +183,14 @@ Mutagen 双向同步每个项目目录，排除 `node_modules`、`.git`、`dist`
 ~/.claude/skills/local-offload/reasoning/self-update.sh   # --channel main：跟踪 main 的最新提交（用于测试）
 ```
 
+其他会话正在使用桥接时不更新任何一端（`REASONING=busy`，退出码 3），等它们用完再运行；`--force` 立即更新。判断方法见 `reasoning/bridge-users.sh`。
+
 按顺序执行：
 
 1. 推理端副本更新到最新的发布版本；之后的步骤都由更新后的脚本执行。
 2. 工作端副本更新到同一版本（`work-task.sh self-update`）。
 3. 重新运行 `setup-claude.sh`（hook、浏览器 MCP、`claude` 的 shell 包装函数）。
-4. 桥接代码有变化时重启桥接：工作端在桌面会话中先开一条救援隧道（只转发 SSH，10 分钟后自动关闭），再停止并重新启动隧道、空闲看门狗和扩展隧道。项目同步和调试 Chrome 不中断，不出现窗口。重启失败时，agent 通过救援隧道读取日志并处理。
+4. 桥接代码有变化时重启桥接：工作端在桌面会话中先开一条救援隧道（只转发 SSH，10 分钟后自动关闭），再停止并重新启动隧道、看门狗和扩展隧道。项目同步和调试 Chrome 不中断，不出现窗口。重启失败时，agent 通过救援隧道读取日志并处理。
 5. 运行 `probe.sh`。
 
 最后几行是 `KEY=value` 结果（`REASONING=`、`WORKING=`、`CLAUDE_RESTART=`、`BRIDGE=`、`PROBE=` 等），含义见脚本开头的说明。hook 或浏览器 MCP 有变化时（`CLAUDE_RESTART=needed`），agent 在当前终端里重启 Claude Code 并继续同一对话：需要通过 `setup-claude.sh` 加入 `~/.bashrc` 的 `claude` 包装函数启动；未通过它启动时，由用户重启一次。只有需要提权的升级步骤（UAC 确认）需要用户操作，见 [CHANGELOG.md](CHANGELOG.md) 中对应版本的 Upgrade。

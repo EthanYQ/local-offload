@@ -1,7 +1,7 @@
 #Requires -Version 7.0
 <#
 .SYNOPSIS
-    重启桥接（主隧道、空闲看门狗、扩展隧道），让它运行 self-update 拉下来的新代码。
+    重启桥接（主隧道、看门狗、扩展隧道），让它运行 self-update 拉下来的新代码。
 
 .DESCRIPTION
     由计划任务 LocalOffload-BridgeRestart 在用户的桌面会话里运行（run-task.ps1 -Task bridge-restart

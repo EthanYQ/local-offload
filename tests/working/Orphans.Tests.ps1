@@ -279,7 +279,7 @@ Describe 'stop-bridge reports processes it could not stop' {
         Mock Stop-ReverseTunnel { $true }
         Mock Stop-ExtensionTunnel { $false }
         $survivors = @(Stop-BridgeProcesses -Config $null 6>$null)
-        $survivors | Should -Be @('空闲看门狗', '扩展隧道')
+        $survivors | Should -Be @('看门狗', '扩展隧道')
     }
 
     It 'Stop-BridgeProcesses returns nothing when everything stopped' {

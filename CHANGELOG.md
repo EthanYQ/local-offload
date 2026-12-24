@@ -7,6 +7,20 @@ side** is the host where the agent runs (Linux).
 Entries from v1.0.0 on are headed by the release tag: `## vX.Y.Z — <date>`. A protocol change
 (`PROTOCOL`) raises the minor version while at 1.x and is named in its entry.
 
+## Unreleased
+
+### Fixed
+
+- `setup-host.ps1 -Install` no longer leaves the system `ssh-agent` service enabled after it installs OpenSSH: the service goes back to its state before the install, or is disabled if it was not there. While it runs, SourceTree fails to start with `'ssh-agent' failed … Access is denied`.
+
+### Changed
+
+- `setup-host.ps1 -StopSshAgentService` disables the service instead of setting it to manual start, so that other programs cannot start it again.
+
+### Upgrade
+
+- If SourceTree shows this error, run `setup-host.ps1 -StopSshAgentService` once on the working side, in an administrator PowerShell. The bridge does not use the service.
+
 ## v1.10.3 — 2026-12-24
 
 ### Fixed

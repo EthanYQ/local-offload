@@ -198,6 +198,35 @@ function Ensure-OpenSshService {
     }
 }
 
+# 桥接不使用 ssh-agent 服务，但 OpenSSH 的安装程序会启用并启动它。系统级 agent 以
+# LocalSystem 运行，SourceTree 等 GUI 工具读取该进程时报 Access is denied。
+function Get-SshAgentState {
+    $service = Get-Service -Name ssh-agent -ErrorAction SilentlyContinue
+    if (-not $service) { return $null }
+    return @{ Running = ("$($service.Status)" -ne 'Stopped'); StartType = "$($service.StartType)" }
+}
+
+function Disable-SshAgentService {
+    Stop-Service -Name ssh-agent -Force
+    Set-Service -Name ssh-agent -StartupType Disabled
+}
+
+# 执行安装步骤，然后把 ssh-agent 服务恢复到之前的状态；之前没有该服务时将其禁用。
+function Invoke-KeepingSshAgent {
+    param([Parameter(Mandatory)][scriptblock]$Action)
+    $before = Get-SshAgentState
+    try {
+        & $Action
+    } finally {
+        $after = Get-SshAgentState
+        if ($after) {
+            if (-not $before) { $before = @{ Running = $false; StartType = 'Disabled' } }
+            if ($after.Running -and -not $before.Running) { Stop-Service -Name ssh-agent -Force }
+            if ($after.StartType -ne $before.StartType) { Set-Service -Name ssh-agent -StartupType $before.StartType }
+        }
+    }
+}
+
 function Test-OpenSshServer {
     Write-Section 'OpenSSH Server'
     $sshdExe = Get-OpenSshExecutable
@@ -206,8 +235,10 @@ function Test-OpenSshServer {
     if (-not $sshdExe -and -not $service) {
         Write-Check -Name 'sshd' -Ok $false -Detail '未安装'
         if ($Install) {
-            Install-OpenSshServer
-            Ensure-OpenSshService
+            Invoke-KeepingSshAgent {
+                Install-OpenSshServer
+                Ensure-OpenSshService
+            }
             $sshdExe = Get-OpenSshExecutable
             $service = Get-Service sshd -ErrorAction SilentlyContinue
         } else {
@@ -219,7 +250,7 @@ function Test-OpenSshServer {
     }
 
     if ($sshdExe -and -not $service -and $Install) {
-        Ensure-OpenSshService
+        Invoke-KeepingSshAgent { Ensure-OpenSshService }
         $service = Get-Service sshd -ErrorAction SilentlyContinue
     }
 
@@ -254,16 +285,12 @@ function Test-OpenSshServer {
     $sshdConfig = Join-Path $env:ProgramData 'ssh\sshd_config'
     Write-Host "  sshd_config: $sshdConfig"
 
-    # SourceTree 等 GUI 工具使用用户级 ssh-agent；LocalSystem 的系统级 agent 会导致 Access is denied。
     $agentService = Get-Service ssh-agent -ErrorAction SilentlyContinue
     if ($agentService) {
         if ($StopSshAgentService) {
-            if ($agentService.Status -ne 'Stopped') {
-                Write-Host '停止系统级 ssh-agent 服务（避免与 SourceTree 等用户级 agent 冲突）...'
-                Stop-Service -Name ssh-agent -Force
-            }
-            Set-Service -Name ssh-agent -StartupType Manual
-            Write-Check -Name 'ssh-agent' -Ok $true -Detail 'Status=Stopped, StartMode=Manual'
+            Write-Host '停止并禁用系统级 ssh-agent 服务（避免与 SourceTree 等用户级 agent 冲突）...'
+            Disable-SshAgentService
+            Write-Check -Name 'ssh-agent' -Ok $true -Detail 'Status=Stopped, StartMode=Disabled'
         } elseif ($agentService.Status -eq 'Running' -or $agentService.StartType -eq 'Automatic') {
             Write-Host '  提示：系统级 ssh-agent 正在运行/自动启动，可能与 SourceTree 等用户级 agent 冲突。'
             Write-Host '  修复：pwsh -NoProfile -File .\working\setup-host.ps1 -StopSshAgentService'

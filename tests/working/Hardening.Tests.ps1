@@ -13,7 +13,7 @@ BeforeAll {
     # setup-host.ps1 and bridge-watchdog.ps1 run their main part when dot-sourced: load
     # only the functions under test.
     foreach ($entry in @(
-            @{ File = 'setup-host.ps1'; Names = @('Split-AuthorizedKeyLine', 'Format-AuthorizedKeyLine', 'Update-AuthorizedKeyLines', 'Update-AuthorizedKeysFile', 'Get-UnrestrictedBridgeKeyLines') },
+            @{ File = 'setup-host.ps1'; Names = @('Split-AuthorizedKeyLine', 'Format-AuthorizedKeyLine', 'Update-AuthorizedKeyLines', 'Update-AuthorizedKeysFile', 'Get-UnrestrictedBridgeKeyLines', 'Get-SshAgentState', 'Disable-SshAgentService', 'Invoke-KeepingSshAgent') },
             @{ File = 'bridge-watchdog.ps1'; Names = @('Test-BridgeIdle', 'Measure-BridgeActivity', 'Get-ExtensionWorkingPorts') })) {
         $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $script:WorkingDir $entry.File), [ref]$null, [ref]$null)
         foreach ($name in $entry.Names) {
@@ -322,5 +322,65 @@ Describe 'tunnelIdleHours setting' {
         $path = New-TestConfig
         & pwsh -NoProfile -File (Join-Path $script:WorkingDir 'init-config.ps1') -ConfigPath $path -TunnelIdleHours 8 *> $null
         (Get-Content -LiteralPath $path -Raw | ConvertFrom-Json).tunnelIdleHours | Should -Be 8
+    }
+}
+
+Describe 'ssh-agent service during the OpenSSH install' {
+    BeforeAll {
+        # The service cmdlets do not exist on Linux: give Mock something to replace.
+        foreach ($name in 'Get-Service', 'Stop-Service', 'Set-Service') {
+            if (-not (Get-Command $name -ErrorAction SilentlyContinue)) {
+                Set-Item -Path "function:$name" -Value { param($Name, $StartupType, [switch]$Force) }
+            }
+        }
+    }
+
+    BeforeEach {
+        $script:Agent = $null
+        Mock Get-Service { $script:Agent }
+        Mock Stop-Service { $script:Agent.Status = 'Stopped' }
+        Mock Set-Service { $script:Agent.StartType = $StartupType }
+        # What the OpenSSH MSI does.
+        $script:Installer = { $script:Agent = [pscustomobject]@{ Status = 'Running'; StartType = 'Automatic' } }
+    }
+
+    It 'puts back a disabled service' {
+        $script:Agent = [pscustomobject]@{ Status = 'Stopped'; StartType = 'Disabled' }
+        Invoke-KeepingSshAgent $script:Installer
+        $script:Agent.Status | Should -Be 'Stopped'
+        $script:Agent.StartType | Should -Be 'Disabled'
+    }
+
+    It 'disables a service the installer added' {
+        Invoke-KeepingSshAgent $script:Installer
+        $script:Agent.Status | Should -Be 'Stopped'
+        $script:Agent.StartType | Should -Be 'Disabled'
+    }
+
+    It 'leaves a service the user already runs alone' {
+        $script:Agent = [pscustomobject]@{ Status = 'Running'; StartType = 'Automatic' }
+        Invoke-KeepingSshAgent $script:Installer
+        $script:Agent.Status | Should -Be 'Running'
+        $script:Agent.StartType | Should -Be 'Automatic'
+        Should -Invoke Stop-Service -Times 0
+        Should -Invoke Set-Service -Times 0
+    }
+
+    It 'puts the service back when the install fails, and passes the error on' {
+        $script:Agent = [pscustomobject]@{ Status = 'Stopped'; StartType = 'Disabled' }
+        { Invoke-KeepingSshAgent { & $script:Installer; throw 'install failed' } } | Should -Throw 'install failed'
+        $script:Agent.StartType | Should -Be 'Disabled'
+    }
+
+    It 'does nothing without the service' {
+        Invoke-KeepingSshAgent { }
+        Should -Invoke Set-Service -Times 0
+    }
+
+    It 'Disable-SshAgentService stops and disables it' {
+        & $script:Installer
+        Disable-SshAgentService
+        $script:Agent.Status | Should -Be 'Stopped'
+        $script:Agent.StartType | Should -Be 'Disabled'
     }
 }

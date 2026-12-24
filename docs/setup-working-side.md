@@ -22,12 +22,12 @@ pwsh -NoProfile -File .\working\setup-host.ps1 -Install   # 安装缺失组件�
 
 | 参数 | 作用 |
 | --- | --- |
-| `-Install` | 安装缺失组件。OpenSSH Server 优先使用 winget 的官方 MSI（DISM 可选功能在部分机器上会长时间停在 CBS）；`sshd` 服务注册丢失时用 `sc.exe create` 重建 |
+| `-Install` | 安装缺失组件。OpenSSH Server 优先使用 winget 的官方 MSI（DISM 可选功能在部分机器上会长时间停在 CBS）；`sshd` 服务注册丢失时用 `sc.exe create` 重建。安装后，`ssh-agent` 服务恢复到安装前的状态；原先没有该服务时将其禁用 |
 | `-MutagenInstallDir 'C:\Tools\Mutagen'` | Mutagen 不在 winget 中，默认从 GitHub Releases 下载到 `%LOCALAPPDATA%\Mutagen\bin` 并加入用户 PATH；此参数指定其他位置 |
 | `-AuthorizedKeyPath <file.pub>` | 把推理端公钥加入 `sshd` 实际读取的文件：管理员账户为 `C:\ProgramData\ssh\administrators_authorized_keys`，否则为 `%USERPROFILE%\.ssh\authorized_keys`。该行以 `restrict` 开头：禁止端口转发、agent 转发、X11 转发和 pty，命令、`scp` 和 `sftp` 不受影响（所有隧道都由工作端发起）。文件中已有同一公钥（无论选项和注释）时就地改写该行，不重复追加；文件有改动时，原文件备份为同目录的 `<文件名>.bak-<yyyyMMdd-HHmmss>`。ACL 处理不变。不带此参数时不改文件，只检查：注释以 `local-offload` 开头的公钥没有 `restrict` 时报 `key restrict`，并给出修复命令 |
 | `-FixAuthorizedKeysAcl` | 将 `administrators_authorized_keys` 的 ACL 设为仅 Administrators 和 SYSTEM |
 | `-OpenFirewall` | 开放 22 端口入站。反向隧道只使用回环地址，默认不需要；仅用于局域网 SSH。注意：sshd 默认监听所有网卡并允许密码登录，OpenSSH 安装程序通常已自行添加 22 端口入站规则；不需要局域网 SSH 时，可选在 `sshd_config` 中设置 `ListenAddress 127.0.0.1` 或禁用该规则，见 [威胁模型](architecture.md#威胁模型) |
-| `-StopSshAgentService` | 停止系统级 `ssh-agent` 并改为手动启动。winget 的 OpenSSH MSI 将其注册为自动启动的 LocalSystem 服务，会与 SourceTree 等 GUI 工具的用户级 agent 冲突（`Access is denied`） |
+| `-StopSshAgentService` | 停止并禁用系统级 `ssh-agent` 服务。桥接不使用它；它以 LocalSystem 运行时，会与 SourceTree 等 GUI 工具的用户级 agent 冲突（`Access is denied`）。需要 agent 保存带密码的私钥时，使用 Git 自带的用户级 `ssh-agent` |
 | `-SkipScheduledTask` | 不注册计划任务 |
 | `-DesktopShortcut` | 在桌面创建快捷方式 “local-offload bridge”（`working\start-bridge.cmd`）和 “local-offload bridge (stop)”（`working\stop-bridge.cmd`） |
 | `-Elevate` | 当前终端未提权时，经 UAC 以相同参数重新启动自身，等待结束并回放输出（`working/.state/setup-host-elevated.log`），退出码与提权进程一致；UAC 被拒绝时退出码为 3。供 agent 等非管理员终端使用 |

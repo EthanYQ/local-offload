@@ -15,7 +15,7 @@
 | `setup-ssh-alias.sh` 提示公钥未授权 | 在工作端管理员 PowerShell 中执行它输出的命令（调用 `setup-host.ps1 -AuthorizedKeyPath … -FixAuthorizedKeysAcl`） |
 | 执行 `pwsh.exe` 报 `Access is denied` 或 `The system cannot execute the specified program` | 工作端安装的是 Store 版 PowerShell，Session 0 无法执行。安装 MSI 版或便携版，将目录加到机器级 PATH 前部，重启 `sshd`，并用 `setup-ssh-alias.sh --pwsh` 指定其绝对路径 |
 | `sshd` 服务不存在，但 `System32\OpenSSH\sshd.exe` 存在 | `sc.exe create sshd binPath= "C:\Windows\System32\OpenSSH\sshd.exe" start= auto`，然后 `Start-Service sshd`（`setup-host.ps1 -Install` 会自动处理） |
-| SourceTree 报 `'ssh-agent' failed ... Access is denied` | 系统级 `ssh-agent`（LocalSystem）与 SourceTree 的用户级 agent 冲突：`setup-host.ps1 -StopSshAgentService` |
+| SourceTree 报 `'ssh-agent' failed ... Access is denied` | 系统级 `ssh-agent`（LocalSystem）正在运行，与 SourceTree 的用户级 agent 冲突。在管理员 PowerShell 中运行 `setup-host.ps1 -StopSshAgentService` 停止并禁用它，然后重新打开 SourceTree。桥接不使用该服务 |
 | 中文输出乱码 | 所有入口均已设置 UTF-8；确认调用端终端也使用 UTF-8 解码 |
 | 经 `ssh working-side` 登录工作端后，再从工作端 `ssh` 推理端时无输出且不退出 | Win32-OpenSSH 客户端在服务会话（Session 0）中的已知行为。`probe.ps1 -Reasoning` 和部署流程须在 Windows 桌面会话中运行（工作端桌面上的 agent 或终端），不要通过 `work-task.sh --cmd` 运行。`work-task.sh` 退出或被结束后，工作端会结束该调用启动的进程（记录在 `working/run-task.log`） |
 

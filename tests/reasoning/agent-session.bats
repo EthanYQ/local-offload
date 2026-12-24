@@ -174,7 +174,7 @@ record() {
 }
 
 @test "one title watcher per tmux server, which ends with it" {
-  watchers() { [ "$(pgrep -fc "agent-titles.sh $HOME/")" -eq "$1" ]; }
+  watchers() { [ "$(pgrep -fc "^bash [^ ]*agent-titles.sh $HOME/")" -eq "$1" ]; }
   unset CLAUDE_CONFIG_DIR
   terminal --client a --command 'sleep 60'
   wait_for watchers 1
@@ -184,4 +184,19 @@ record() {
   wait_for watchers 1
   tmux -L "$LOCAL_OFFLOAD_TMUX_SOCKET" kill-server
   wait_for watchers 0
+}
+
+@test "replacing the title watcher prints nothing over the agent" {
+  unset CLAUDE_CONFIG_DIR
+  watcher() { tmux -L "$LOCAL_OFFLOAD_TMUX_SOCKET" show-options -gqv @lo_titles_pid 2>/dev/null; }
+  replaced() { [ -n "$(watcher)" ] && [ "$(watcher)" != "$1" ]; }
+  terminal --client a --command 'sleep 60'
+  wait_for replaced ""
+  old="$(watcher)"
+  terminal --client b --command 'sleep 60'
+  wait_for replaced "$old"
+  sleep 0.5
+  [ ! -e "/proc/$old" ]
+  # tmux shows the output of a failed run-shell job in view mode.
+  [ "$(tmux -L "$LOCAL_OFFLOAD_TMUX_SOCKET" list-panes -a -F '#{pane_in_mode}' | sort -u)" = 0 ]
 }

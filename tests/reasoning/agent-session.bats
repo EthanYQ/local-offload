@@ -5,7 +5,7 @@ load helpers
 
 setup() {
   command -v tmux >/dev/null || skip "tmux not installed"
-  unset TMUX
+  unset TMUX LOCAL_OFFLOAD_PASTA_ACTIVE LOCAL_OFFLOAD_NO_PASTA
   export TERM=xterm-256color
   export HOME="$BATS_TEST_TMPDIR/home"
   export LOCAL_OFFLOAD_TMUX_SOCKET="lo-test-$BATS_TEST_NUMBER-$$"
@@ -199,4 +199,13 @@ record() {
   [ ! -e "/proc/$old" ]
   # tmux shows the output of a failed run-shell job in view mode.
   [ "$(tmux -L "$LOCAL_OFFLOAD_TMUX_SOCKET" list-panes -a -F '#{pane_in_mode}' | sort -u)" = 0 ]
+}
+
+@test "LOCAL_OFFLOAD_NO_PASTA=1 reaches a session of a running tmux server" {
+  terminal --client a --command 'sleep 60'
+  wait_for count_is attached 1
+  export LOCAL_OFFLOAD_NO_PASTA=1
+  terminal --client b --new --command 'echo "$LOCAL_OFFLOAD_NO_PASTA:$LOCAL_OFFLOAD_PASTA_ACTIVE" >out; sleep 60'
+  wait_for test -s "$D/out"
+  [ "$(cat "$D/out")" = "1:" ]
 }

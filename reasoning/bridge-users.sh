@@ -33,7 +33,9 @@ done
 for file in "$dir"/*.run.*; do
   pid="${file##*.}"
   id="$(basename "$file" ".run.$pid")"
-  if [[ "$pid" =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null; then state[$id]=running; else rm -f "$file"; fi
+  # A lock nobody holds: the call was killed, or began this moment and takes the lock next.
+  mtime="$(stat -c %Y "$file" 2>/dev/null)" || continue
+  if flock -n "$file" true 2>/dev/null && ((EPOCHSECONDS - mtime >= 5)); then rm -f "$file"; else state[$id]=running; fi
 done
 count=0
 for id in "${!state[@]}"; do

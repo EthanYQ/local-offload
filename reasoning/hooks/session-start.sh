@@ -32,7 +32,7 @@ main() {
 
   update=$(update_note)
   pasta_note=""
-  if [[ ${LOCAL_OFFLOAD_PASTA_ACTIVE:-} != 1 ]]; then
+  if [[ ${LOCAL_OFFLOAD_PASTA_ACTIVE:-} != 1 && ${LOCAL_OFFLOAD_NO_PASTA:-0} != 1 ]]; then
     pasta_note=' WARNING: this session is not inside a pasta network namespace: ss -tn here shows this host'\''s connections; run reasoning/setup-pasta.sh as root, then restart Claude Code.'
   fi
   if ! tcp_listening "$WORK_SSH_PORT"; then

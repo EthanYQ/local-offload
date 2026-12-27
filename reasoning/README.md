@@ -21,6 +21,8 @@
 | `hooks/guard-private.sh` | Claude Code PreToolUse hook（Bash、Read、Grep、Edit、Write）：拒绝读取或修改 `proxy.url`、输出代理变量或 git、npm 代理设置的命令；用户同意后，以 `LOCAL_OFFLOAD_ALLOW_PROXY_READ=1 ` 开头的 Bash 命令放行 |
 | `agent-session.sh` | 在 tmux 中运行 agent，由工作端的 `agent-terminal.ps1` 经 SSH 调用。依次接入：同一 `--client` 之前的会话；目录相同、没有终端的最近会话（`--new` 时跳过）；新会话（`--command`；默认继续该目录最近的对话，已在别处打开时开始新对话）。使用独立的 tmux 服务器（socket `local-offload`，配置 `shell/agent-tmux.conf`），不影响用户自己的 tmux。`--list` 列出会话，`--kill <会话>` 结束会话 |
 | `agent-titles.sh` | 由 `agent-session.sh` 在 tmux 服务器中启动，每个服务器一个，随服务器结束。每秒读取 Claude Code 的会话记录（`~/.claude/sessions/<pid>.json`），标出正在工作的会话，窗口标题据此显示 `◐` 或 `✳` |
+| `pasta-netns.sh` | 在 pasta 网络命名空间中运行命令（`-- <命令>`），由 `agent-session.sh` 和 `claude` 包装函数调用。会话内看不到主机的连接表，环境变量中没有 `SSH_CLIENT` 和 `SSH_CONNECTION`；用户和 uid 不变；PID 属于独立的命名空间。`--check` 检查本机能否这样运行。`LOCAL_OFFLOAD_NO_PASTA=1` 时调用方不使用它 |
+| `setup-pasta.sh` | 以 root 运行一次：安装 passt；在限制非特权用户命名空间的 Ubuntu 24.04+ 上写入并加载 AppArmor 配置。可重复运行 |
 | `bridge-users.sh` | 其他会话是否正在使用桥接：有 `work-task.sh` 调用正在运行，或 10 分钟内有过调用或浏览器操作。输出 `USER=` 和 `IN_USE=`；退出码 0 无人使用 / 3 使用中。`self-update.sh` 和 `tools/release.sh` 更新前检查 |
 | `common.sh` | 以上脚本共用的函数，仅供 `source` |
 

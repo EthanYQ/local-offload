@@ -109,3 +109,44 @@ SH
   run "$REASONING_DIR/relaunch-claude.sh" "go on"
   [ "$status" -eq 3 ]
 }
+
+@test "each start gets a request file of its own" {
+  printf '#!/bin/bash\necho "$LOCAL_OFFLOAD_RELAUNCH_FILE"\n' >"$BATS_TEST_TMPDIR/bin/claude"
+  run bash -c 'source "$1"; claude; claude' _ "$REASONING_DIR/shell/claude-relaunch.bash"
+  [ "${#lines[@]}" -eq 2 ]
+  [ "${lines[0]}" != "${lines[1]}" ]
+  [[ "${lines[0]}" == "$HOME/.claude/relaunch/"* ]]
+}
+
+# The installed skill with a pasta-netns.sh that runs the command without a namespace.
+fake_netns() {
+  local dir="$HOME/.claude/skills/local-offload/reasoning"
+  mkdir -p "$dir"
+  ln -s "$REASONING_DIR/shell" "$dir/shell"
+  cat >"$dir/pasta-netns.sh" <<'SH'
+#!/bin/bash
+[[ "$1" == --check ]] && exit "${FAKE_CHECK:-0}"
+echo entered >>"$BATS_TEST_TMPDIR/netns.log"
+shift
+LOCAL_OFFLOAD_PASTA_ACTIVE=1 exec "$@"
+SH
+  chmod +x "$dir/pasta-netns.sh"
+}
+
+@test "through the namespace: same arguments, the replaced alias, back in the shell" {
+  fake_netns
+  printf '#!/bin/bash\necho "aliased $*"\nexit 7\n' >"$BATS_TEST_TMPDIR/aliased"
+  chmod +x "$BATS_TEST_TMPDIR/aliased"
+  run bash -c 'shopt -s expand_aliases; alias claude="$2 --opt"; source "$1"
+    claude "a b" c; echo "rc=$?"' _ "$REASONING_DIR/shell/claude-relaunch.bash" "$BATS_TEST_TMPDIR/aliased"
+  [ "$output" = $'aliased --opt a b c\nrc=7' ]
+  [ "$(cat "$BATS_TEST_TMPDIR/netns.log")" = entered ]
+}
+
+@test "no namespace when it cannot start here or the user opted out" {
+  fake_netns
+  FAKE_CHECK=1 run bash -c 'source "$1"; claude x' _ "$REASONING_DIR/shell/claude-relaunch.bash"
+  LOCAL_OFFLOAD_NO_PASTA=1 run bash -c 'source "$1"; claude x' _ "$REASONING_DIR/shell/claude-relaunch.bash"
+  [ "$(cat "$BATS_TEST_TMPDIR/claude.log")" = $'claude x\nclaude x' ]
+  [ ! -e "$BATS_TEST_TMPDIR/netns.log" ]
+}

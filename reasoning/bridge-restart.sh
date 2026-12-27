@@ -60,8 +60,13 @@ ask() {
   fi
 }
 
-# The rescue tunnel's remote command runs on this host: a sleep named local-offload-rescue.
-end_rescue() { pkill -f '^local-offload-rescue( |$)' 2>/dev/null || true; }
+# The rescue tunnel's remote command runs on this host and ends when this file appears. Not by
+# PID: this script may run in a session's PID namespace. An older working side starts a sleep
+# named local-offload-rescue instead.
+end_rescue() {
+  { mkdir -p "$HOME/.cache/local-offload" && : >"$HOME/.cache/local-offload/rescue-end"; } 2>/dev/null || true
+  pkill -f '^local-offload-rescue( |$)' 2>/dev/null || true
+}
 
 args=(bridge-restart)
 ((if_stale)) && args+=(-IfStale)
@@ -84,7 +89,8 @@ rescue="$(value_of RESCUE_PORT "$out")"
 info "the working side is restarting the bridge (rescue tunnel on port $rescue)"
 # The multiplexing master runs over the main tunnel, which is about to drop: a master left
 # holding a dead connection would stall the next calls.
-ssh -O exit "$WORK_ALIAS" >/dev/null 2>&1 || true
+mapfile -t mux_path < <(mux_path_opts)
+ssh -O exit "${mux_path[@]}" "$WORK_ALIAS" >/dev/null 2>&1 || true
 
 deadline=$((SECONDS + timeout_sec))
 seen_down=0

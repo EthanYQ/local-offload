@@ -7,6 +7,33 @@ side** is the host where the agent runs (Linux).
 Entries from v1.0.0 on are headed by the release tag: `## vX.Y.Z — <date>`. A protocol change
 (`PROTOCOL`) raises the minor version while at 1.x and is named in its entry.
 
+## v1.12.5 — 2026-12-28
+
+### Fixed
+
+- Sessions in the network namespace keep the user's own uid. Before, they ran as uid 0, so `ssh` read `/root/.ssh`: `$WORK` and git over SSH did not work, and Claude Code refused options it does not allow root.
+- `SSH_CLIENT` and `SSH_CONNECTION`, which hold the address of the user's machine, are no longer in a session's environment.
+- `self-update.sh` again sees calls that other sessions are running, and waits for them.
+- A new agent terminal again notices that a conversation is open elsewhere, and the window title again shows `◐` while Claude Code works.
+- Sessions no longer share one restart request file, one Claude Code session record or one SSH master connection.
+- The `claude` wrapper runs what the user's `claude` alias ran, also in the namespace.
+- `LOCAL_OFFLOAD_NO_PASTA=1` also works for a session opened while other agent terminals are open; the session-start warning is left out then.
+- The rescue tunnel closes as soon as a bridge restart started from a session is done.
+- `setup-pasta.sh` loads the AppArmor profile again when an earlier run could not, and keeps a copy of a profile it replaces.
+- `guard-bash` finds a direct `ssh` to the working side after `if`, `until`, `while`, `!` and the like, and no longer refuses port 2222 on other hosts or a host name in a remote command.
+- `setup-host.ps1` puts the old `sshd_config` back when sshd does not come up on `127.0.0.1`.
+
+### Changed
+
+- `setup-host.ps1` changes sshd's listen address only with `-Install` or the new `-SshdLoopbackOnly`, and never with `-OpenFirewall`. Without them it only reports.
+- `guard-bash` allows `ssh` to a Tailscale address when the command starts with `LOCAL_OFFLOAD_ALLOW_DIRECT_SSH=1` (only after the user agreed).
+- `probe.ps1` reports whether sshd listens only on `127.0.0.1` (`sshd-listen`).
+
+### Upgrade
+
+- From v1.12.0–v1.12.4, run `~/.claude/skills/local-offload/reasoning/self-update.sh` in a plain SSH shell on the reasoning side: a Claude Code session in the old namespace cannot reach the working side.
+- Open a new shell or agent terminal and start Claude Code there: running sessions keep the old namespace.
+
 ## v1.12.4 — 2026-12-28
 
 ### Fixed

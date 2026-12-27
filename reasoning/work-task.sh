@@ -143,6 +143,8 @@ errlog="$(mktemp)"
 hold_dir="$(mktemp -d)"
 mark_bridge_use "${CLAUDE_CODE_SESSION_ID:-}" "$$"
 use_file="$(bridge_use_dir)/$(bridge_session_id "${CLAUDE_CODE_SESSION_ID:-}")"
+# Held until this call ends, however it ends (bridge-users.sh).
+{ exec {use_lock}>>"$use_file.run.$$" && flock -n "$use_lock"; } 2>/dev/null || true
 trap 'rm -f "$errlog" "$use_file.run.$$"; rm -rf "$hold_dir"; mark_bridge_use "${CLAUDE_CODE_SESSION_ID:-}"' EXIT
 mkfifo "$hold_dir/in"
 # The read-write open never blocks; the read end handed to ssh then has a writer already.

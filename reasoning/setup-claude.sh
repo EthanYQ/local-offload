@@ -137,7 +137,7 @@ command -v jq >/dev/null || die "jq not found (apt-get install -y jq)."
 # pasta works there; without it they fall back to the host namespace and ss -tn shows the
 # host's connections (session-start.sh warns).
 if command -v pasta >/dev/null 2>&1; then
-  if pasta --config-net -- true >/dev/null 2>&1; then
+  if "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/pasta-netns.sh" --check; then
     ok "pasta works: Claude Code sessions run in a separate network namespace."
   else
     warn "pasta is installed but cannot create a user namespace; run reasoning/setup-pasta.sh as root (Ubuntu 24.04+ AppArmor profile). Sessions will not be network-isolated until then."

@@ -28,6 +28,12 @@ if [[ "$(sysctl -n kernel.apparmor_restrict_unprivileged_userns 2>/dev/null || e
   fi
   profile=/etc/apparmor.d/pasta
   if [[ ! -f $profile ]] || ! grep -q 'userns,' "$profile"; then
+    if [[ -f $profile ]]; then
+      # Not inside /etc/apparmor.d: every file there is loaded at boot.
+      backup="/var/backups/apparmor-pasta.$(date +%Y%m%d-%H%M%S)"
+      cp -p "$profile" "$backup"
+      echo "the previous $profile is kept as $backup"
+    fi
     printf '%s\n' \
       'abi <abi/4.0>,' \
       'include <tunables/global>' \
@@ -35,16 +41,18 @@ if [[ "$(sysctl -n kernel.apparmor_restrict_unprivileged_userns 2>/dev/null || e
       '/usr/bin/pasta flags=(unconfined) {' \
       '  userns,' \
       '}' >"$profile"
-    apparmor_parser -r "$profile"
-    echo "added AppArmor profile $profile (userns for /usr/bin/pasta)"
+    echo "wrote AppArmor profile $profile (userns for /usr/bin/pasta)"
   fi
+  # Every time: an earlier run may have written the profile without loading it.
+  apparmor_parser -r "$profile"
 fi
 
 # Smoke test as the login user (SUDO_USER when run through sudo).
 user=${SUDO_USER:-$(id -un)}
 if [[ $user != root ]]; then
-  if ! su -s /bin/sh "$user" -c 'pasta --config-net -- true' >/dev/null 2>&1; then
-    echo "pasta still cannot start for user $user; try: su -s /bin/sh $user -c 'pasta -f -d -- true'" >&2
+  printf -v check '%q --check' "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/pasta-netns.sh"
+  if ! su -s /bin/bash "$user" -c "$check"; then
+    echo "pasta still cannot start for user $user; to see why: su -s /bin/sh $user -c 'pasta -f -d -- true'" >&2
     exit 1
   fi
 fi

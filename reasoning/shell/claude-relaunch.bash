@@ -9,7 +9,9 @@
 # function, which runs what the alias ran.
 
 if [[ -z "${__local_offload_claude_cmd:-}" ]]; then
-  __local_offload_claude_cmd='command claude'
+  # Set when this shell was started by the claude function below, without the user's aliases.
+  __local_offload_claude_cmd="${LOCAL_OFFLOAD_CLAUDE_CMD:-command claude}"
+  unset LOCAL_OFFLOAD_CLAUDE_CMD
   if __local_offload_alias="$(alias claude 2>/dev/null)"; then
     # alias prints: alias claude='<text>'; eval turns that back into <text>.
     eval "__local_offload_claude_cmd=${__local_offload_alias#alias claude=}"
@@ -68,15 +70,17 @@ function claude {
   # the interactive shell must come back. Sessions of agent-session.sh are already inside one.
   if [[ -z "${LOCAL_OFFLOAD_PASTA_ACTIVE:-}" && "${LOCAL_OFFLOAD_NO_PASTA:-0}" != 1 ]]; then
     local pasta_netns="$HOME/.claude/skills/local-offload/reasoning/pasta-netns.sh"
-    if [[ -x "$pasta_netns" ]] && command -v pasta >/dev/null 2>&1 && pasta --config-net -- true >/dev/null 2>&1; then
+    if [[ -x "$pasta_netns" ]] && "$pasta_netns" --check; then
       # shellcheck disable=SC2016  # expanded by the inner bash, not here
-      "$pasta_netns" -- "$BASH" -c 'source "$HOME/.claude/skills/local-offload/reasoning/shell/claude-relaunch.bash"; claude "$@"' _ "$@"
+      LOCAL_OFFLOAD_CLAUDE_CMD="$__local_offload_claude_cmd" "$pasta_netns" -- "$BASH" -c 'source "$HOME/.claude/skills/local-offload/reasoning/shell/claude-relaunch.bash"; claude "$@"' _ "$@"
       return $?
     fi
   fi
-  local file="$HOME/.claude/relaunch/$$" code id prompt started
+  local file code id prompt started
   local -a args=("$@")
-  mkdir -p "${file%/*}" && rm -f "$file"
+  # A random name: $$ is the same in every PID namespace that starts with this shell.
+  mkdir -p "$HOME/.claude/relaunch"
+  file="$(mktemp -u "$HOME/.claude/relaunch/XXXXXXXXXX")"
   LOCAL_OFFLOAD_RELAUNCH_FILE="$file" __local_offload_claude_run "$@"
   code=$?
   while [[ -f "$file" ]]; do

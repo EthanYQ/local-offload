@@ -17,6 +17,8 @@ WORK_RUN_TASK='C:\skill\working\run-task.ps1'
 ENV
   export WORK_SSH_MUX=0
   unset LOCAL_OFFLOAD_PROJECT LOCAL_OFFLOAD_PROJECT_DIR
+  # The tests may themselves run in a session's namespace.
+  unset LOCAL_OFFLOAD_PASTA_ACTIVE LOCAL_OFFLOAD_NO_PASTA
   export FAKE_SSH_LOG="$BATS_TEST_TMPDIR/ssh.log"
   export FAKE_SSH_EXIT_FILE="$BATS_TEST_TMPDIR/ssh.exit"
   export FAKE_SSH_STDERR_FILE="$BATS_TEST_TMPDIR/ssh.stderr"

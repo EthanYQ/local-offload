@@ -30,7 +30,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install bats
-        run: sudo apt-get install -y bats
+        run: sudo apt-get install -y bats tmux
+      - name: pasta (network namespace tests)
+        run: sudo reasoning/setup-pasta.sh
       - name: bats
         env:
           GUARD_TIME_LIMIT_MS: "200"

@@ -77,7 +77,7 @@ conversation_open_at() {
   for file in "$CLAUDE_DIR"/sessions/*.json; do
     [[ -r "$file" ]] || continue
     IFS=$'\t' read -r pid id tmux_at < <(jq -r '[.pid, .sessionId, (.tmux // "")] | @tsv' "$file" 2>/dev/null) || continue
-    [[ "$id" == "$1" && "$pid" =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null || continue
+    [[ "$id" == "$1" && "$pid" =~ ^[0-9]+$ ]] && pid_running "$pid" || continue
     if [[ "$tmux_at" ]]; then echo "tmux 会话 ${tmux_at%%:*}"; else echo "一个未使用 tmux 的终端（PID $pid）"; fi
     return 0
   done
@@ -153,7 +153,7 @@ if [[ -z "$target" ]]; then
   # shellcheck disable=SC2016  # expanded inside the session
   session_shell=(bash -ic 'c="$LO_COMMAND"; unset LO_COMMAND; eval "$c"; tmux set-option @lo_done 1; exec bash -l')
   if [[ "${LOCAL_OFFLOAD_NO_PASTA:-0}" != 1 && -x "$HERE/pasta-netns.sh" ]] && command -v pasta >/dev/null 2>&1; then
-    if pasta --config-net -- true >/dev/null 2>&1; then
+    if "$HERE/pasta-netns.sh" --check; then
       session_shell=("$HERE/pasta-netns.sh" -- "${session_shell[@]}")
     else
       echo "local-offload: pasta cannot create a user namespace; this session runs in the host network namespace. Run reasoning/setup-pasta.sh as root, then restart the session." >&2
@@ -161,7 +161,9 @@ if [[ -z "$target" ]]; then
   elif [[ "${LOCAL_OFFLOAD_NO_PASTA:-0}" != 1 ]]; then
     echo "local-offload: pasta (passt) is not installed; this session runs in the host network namespace. Run reasoning/setup-pasta.sh as root, then restart the session." >&2
   fi
+  # The two variables: a running tmux server would give the session its own values.
   t new-session -d -s "$target" -c "$dir" -e COLORTERM=truecolor -e "LO_COMMAND=$command" \
+    -e "LOCAL_OFFLOAD_NO_PASTA=${LOCAL_OFFLOAD_NO_PASTA:-0}" -e LOCAL_OFFLOAD_PASTA_ACTIVE= \
     "${session_shell[@]}" ||
     die "tmux could not start a session"
   t set-option -t "=$target:" @lo_resume "$resume"

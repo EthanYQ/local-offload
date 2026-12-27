@@ -145,7 +145,8 @@ caller_project_dir() {
 }
 
 # Who uses the bridge (bridge-users.sh): <session>.last is touched at each use,
-# <session>.run.<pid> exists while a work-task.sh call runs.
+# <session>.run.<pid> exists, locked (flock), while a work-task.sh call runs. The lock and not
+# the PID tells whether it still runs: sessions have PID namespaces of their own.
 bridge_use_dir() { printf '%s' "$HOME/.cache/local-offload/bridge-use"; }
 bridge_session_id() { local id="${1//[^A-Za-z0-9-]/_}"; printf '%s' "${id:-terminal}"; }
 # mark_bridge_use <session id> [<pid of a running call>]. Never fails its caller.
@@ -154,6 +155,14 @@ mark_bridge_use() {
   dir="$(bridge_use_dir)"
   id="$(bridge_session_id "$1")"
   { mkdir -p "$dir" && : >"$dir/$id.last" && { [[ -z "${2:-}" ]] || : >"$dir/$id.run.$2"; }; } 2>/dev/null || true
+}
+
+# Whether the process with PID $1 runs, also when $1 is its PID inside a session's PID
+# namespace (pasta-netns.sh): the host's /proc lists those as the last number of NSpid.
+pid_running() {
+  [[ "$1" =~ ^[0-9]+$ ]] || return 1
+  kill -0 "$1" 2>/dev/null ||
+    grep -qsE "^NSpid:[[:space:]]+[0-9]+[[:space:]]+([0-9]+[[:space:]]+)*$1\$" /proc/[0-9]*/status
 }
 
 # The paired-projects cache: one line per paired project, "<reasoning path><TAB><name>",
@@ -182,8 +191,22 @@ work_run_task_cmdline() {
 # multiplexes, so the main tunnel's master connection is left alone.
 ssh_mux_ensure() {
   [[ "${WORK_SSH_MUX:-1}" == 1 && -z "${LOCAL_OFFLOAD_SSH_PORT:-}" ]] || return 0
-  ssh -O check "$WORK_ALIAS" >/dev/null 2>&1 && return 0
-  ssh -f -N -M -o ControlPersist=30m "$WORK_ALIAS" </dev/null >/dev/null 2>&1 || true
+  local -a mux
+  mapfile -t mux < <(mux_path_opts)
+  ssh -O check "${mux[@]}" "$WORK_ALIAS" >/dev/null 2>&1 && return 0
+  # Sockets left by sessions that ended (their masters ended with them).
+  find "$HOME/.ssh" -maxdepth 1 -name 'lo-*' -type s -mmin +10080 -delete 2>/dev/null || true
+  ssh -f -N -M "${mux[@]}" -o ControlPersist=30m "$WORK_ALIAS" </dev/null >/dev/null 2>&1 || true
+}
+
+# The master's socket when it is not the alias's: a master started in a session's PID
+# namespace ends with that session, so each namespace has its own and none cuts the calls
+# of another session.
+mux_path_opts() {
+  local ns
+  [[ "${LOCAL_OFFLOAD_PASTA_ACTIVE:-}" == 1 ]] || return 0
+  ns="$(readlink /proc/self/ns/pid 2>/dev/null)" || return 0
+  printf '%s\n' -o "ControlPath=~/.ssh/lo-${ns//[^0-9]/}-%C"
 }
 
 # ssh options for a call to $WORK_ALIAS (empty, or disables multiplexing).
@@ -192,6 +215,8 @@ work_ssh_opts() {
     printf '%s\n' -o ControlPath=none -p "$LOCAL_OFFLOAD_SSH_PORT"
   elif [[ "${WORK_SSH_MUX:-1}" != 1 ]]; then
     printf '%s\n' -o ControlPath=none
+  else
+    mux_path_opts
   fi
 }
 

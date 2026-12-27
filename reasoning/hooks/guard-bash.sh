@@ -19,6 +19,16 @@
 # the repository, <parent>/<repo>-<name>. The path is read from the original text (quotes
 # kept) and resolved against `git -C <dir>` or the hook's cwd.
 # Not inspected: text inside quotes (bash -c '...', eval '...'), heredoc bodies, xargs.
+#
+# Also reads the PowerShell that `$WORK --cmd` sends to the working side (inline, heredoc,
+# here-string, or `echo` / `cat <<PS` piped in; $WORK stands for any $variable or a path to
+# work-task.sh) and denies:
+#   - a function or filter named like a built-in alias: aliases win over functions, so
+#     `function rd` never runs and `rd $file` is Remove-Item. No escape hatch: rename it.
+#   - deletion commands (Remove-Item, its aliases, [IO.File]::Delete, .Delete(), cmd /c del),
+#     unless the Bash command starts with "LOCAL_OFFLOAD_ALLOW_DELETE=1 ".
+# The reading itself, and what it cannot see, is in powershell-scan.sh. Not seen here: a
+# script in a bash variable or behind `< file`, and direct ssh.
 
 HEAVY_CMDS=" vite tsc vue-tsc webpack webpack-cli rollup esbuild vitest jest playwright next nuxt astro chromium chromium-browser google-chrome google-chrome-stable "
 HEAVY_SCRIPTS=" dev build preview test typecheck start serve watch e2e "
@@ -27,6 +37,8 @@ HEAVY_SCRIPTS=" dev build preview test typecheck start serve watch e2e "
 # Scanner: splits command $1 into simple commands.
 # Sets SEG_TEXT (masked text: quoted strings become Q, or $WORK when the string is exactly
 # $WORK / ${WORK}), SEG_FROM and SEG_TO (byte offsets of the segment in $1).
+# Heredocs: HD_SEG (index of the segment that opens it), HD_FROM and HD_TO (byte offsets of
+# the body), HD_QUOTED (the delimiter is quoted).
 #
 # Context stack (last char of $ctx is the current context):
 #   T top-level code   C $( ... ) inside "..."   B `...` inside "..."
@@ -55,9 +67,11 @@ close_quote() {
 
 scan() {
   local -a lines depth=(0) hd_delim=() hd_dash=()
+  local quoted
   local nl li=0 off=0 len i top c n1 n2 j delim dash q k body cont prev=$'\n'
   local line win wb CH ctx=T cur="" from=0 qbuf=""
   SEG_TEXT=() SEG_FROM=() SEG_TO=()
+  HD_SEG=() HD_FROM=() HD_TO=() HD_QUOTED=()
   mapfile -t lines <<<"$1"
   nl=${#lines[@]}
 
@@ -181,12 +195,14 @@ scan() {
                 if [[ $CH == - ]]; then dash=1; ((j++)); at $j; fi
                 while ((j < len)) && [[ $CH == [[:blank:]] ]]; do ((j++)); at $j; done
                 delim=""
+                quoted=0
                 while ((j < len)); do
                   at $j
                   case $CH in
                     [[:space:]] | ';' | '&' | '|' | '(' | ')' | '<' | '>') break ;;
                     "'" | '"')
                       q=$CH
+                      quoted=1
                       ((j++))
                       while ((j < len)); do
                         at $j
@@ -197,6 +213,7 @@ scan() {
                       ((j++))
                       ;;
                     "\\")
+                      quoted=1
                       ((j++))
                       at $j
                       delim+=$CH
@@ -211,6 +228,8 @@ scan() {
                 if [[ -n $delim ]]; then
                   hd_delim+=("$delim")
                   hd_dash+=("$dash")
+                  HD_SEG+=("${#SEG_TEXT[@]}")
+                  HD_QUOTED+=("$quoted")
                 fi
                 cur+=' <<H '
                 i=$j
@@ -242,12 +261,16 @@ scan() {
     prev=$'\n'
     # Skip the bodies of heredocs opened on this line.
     for ((k = 0; k < ${#hd_delim[@]}; k++)); do
+      HD_FROM+=("$off")
+      HD_TO+=("$off")
       while ((li < nl)); do
         body=${lines[li]}
         off=$((off + ${#body} + 1))
         ((li++))
+        HD_TO[-1]=$((off - ${#lines[li-1]} - 1))
         if ((hd_dash[k])); then body=${body##+($'\t')}; fi
         [[ $body == "${hd_delim[k]}" ]] && break
+        HD_TO[-1]=$off # no closing line: bash takes the rest
       done
     done
     hd_delim=() hd_dash=()
@@ -271,11 +294,10 @@ pkg_name() {
   printf '%s' "$b"
 }
 
-is_heavy() {
-  local -a w
-  read -ra w <<<"$1"
-  local n=${#w[@]} k=0 word cmd sub
-  # Strip VAR=value prefixes, keywords and wrappers.
+# Advance the caller's k past VAR=value prefixes, keywords and wrappers in w (n words).
+# Returns 1 for command -v / -V, a lookup.
+skip_prefix() {
+  local word
   while ((k < n)); do
     word=${w[k]}
     if [[ $word =~ ^[A-Za-z_][A-Za-z0-9_]*\+?= ]]; then ((k++)); continue; fi
@@ -304,6 +326,14 @@ is_heavy() {
       *) break ;;
     esac
   done
+  return 0
+}
+
+is_heavy() {
+  local -a w
+  read -ra w <<<"$1"
+  local n=${#w[@]} k=0 word cmd sub
+  skip_prefix || return 1
   ((k < n)) || return 1
 
   word=${w[k]}
@@ -460,6 +490,177 @@ worktree_inside() {
   return 1
 }
 
+# ---------------------------------------------------------------------------------------
+# PowerShell sent to the working side
+# ---------------------------------------------------------------------------------------
+
+# Undo bash's backslash escapes in the text $1 of "..." ($2: also \") or an unquoted
+# heredoc, into TEXT. Expansions stay as written.
+unescape() {
+  # shellcheck disable=SC1003
+  local rest=$1 set='$`\'
+  [[ -n ${2:-} ]] && set+='"'
+  TEXT=""
+  while [[ $rest =~ ^([^\\]*)\\(.?) ]]; do
+    rest=${rest:${#BASH_REMATCH[0]}}
+    TEXT+=${BASH_REMATCH[1]}
+    if [[ ${BASH_REMATCH[2]} == $'\n' ]]; then :
+    elif [[ -n ${BASH_REMATCH[2]} && $set == *"${BASH_REMATCH[2]}"* ]]; then TEXT+=${BASH_REMATCH[2]}
+    else TEXT+=\\${BASH_REMATCH[2]}; fi
+  done
+  TEXT+=$rest
+}
+
+# Read "..." from $rest (after the opening quote) into WORD; $( ) inside becomes X.
+read_dquote() {
+  local plain='^[^"\\$`]+' parens='^[^()]+' depth c tail=${rest:4096}
+  rest=${rest:0:4096}
+  while ps_fill; [[ -n $rest ]]; do
+    if [[ $rest =~ $plain ]]; then
+      rest=${rest:${#BASH_REMATCH[0]}}
+      WORD+=${BASH_REMATCH[0]}
+      ps_fill # powershell-scan.sh
+    fi
+    case $rest in
+      '"'*) rest=${rest:1}$tail; return ;;
+      "\\"?*)
+        unescape "${rest:0:2}" q
+        WORD+=$TEXT
+        rest=${rest:2}
+        ;;
+      "\$("*)
+        rest=${rest:2}
+        depth=1
+        while ps_fill; ((depth)) && [[ -n $rest ]]; do
+          [[ $rest =~ $parens ]] && rest=${rest:${#BASH_REMATCH[0]}}
+          c=${rest:0:1}
+          rest=${rest:1}
+          if [[ $c == '(' ]]; then ((depth++)); else ((depth--)); fi
+        done
+        WORD+=X
+        ;;
+      '`'*) rest=${rest:1}; [[ $rest == *'`'* ]] && rest=${rest#*'`'}; WORD+=X ;;
+      ?*) WORD+=${rest:0:1}; rest=${rest:1} ;;
+    esac
+  done
+}
+
+# Read the next word of the simple command at $rest into WORD, quotes removed and variables
+# kept as written. Returns 1 at its end.
+read_word() {
+  local have=0 single="^'([^']*)'?" ansi="^[$]'(([^'\\\\]|\\\\.)*)'?"
+  WORD=""
+  while [[ -n $rest ]]; do
+    case $rest in
+      $'\\\n'*) rest=${rest:2} ;;
+      [[:blank:]]*)
+        ((have)) && return 0
+        rest=${rest:1}
+        ;;
+      [$'\n;|&()']*) break ;;
+      \'*)
+        [[ $rest =~ $single ]]
+        WORD+=${BASH_REMATCH[1]}
+        rest=${rest:${#BASH_REMATCH[0]}}
+        have=1
+        ;;
+      "\$'"*)
+        [[ $rest =~ $ansi ]]
+        rest=${rest:${#BASH_REMATCH[0]}}
+        WORD+=$(printf '%b' "${BASH_REMATCH[1]//\\\'/\'}")
+        have=1
+        ;;
+      '"'*) rest=${rest:1}; read_dquote; have=1 ;;
+      "\\"?*) WORD+=${rest:1:1}; rest=${rest:2}; have=1 ;;
+      *) WORD+=${rest:0:1}; rest=${rest:1}; have=1 ;;
+    esac
+  done
+  ((have))
+}
+
+# The PowerShell that segment $1 sends with --cmd, into SCRIPT. Returns 1 when the segment is
+# no such call or its script is not in the command.
+read_script() {
+  local s=$1 rest=${cmd:SEG_FROM[$1]} WORD TEXT h
+  local -a w=()
+  while read_word && [[ $WORD != --cmd ]]; do w+=("$WORD"); done
+  [[ $WORD == --cmd ]] || return 1
+  local n=${#w[@]} k=0
+  skip_prefix || return 1
+  if [[ ${w[k]:-} == bash || ${w[k]:-} == */bash ]]; then
+    ((k++))
+    while [[ ${w[k]:-} == -* ]]; do ((k++)); done
+  fi
+  [[ ${w[k]:-} == *work-task.sh || ${w[k]:-} =~ ^\$\{?[A-Za-z_][A-Za-z0-9_]*\}?$ ]] || return 1
+  read_word || return 1
+  SCRIPT=$WORD
+  [[ $SCRIPT == - ]] || return 0
+
+  # Standard input: a here-string, this segment's heredoc, or the command piped into it.
+  while read_word; do
+    [[ $WORD == '<<<'* ]] || continue
+    SCRIPT=${WORD:3}
+    [[ -n $SCRIPT ]] || { read_word; SCRIPT=$WORD; }
+    return 0
+  done
+  for ((h = ${#HD_SEG[@]} - 1; h >= 0; h--)); do
+    ((HD_SEG[h] == s)) && { heredoc_script "$h"; return 0; }
+  done
+  ((s > 0)) && [[ ${cmd:SEG_TO[s-1]:SEG_FROM[s]-SEG_TO[s-1]} == '|'* ]] || return 1
+  for ((h = ${#HD_SEG[@]} - 1; h >= 0; h--)); do
+    ((HD_SEG[h] == s - 1)) && { heredoc_script "$h"; return 0; }
+  done
+  rest=${cmd:SEG_FROM[s-1]}
+  read_word
+  [[ $WORD == echo || $WORD == printf ]] || return 1
+  SCRIPT=""
+  while read_word; do SCRIPT+=$WORD$'\n'; done
+}
+
+heredoc_script() {
+  SCRIPT=${cmd:HD_FROM[$1]:HD_TO[$1]-HD_FROM[$1]}
+  ((HD_QUOTED[$1])) && return 0
+  unescape "$SCRIPT"
+  SCRIPT=$TEXT
+}
+
+# Names in the hits "$@" (powershell-scan.sh), each once: 'a' (script line), 'b' (...).
+hit_list() {
+  local hit out="" seen=" "
+  for hit in "$@"; do
+    [[ $seen == *" ${hit%%$'\t'*} "* ]] && continue
+    seen+="${hit%%$'\t'*} "
+    out+="${out:+, }'${hit%%$'\t'*}' in: ${hit#*$'\t'}"
+  done
+  printf '%s' "$out"
+}
+
+# Refuse PowerShell for the working side that defines a function named like an alias, or
+# that deletes without the declaration. Returns 1 when there is none.
+deny_powershell() {
+  local k SCRIPT PS_FN PS_DEL reason="" declared=0
+  [[ $cmd == *--cmd* ]] || return 1
+  # shellcheck source=powershell-scan.sh
+  source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/powershell-scan.sh" || return 1
+  [[ $cmd =~ ^([A-Za-z_][A-Za-z0-9_]*=[^[:space:]\;\&\|]*[[:blank:]]+)*LOCAL_OFFLOAD_ALLOW_DELETE=1[[:blank:]] ]] && declared=1
+  for ((k = 0; k < ${#SEG_TEXT[@]}; k++)); do
+    [[ ${SEG_TEXT[k]} == *--cmd* ]] || continue
+    read_script "$k" || continue
+    ps_scan "$SCRIPT"
+    if ((${#PS_FN[@]})); then
+      reason="it defines function $(hit_list "${PS_FN[@]}"). That is the name of a built-in alias, and PowerShell resolves an alias before a function: calling it runs the alias's command, never your function (rd, rm, del, ri, erase and rmdir are Remove-Item, so a helper with such a name deletes the files it is given). Give the function a full Verb-Noun name (Read-LogText) and use no aliases in scripts; try a new helper on a temporary file first."
+    fi
+    if ((!declared && ${#PS_DEL[@]})); then
+      reason+="${reason:+ Also, }it deletes: $(hit_list "${PS_DEL[@]}"). rd, rm, del, ri, erase and rmdir are aliases of Remove-Item. If you did not mean to delete, use the full Verb-Noun name of the command you want. Only when the task itself calls for this deletion: list exactly what it will remove first, then start the Bash command with LOCAL_OFFLOAD_ALLOW_DELETE=1."
+    fi
+    [[ -n $reason ]] || continue
+    jq -cn --arg r "local-offload: PowerShell for the working side refused, nothing was run: $reason" \
+      '{hookSpecificOutput:{hookEventName:"PreToolUse",permissionDecision:"deny",permissionDecisionReason:$r}}'
+    return 0
+  done
+  return 1
+}
+
 deny_worktree() {
   local repo=$WT_REPO name
   name=${WT_PATH##*/}
@@ -512,6 +713,8 @@ main() {
       return 0
     fi
   done
+  # So is PowerShell that would delete files on the working side.
+  deny_powershell && return 0
   [[ $cmd == "LOCAL_OFFLOAD_ALLOW_HEAVY=1 "* ]] && return 0
   for ((k = 0; k < ${#SEG_TEXT[@]}; k++)); do
     if is_heavy "${SEG_TEXT[k]}"; then

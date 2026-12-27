@@ -53,3 +53,18 @@ PS
 - Commands get no stdin: a prompt gets end of file at once.
 - Never run `ssh <reasoningHost>` or anything else that connects back here inside `--cmd`: the Windows ssh client may never exit.
 - In your own bash loops that read stdin, `$WORK --cmd -` consumes stdin; use `ssh -n` for direct ssh calls.
+
+### Deletions and function names
+
+The `guard-bash` hook reads the script of a `--cmd` call (inline, heredoc, here-string, or piped from `echo`, `printf` or `cat <<'PS'`) before it runs, and refuses:
+
+| Refused | Do this |
+| --- | --- |
+| A `function` or `filter` named like a built-in alias (`rd`, `gc`, `sort`, `h`, …). An alias wins over a function: `rd $file` runs `Remove-Item`, not your helper. | Use a Verb-Noun name (`Read-LogText`). No declaration lifts this. |
+| A deletion: `Remove-Item`, `rd rm del ri erase rmdir`, `[IO.File]::Delete`, `[IO.Directory]::Delete`, `.Delete()`, `cmd /c del`. | Not meant: use the full name of the command you want. Only when the task itself calls for the deletion: list what it will remove, then start the Bash command with `LOCAL_OFFLOAD_ALLOW_DELETE=1`. |
+
+```bash
+LOCAL_OFFLOAD_ALLOW_DELETE=1 $WORK --cmd 'Remove-Item -LiteralPath "$env:TEMP\my-test" -Recurse' -NoFlush
+```
+
+The hook does not see: a script in a bash variable (`--cmd "$script"`), behind `< file` or in a `.ps1` run on the working side; code in strings (`Invoke-Expression`, `pwsh -Command "…"`); calls made inside your own scripts; direct `ssh`; and other ways to lose data (`robocopy /MIR`, `Clear-Content`, `Move-Item -Force`, `git clean`). Check those yourself.

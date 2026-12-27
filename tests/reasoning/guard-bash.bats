@@ -316,3 +316,195 @@ wt_decision() { if [[ -z $output ]]; then echo allow; else jq -r '.hookSpecificO
     [ "$(wt_decision)" = allow ] || { echo "denied: $c -> $output"; return 1; }
   done
 }
+
+# ---------------------------------------------------------------- PowerShell sent to the working side
+# Synthetic hook input only: nothing here is ever run on the working side.
+
+# Assert that command $1 is refused and the reason contains each further argument.
+assert_ps_denied() {
+  local reason want
+  run guard "$1"
+  [ "$status" -eq 0 ] || { echo "status $status for: $1"; return 1; }
+  [ "$(jq -r '.hookSpecificOutput.permissionDecision' <<<"$output" 2>/dev/null)" = deny ] || { echo "not denied: $1 -> '$output'"; return 1; }
+  reason="$(jq -r '.hookSpecificOutput.permissionDecisionReason' <<<"$output")"
+  shift
+  for want in "PowerShell for the working side" "$@"; do
+    [[ "$reason" == *"$want"* ]] || { echo "reason lacks '$want': $reason"; return 1; }
+  done
+}
+
+# The same for a script $1 sent inline and as a heredoc; assert_ps_ok: both allowed.
+ps_inline() { printf '$WORK --cmd %s -NoFlush' "'${1//\'/\'\\\'\'}'"; }
+ps_heredoc() { printf "%s --cmd - -NoFlush <<'PS'\n%s\nPS" '~/.claude/skills/local-offload/reasoning/work-task.sh' "$1"; }
+assert_script_denied() {
+  assert_ps_denied "$(ps_inline "$1")" "${@:2}" && assert_ps_denied "$(ps_heredoc "$1")" "${@:2}"
+}
+assert_script_ok() {
+  assert_allowed "$(ps_inline "$1")" && assert_allowed "$(ps_heredoc "$1")"
+}
+
+@test "PowerShell: a helper named like an alias is refused (heredoc, function rd)" {
+  local script='$ErrorActionPreference = "Stop"
+function rd($p){
+  $fs = [IO.File]::Open($p, "Open", "Read", "ReadWrite")
+  try { (New-Object IO.StreamReader($fs)).ReadToEnd() } finally { $fs.Dispose() }
+}
+foreach ($f in Get-ChildItem "$env:TEMP\logs" -Filter *.log) { rd $f.FullName | Select-String "x" }'
+  assert_script_denied "$script" "function 'rd'" 'built-in alias' 'before a function' 'Verb-Noun' "it deletes: 'rd' in: foreach"
+  # Declaring the deletion does not make the name right.
+  assert_ps_denied "LOCAL_OFFLOAD_ALLOW_DELETE=1 $(ps_heredoc "$script")" "function 'rd'"
+  assert_ps_denied "LOCAL_OFFLOAD_ALLOW_HEAVY=1 $(ps_heredoc "$script")" "function 'rd'"
+}
+
+@test "PowerShell: function and filter definitions with any built-in alias name are refused" {
+  local s
+  for s in 'function global:rd($p) { $p }' 'FUNCTION Script:RM { 1 }' 'filter sort { $_ }' 'function h{1}' 'function r ($x) { $x }' \
+    '$a = 1; function gc { 1 }' 'if ($x) { function type($p) { 1 } }' 'function ii { 1 }' 'function % { 1 }' 'function ? { 1 }' \
+    'function
+  cat { 1 }' 'function <# x #> ls { 1 }'; do
+    assert_script_denied "$s" 'built-in alias'
+  done
+  for s in 'function Read-Text($p) { $p }' 'function rdx { 1 }' 'function Get-rd { 1 }' '"function rd { }"' '# function rd { }' \
+    'Get-Help function rd' 'function Read-Text($rd, $rm) { $rd }' '$function = "rd"'; do
+    assert_script_ok "$s"
+  done
+}
+
+@test "PowerShell: the embedded alias list holds the whole PowerShell 7 list" {
+  local a
+  for a in ac cat cd chdir clc clear cli copy cp del diff dir echo erase fl ft foreach gc gci gcm gi group gsv h history icm iex ii irm iwr \
+    kill ls man md measure mi mount move mp mv ni nv ogv oh popd ps pushd pwd r rd ren ri rm rmdir rni rp rv sajb sal select set shcm si sl \
+    sleep sls sort sp start stz sv tee type where wjb write; do
+    assert_ps_denied "\$WORK --cmd 'function $a { 1 }'" "function '$a'"
+  done
+}
+
+@test "PowerShell: deletion commands in command position are refused" {
+  local s
+  for s in 'Remove-Item a.txt' 'remove-item -LiteralPath "a b" -Recurse' 'rd x' 'rm x' 'del x' 'ri x' 'erase x' 'RMDIR x' \
+    'Get-ChildItem *.log | Remove-Item' 'gci|ri' 'gci | % { rm $_ }' 'gci | ri {$_.FullName}' '$x = rd y' 'if (Test-Path x) { del x }' \
+    'if ($a) { 1 } else { rd x }' 'Test-Path x && rm x' 'cd C:\t; rm x' '& Remove-Item x' "& 'rm' x" '. "del" x' '$(rm x)' '"done: $(rm x)"' \
+    '@"
+now $(rd x)
+"@' 'foreach ($f in $l) {
+  rd $f
+}' 'try { 1 } finally { Remove-Item x }' 'Get-Item x |
+  Remove-Item' 'Microsoft.PowerShell.Management\Remove-Item x' 'return rm x' '[void](rd x)' '@(rd x)' \
+    '[IO.File]::Delete("x")' '[System.IO.Directory]::Delete($d, $true)' '(Get-Item x).Delete()' '$f.Delete()' '$_.Directory.delete($true)' \
+    '$a[0].Delete()' 'gci | % Delete' 'gci | ForEach-Object -MemberName Delete' \
+    '[Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile("x")' 'cmd /c del x' 'cmd.exe /c "rd /s /q x"' 'cmd /c "cd x && del y"' \
+    "Write-Output 'it''s'; rd x" '<# note #> rd x' 'Write-Output a `
+  b; rm x' 'rd "a", "b"' "\$h = @{ a = rd x }"; do
+    assert_script_denied "$s" 'LOCAL_OFFLOAD_ALLOW_DELETE=1' 'Only when the task itself calls for'
+  done
+}
+
+@test "PowerShell: LOCAL_OFFLOAD_ALLOW_DELETE=1 at the start of the command declares the deletion" {
+  local d='LOCAL_OFFLOAD_ALLOW_DELETE=1 '
+  assert_allowed "$d$(ps_inline 'Remove-Item a.txt')"
+  assert_allowed "  $d$(ps_heredoc 'rd x; [IO.File]::Delete("y")')"
+  assert_allowed "LOCAL_OFFLOAD_ALLOW_PROXY_READ=1 $d$(ps_inline 'Remove-Item a.txt')"
+  assert_ps_denied "cd app && $d$(ps_inline 'Remove-Item a.txt')"
+  assert_ps_denied "LOCAL_OFFLOAD_ALLOW_HEAVY=1 $(ps_inline 'Remove-Item a.txt')"
+  assert_ps_denied "LOCAL_OFFLOAD_ALLOW_DELETE=0 $(ps_inline 'Remove-Item a.txt')"
+  # It declares a deletion, not heavy work.
+  assert_denied "${d}npm run build"
+}
+
+@test "PowerShell: names in strings, comments, paths, parameters and other programs' arguments pass" {
+  local s
+  for s in 'docker run --rm alpine' 'npm rm left-pad' 'git rm x' 'git -C C:\x rm --cached y' 'Write-Output "rm x; rd y"' "'del x'" \
+    '# rm x' 'Get-ChildItem # then: rm x' '<# rm x
+rd y #>
+Get-Date' 'Get-Content C:\rd\del\rm.txt' 'cd C:\t\rm' 'Get-Command rm' 'Get-Alias rd, del' 'Get-Help Remove-Item' '$rm = 1; $rm' '$x.rm' \
+    'Get-Thing -rm -del:$true' '@{ rm = 1; del = 2 }' '@{
+  rm = 1
+  rd = 2
+}' "switch (\$x) { del { 1 } 'rm' { 2 } rd { 3 } }" 'Remove-ItemProperty HKCU:\x y' 'Remove-Variable x' 'npm run del' "@'
+rm x
+rd y
+'@" '@"
+rm x "quoted" rd y
+"@' 'Select-String "\.Delete\(" *.cs' '$x.Deleted' '$x.DeleteBehavior' '"rm: `$(rm x)"' '"a `" ; rm x"' "'it''s ; rm x'" \
+    'Write-Output `
+  rm' 'cmd /c "echo del"' 'cmd /c dir' 'node rm.js' '${rm}' '$env:rm' 'Write-Output a,
+  rm' 'function Read-Text($p) { Get-Content -Raw $p }' 'Write-Output a 2>&1' '.\rm-old.ps1'; do
+    assert_script_ok "$s"
+  done
+}
+
+@test "PowerShell: deletion words in the Bash command outside the payload pass" {
+  assert_allowed 'rm -rf /tmp/x'
+  assert_allowed 'rm a; rmdir b && $WORK --cmd "Get-Date" && rm c'
+  assert_allowed "\$WORK --cmd - <<'PS'
+Get-Date
+PS
+rm -f /tmp/out"
+  assert_allowed "cat > x.ps1 <<'PS'
+Remove-Item x
+PS"
+  assert_allowed "cat > notes <<'E'; \$WORK --cmd 'Get-Date'
+rm x
+E"
+  assert_allowed "echo \"\\\$WORK --cmd 'rm x'\""
+  assert_allowed "git commit -m \"docs: \$WORK --cmd 'Remove-Item x'\""
+  assert_allowed "grep -rn -- --cmd docs; rm x"
+  assert_allowed '$WORK typecheck; rm x'
+}
+
+@test "PowerShell: every way of writing the call is read" {
+  assert_ps_denied '"$WORK" --cmd "rm x"'
+  assert_ps_denied '${WORK} --cmd "rm x"'
+  assert_ps_denied '$W --cmd "rm x"'
+  assert_ps_denied 'WORK=~/.claude/skills/local-offload/reasoning/work-task.sh; $WORK --cmd "rm x"'
+  assert_ps_denied 'bash "$HOME/.claude/skills/local-offload/reasoning/work-task.sh" --cmd "rm x"'
+  assert_ps_denied '$WORK --project app --timeout 5 --cmd "rm x"'
+  assert_ps_denied 'cd app && timeout 60 $WORK --cmd "rm x" | tail -5'
+  assert_ps_denied 'out="$($WORK --cmd "rm x")"'
+  assert_ps_denied 'for f in a b; do $WORK --cmd "rm $f"; done'
+  assert_ps_denied '$WORK --cmd Get-Date; $WORK --cmd "rm x"'
+  assert_ps_denied '$WORK --cmd "Get-ChildItem \$env:TEMP | % { Remove-Item \"\$_\" }"'
+  assert_ps_denied '$WORK --cmd "cd $(cygpath x) ; rm x"'
+  assert_ps_denied "\$WORK --cmd 'Get-Date
+rm x'"
+  assert_ps_denied "cat <<'PS' | \$WORK --cmd -
+rm x
+PS"
+  assert_ps_denied "\$WORK --cmd - <<PS
+\\\$x = 1
+rm \"\\\$x\"
+PS"
+  assert_ps_denied "\$WORK --cmd - <<-'PS'
+	rm x
+	PS"
+  assert_ps_denied "\$WORK --cmd - <<<'rm x'"
+  assert_ps_denied "\$WORK --cmd - <<'PS'
+rm x" # no closing line
+  assert_ps_denied "\$WORK --cmd \$'Get-Date\\nrm \\'x\\''"
+  assert_ps_denied "\$WORK --cmd 'cd C:\\t\\a; rm x'"
+  assert_ps_denied '$WORK --cmd "cd C:\t\a; \"$(basename a\b)\"; rm x"'
+  assert_ps_denied "echo 'rm x' | \$WORK --cmd - -NoFlush"
+  assert_ps_denied "\$WORK --cmd - <<'A' && \$WORK --cmd - <<'B'
+Get-Date
+A
+rm x
+B"
+}
+
+@test "PowerShell known gaps: scripts the hook does not see are not inspected" {
+  assert_allowed '$WORK --cmd "$script"'
+  assert_allowed '$WORK --cmd - < cleanup.ps1'
+  assert_allowed "\$WORK --cmd '& C:\\t\\cleanup.ps1'"
+  assert_allowed "\$WORK --cmd 'Invoke-Expression \"rm x\"'"
+  assert_allowed "\$WORK --cmd 'pwsh -Command \"rm x\"'"
+  assert_allowed "ssh working-side 'pwsh -c \"rm x\"'"
+}
+
+@test "PowerShell: a 60 KB script finishes within 40 x GUARD_TIME_LIMIT_MS (default 2 s), best of 3" {
+  local body limit=$((${GUARD_TIME_LIMIT_MS:-50} * 40))
+  body="$(for ((i = 0; i < 1000; i++)); do echo "\$x$i = Get-Content \"C:\\t\\$i.txt\" | Where-Object { \$_ -ne 'a' }"; done)"
+  best_of_3 "$(ps_heredoc "$body
+rm x")"
+  ((BEST_MS < limit)) || { echo "took $BEST_MS ms (limit $limit)"; return 1; }
+  [ "$(jq -r '.hookSpecificOutput.permissionDecision' <<<"$OUT")" = deny ] || { echo "not denied"; return 1; }
+}

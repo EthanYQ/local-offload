@@ -9,6 +9,10 @@ Entries from v1.0.0 on are headed by the release tag: `## vX.Y.Z — <date>`. A 
 
 ## Unreleased
 
+### Added
+
+- The `guard-bash` hook reads the PowerShell that `$WORK --cmd` sends to the working side and refuses two mistakes before anything runs: a function or filter named like a built-in alias (`function rd` never runs, `rd $file` deletes the file), and a deletion (`Remove-Item` and its aliases, `[IO.File]::Delete`, `.Delete()`, `cmd /c del`) in a command that does not start with `LOCAL_OFFLOAD_ALLOW_DELETE=1`. What it cannot see: `references/quoting-and-tasks.md`.
+
 ### Fixed
 
 - `setup-host.ps1 -Install` no longer leaves the system `ssh-agent` service enabled after it installs OpenSSH: the service goes back to its state before the install, or is disabled if it was not there. While it runs, SourceTree fails to start with `'ssh-agent' failed … Access is denied`.

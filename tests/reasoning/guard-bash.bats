@@ -528,6 +528,85 @@ assert_refused() {
   assert_refused 'LOCAL_OFFLOAD_ALLOW_HEAVY=1 ssh working-side true'
 }
 
+@test "denied: direct ssh behind shell keywords and wrappers" {
+  assert_refused 'until ssh working-side true; do sleep 5; done'
+  assert_refused 'while ! ssh working-side true; do sleep 5; done'
+  assert_refused 'if ssh working-side true; then echo up; fi'
+  assert_refused '! ssh working-side true'
+  assert_refused '{ ssh working-side true; }'
+  assert_refused 'for i in 1 2; do ssh working-side true; done'
+  assert_refused 'if true; then scp a working-side:b; fi'
+  assert_refused 'echo "$(ssh working-side hostname)"'
+  assert_refused 'FOO=1 env BAR=2 nohup ssh working-side true'
+}
+
+@test "denied: the working side as HostName, jump host or URL, and the bridge port" {
+  assert_refused 'ssh u@working-side'
+  assert_refused 'ssh -o HostName=working-side box'
+  assert_refused 'ssh -J working-side box'
+  assert_refused 'ssh -J a,u@working-side:22 box'
+  assert_refused 'ssh -oProxyJump=working-side box'
+  assert_refused "ssh -o 'ProxyCommand=ssh -W %h:%p working-side' box"
+  assert_refused 'ssh ssh://u@working-side:22'
+  assert_refused 'ssh ssh://127.0.0.1:2222'
+  assert_refused 'sftp sftp://working-side/x'
+  assert_refused 'scp scp://u@127.0.0.1:2222/x .'
+  assert_refused 'scp -P 2222 a u@localhost:b'
+  assert_refused 'scp a b u@working-side:c'
+  assert_refused 'ssh 127.0.0.1 -p 2222 true'
+  assert_refused 'ssh -Np 2222 127.0.0.1'
+  assert_refused 'ssh -o "Port 2222" 127.0.0.1'
+  assert_refused 'ssh -p 2222 -o HostName=127.0.0.1 box'
+  assert_refused 'ssh-keyscan -p 2222 127.0.0.1'
+  assert_refused 'ssh-copy-id -i key.pub working-side'
+}
+
+@test "denied: direct ssh in nested shell text" {
+  assert_refused "bash -c 'until ssh working-side true; do sleep 1; done'"
+  assert_refused "bash -lc 'cd /x && scp a working-side:b'"
+  assert_refused "bash -o pipefail -c 'ssh working-side true | cat'"
+  assert_refused "sh -c \"bash -c 'ssh working-side true'\""
+  assert_refused 'eval ssh working-side true'
+  assert_refused "ssh other-host true; bash -c 'true'; ssh working-side true"
+}
+
+@test "allowed: ssh to other hosts, and words that are not its host" {
+  assert_allowed 'ssh -p 2222 git@example.com'
+  assert_allowed 'ssh ssh://git@example.com:2222'
+  assert_allowed 'scp -P 2222 a example.com:b'
+  assert_allowed 'ssh 127.0.0.1 true'
+  assert_allowed 'ssh other-host cat working-side'
+  assert_allowed 'ssh other-host grep -p 2222 127.0.0.1'
+  assert_allowed 'ssh -i ~/.ssh/working-side other-host'
+  assert_allowed 'scp ./working-side other-host:x'
+  assert_allowed 'command -v ssh'
+  assert_allowed 'ssh -V'
+  assert_allowed 'bash -c "grep ssh working-side docs"'
+  assert_allowed "bash -c 'ssh other-host true'"
+  assert_allowed "bash run.sh -c 'ssh working-side'"
+  assert_allowed 'git commit -m "ssh working-side is refused"'
+  assert_allowed 'ssh 100.10.1.1'
+}
+
+@test "Tailscale addresses: refused, allowed with the prefix; the working side never is" {
+  assert_refused 'ssh u@100.64.0.1 true'
+  assert_refused 'scp a 100.127.1.1:b'
+  [[ "$(jq -r '.hookSpecificOutput.permissionDecisionReason' <<<"$output")" == *LOCAL_OFFLOAD_ALLOW_DIRECT_SSH=1* ]]
+  assert_allowed 'LOCAL_OFFLOAD_ALLOW_DIRECT_SSH=1 ssh u@100.64.0.1 true'
+  assert_refused 'LOCAL_OFFLOAD_ALLOW_DIRECT_SSH=1 ssh working-side true'
+  assert_refused 'LOCAL_OFFLOAD_ALLOW_DIRECT_SSH=1 ssh -p 2222 127.0.0.1'
+  assert_refused 'LOCAL_OFFLOAD_ALLOW_DIRECT_SSH=1 ssh 100.64.0.1; ssh working-side true'
+  [[ "$(jq -r '.hookSpecificOutput.permissionDecisionReason' <<<"$output")" != *LOCAL_OFFLOAD_ALLOW_DIRECT_SSH* ]]
+}
+
+@test "the alias and the bridge port come from reasoning.env" {
+  export LOCAL_OFFLOAD_ENV="$BATS_TEST_TMPDIR/reasoning.env"
+  printf '%s\n' WORK_ALIAS=winbox WORK_SSH_PORT=2242 >"$LOCAL_OFFLOAD_ENV"
+  assert_refused 'ssh winbox true'
+  assert_refused 'ssh -p 2242 127.0.0.1'
+  assert_allowed 'ssh -p 2222 127.0.0.1'
+}
+
 @test "allowed: \$WORK and a plain mention of the working side" {
   assert_allowed "\$WORK --cmd 'Get-ChildItem'"
   assert_allowed 'grep -rn working-side docs'

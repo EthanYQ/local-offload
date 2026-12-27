@@ -52,7 +52,7 @@ PS
 - `-NoFlush` skips the Mutagen flush (~0.2 s) when the command reads no project files. `-Isolated` runs it in its own pwsh (for commands that change process-wide state).
 - Commands get no stdin: a prompt gets end of file at once.
 - Never run `ssh <reasoningHost>` or anything else that connects back here inside `--cmd`: the Windows ssh client may never exit.
-- In your own bash loops that read stdin, `$WORK --cmd -` consumes stdin; use `ssh -n` for direct ssh calls.
+- In your own bash loops that read stdin, `$WORK --cmd -` consumes stdin.
 
 ### Deletions and function names
 

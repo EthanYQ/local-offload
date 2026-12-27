@@ -19,12 +19,15 @@
 # the repository, <parent>/<repo>-<name>. The path is read from the original text (quotes
 # kept) and resolved against `git -C <dir>` or the hook's cwd.
 #
-# Also refuses any direct ssh/scp/sftp/ssh-copy-id/ssh-keyscan to the working side (its
-# WORK_ALIAS from reasoning.env, the bridge's tunnel port 2222, or a Tailscale CGNAT
-# address), including inside `bash -c '...'` and `eval` text. Every working-side access
-# goes through $WORK (reasoning/work-task.sh), which runs run-task.ps1 and its proxy
-# environment. No escape hatch.
-# Not inspected: heredoc bodies, xargs, a command assembled in a bash variable.
+# Also refuses ssh, scp, sftp, ssh-copy-id and ssh-keyscan that connect directly to the
+# working side, including inside `bash -c '...'` and `eval` text: every access goes through
+# $WORK (reasoning/work-task.sh), which runs run-task.ps1 and its proxy environment.
+#   - WORK_ALIAS as host, HostName or jump host, and loopback on the bridge's port
+#     (WORK_SSH_PORT, default 2222). No escape hatch.
+#   - a Tailscale address (100.64.0.0/10), unless the command starts with
+#     "LOCAL_OFFLOAD_ALLOW_DIRECT_SSH=1 " (another machine, and the user agreed).
+# Only the hosts count, not other words or the remote command. Not inspected: heredoc
+# bodies, xargs, a command or host in a bash variable.
 #
 # Also reads the PowerShell that `$WORK --cmd` sends to the working side (inline, heredoc,
 # here-string, or `echo` / `cat <<PS` piped in; $WORK stands for any $variable or a path to
@@ -667,118 +670,201 @@ deny_powershell() {
   return 1
 }
 
-# Whether text $1 contains a direct ssh/scp/sftp call to the working side. $2: space-separated
-# aliases. Returns 0 on a match.
-working_direct_in_text() {
-  local text=$1 aliases=$2 alias esc re
-  local cmd='(^|[^A-Za-z0-9_.-])(ssh|scp|sftp|ssh-copy-id|ssh-keyscan)[[:space:]]+[^;&|]*'
-  for alias in $aliases; do
-    esc=${alias//./\\.}
-    re=$cmd$esc'([[:space:]:]|$)'
-    [[ $text =~ $re ]] && return 0
-    re=$cmd'@'$esc'([[:space:]]|$)'
-    [[ $text =~ $re ]] && return 0
+# ---------------------------------------------------------------------------------------
+# Direct ssh to the working side
+# ---------------------------------------------------------------------------------------
+
+# Judge the host word $1 (from ssh_args) with the port $2 ("" for the default): sets
+# verdict to bridge (the alias, or the bridge port on loopback) or, unless it is bridge
+# already, to tailnet (100.64.0.0/10).
+judge_host() {
+  local host=${1##*@} port=$2 name
+  host=${host,,}
+  if [[ $host =~ ^\[([^]]*)\](:([0-9]+))?$ ]]; then
+    host=${BASH_REMATCH[1]} port=${BASH_REMATCH[3]:-$port}
+  elif [[ $host =~ ^([^:]*):([0-9]+)$ ]]; then
+    host=${BASH_REMATCH[1]} port=${BASH_REMATCH[2]}
+  fi
+  for name in $aliases; do
+    [[ $host == "${name,,}" ]] && verdict=bridge
   done
-  re=$cmd'(127\.0\.0\.1|localhost|::1)(:|,)?2222([^0-9]|$)'
-  [[ $text =~ $re ]] && return 0
-  re=$cmd'100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.'
-  [[ $text =~ $re ]] && return 0
-  return 1
+  if [[ $host =~ ^(127(\.[0-9]+){1,3}|localhost|::1|0\.0\.0\.0|ip6-localhost)$ && $port == "$bridge_port" ]]; then
+    verdict=bridge
+  fi
+  if [[ -z $verdict && $host =~ ^100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.[0-9]+\.[0-9]+$ ]]; then
+    verdict=tailnet
+  fi
+}
+
+# Read the arguments of the ssh tool $1 ($2...: its words) and judge every host it would
+# connect to: destination, HostName and jump hosts. The words of ssh's remote command are
+# not looked at. Sets verdict.
+ssh_args() {
+  local tool=$1 takes port_flag=p port="" word flag value opt host operands=0
+  local -a hosts=()
+  shift
+  case $tool in
+    ssh) takes=BbcDEeFIiJLlmOopPQRSWw ;;
+    scp) takes=cDFiJloPSX port_flag=P ;;
+    sftp) takes=BbcDFiJloPRSsX port_flag=P ;;
+    ssh-keyscan) takes=cfOpTt ;;
+    ssh-copy-id) takes=Fopt ;; # the file of -i is optional: read as an operand
+  esac
+  while (($#)); do
+    word=$1
+    shift
+    if [[ $word == -?* && $word != -- ]]; then
+      # Bundled flags: the first one that takes a value gets the rest or the next word.
+      word=${word:1}
+      while [[ -n $word ]]; do
+        flag=${word:0:1}
+        word=${word:1}
+        [[ $takes == *"$flag"* ]] || continue
+        value=$word
+        word=""
+        if [[ -z $value ]]; then value=${1:-}; shift; fi
+        if [[ $flag == "$port_flag" ]]; then
+          port=${port:-$value} # ssh keeps the first value
+        elif [[ $flag == J && $tool != ssh-* ]]; then
+          hosts+=("jump ${value//,/ }")
+        elif [[ $flag == o && $value =~ ^[[:space:]]*([A-Za-z]+)[[:space:]]*[=[:space:]][[:space:]]*(.*)$ ]]; then
+          opt=${BASH_REMATCH[1],,} value=${BASH_REMATCH[2]}
+          case $opt in
+            port) port=${port:-$value} ;;
+            hostname) hosts+=("host $value") ;;
+            proxyjump) hosts+=("jump ${value//,/ }") ;;
+            proxycommand) judge_text "$value" ;;
+          esac
+        fi
+      done
+      continue
+    fi
+    [[ $word == -- ]] && continue
+    case $word in
+      ssh://* | scp://* | sftp://*)
+        word=${word#*://}
+        hosts+=("host ${word%%/*}")
+        ;;
+      *)
+        case $tool in
+          scp | sftp)
+            # host:path; a / before the colon, or for scp no colon, is a local file.
+            if [[ $word =~ ^([^/@:]*@)?(\[[^]]*\]|[^/:]*): ]]; then
+              hosts+=("host ${BASH_REMATCH[2]}")
+            elif [[ $tool == sftp ]]; then
+              hosts+=("host $word")
+            fi
+            ;;
+          ssh-keyscan) hosts+=("jump ${word//,/ }") ;;
+          ssh)
+            # The host, then options may go on; the next word starts the remote command.
+            ((operands)) && break
+            hosts+=("host $word")
+            ;;
+          *) hosts+=("host $word") ;;
+        esac
+        ;;
+    esac
+    operands=1
+  done
+  for value in "${hosts[@]}"; do
+    # Jump hosts do not use the port of -p; ssh-keyscan's hosts (a list too) do.
+    opt=$port
+    [[ $value == jump* && $tool != ssh-keyscan ]] && opt=""
+    for host in ${value#* }; do
+      host=${host#*://}
+      judge_host "${host%%/*}" "$opt"
+    done
+  done
+}
+
+# Print the verdict on the shell text $1. For a subshell: scan sets globals.
+text_verdict() {
+  local depth=$((depth + 1)) verdict=""
+  scan "$1"
+  judge_segments "$1"
+  printf '%s' "$verdict"
+}
+
+# Judge the shell text $1 (of bash -c, eval, ProxyCommand) like a command of its own.
+judge_text() {
+  local found
+  ((depth < 5)) || return 0
+  found=$(text_verdict "$1")
+  [[ $found == bridge || -z $verdict ]] && verdict=${found:-$verdict}
+}
+
+# Judge each simple command that scan found in $1. Sets verdict and, for the first segment
+# with the final verdict, bad_seg. Stops at the first bridge verdict.
+judge_segments() {
+  local text=$1 k j n tool seg before
+  local -a w
+  local seg_i
+  for ((seg_i = 0; seg_i < ${#SEG_TEXT[@]}; seg_i++)); do
+    seg=${text:SEG_FROM[seg_i]:SEG_TO[seg_i]-SEG_FROM[seg_i]}
+    [[ $seg == *ssh* || $seg == *scp* || $seg == *sftp* ]] || continue
+    split_words "$seg"
+    w=("${WORDS[@]}")
+    n=${#w[@]} k=0
+    skip_prefix || continue
+    ((k < n)) || continue
+    tool=${w[k]##*/}
+    before=$verdict
+    case $tool in
+      ssh | scp | sftp | ssh-copy-id | ssh-keyscan) ssh_args "$tool" "${w[@]:k+1}" ;;
+      eval) judge_text "${w[*]:k+1}" ;;
+      bash | sh | zsh | dash | ksh)
+        for ((j = k + 1; j < n; j++)); do
+          case ${w[j]} in
+            --rcfile | --init-file | -o | -O | +o | +O) ((j++)) ;;
+            --*) ;;
+            -*c*) judge_text "${w[j + 1]:-}"; break ;;
+            -* | +*) ;;
+            *) break ;; # a script file
+          esac
+        done
+        ;;
+    esac
+    [[ $verdict == "$before" ]] || bad_seg=$seg
+    [[ $verdict == bridge ]] && return 0
+  done
+  return 0
+}
+
+# The value of $1 in the env file $2 (written by setup-ssh-alias.sh).
+env_value() {
+  sed -n "s/^[[:space:]]*$1=['\"]\\{0,1\\}\\([^'\"]*\\)['\"]\\{0,1\\}[[:space:]]*\$/\\1/p" "$2" 2>/dev/null | tail -n 1
 }
 
 # Refuse direct access to the working side: only $WORK (work-task.sh) may reach it. Direct
 # ssh/scp would skip run-task.ps1 and its proxy environment, and while the bridge is down it
 # would look for another route. Returns 0 when it denied something.
 deny_working_direct() {
-  local k seg i n cmdname target alias env_file="${LOCAL_OFFLOAD_ENV:-$HOME/.config/local-offload/reasoning.env}"
-  local aliases="working-side"
+  local env_file="${LOCAL_OFFLOAD_ENV:-$HOME/.config/local-offload/reasoning.env}"
+  local aliases="working-side" bridge_port="" verdict="" bad_seg="" depth=0 value reason
   # Cheap prefilter first: most commands never mention ssh/scp/sftp (keeps the hook fast).
   [[ $cmd == *ssh* || $cmd == *scp* || $cmd == *sftp* ]] || return 1
   if [[ -r $env_file ]]; then
-    alias=$(sed -n "s/^[[:space:]]*WORK_ALIAS=['\"]\\{0,1\\}\\([^'\"]*\\)['\"]\\{0,1\\}[[:space:]]*\\$/\\1/p" "$env_file" 2>/dev/null | tail -n 1)
-    [[ -n $alias && " $aliases " != *" $alias "* ]] && aliases+=" $alias"
+    value=$(env_value WORK_ALIAS "$env_file")
+    [[ -n $value ]] && aliases+=" $value"
+    bridge_port=$(env_value WORK_SSH_PORT "$env_file")
   fi
-  for ((k = 0; k < ${#SEG_TEXT[@]}; k++)); do
-    seg=${cmd:SEG_FROM[k]:SEG_TO[k]-SEG_FROM[k]}
-    [[ $seg == *ssh* || $seg == *scp* || $seg == *sftp* ]] || continue
-    split_words "$seg"
-    n=${#WORDS[@]} i=0
-    while ((i < n)); do
-      target=${WORDS[i]}
-      case $target in
-        [A-Za-z_]*=*) ((i++)); continue ;;
-        sudo | env | nice | nohup | exec | command | time)
-          ((i++))
-          while ((i < n)) && [[ ${WORDS[i]} == -* ]]; do
-            case $target:${WORDS[i]} in
-              sudo:-[ugCDhprtUT] | env:-[uC] | nice:-n | time:-[fo] | exec:-a) i=$((i + 2)) ;;
-              *) ((i++)) ;;
-            esac
-          done
-          ;;
-        timeout)
-          ((i++))
-          while ((i < n)) && [[ ${WORDS[i]} == -* ]]; do
-            case ${WORDS[i]} in -[sk]) i=$((i + 2)) ;; *) ((i++)) ;; esac
-          done
-          ((i++))
-          ;;
-        *) break ;;
-      esac
-    done
-    ((i < n)) || continue
-    cmdname=${WORDS[i]##*/}
-    case $cmdname in
-      ssh | scp | sftp | ssh-copy-id | ssh-keyscan) ;;
-      bash | sh | zsh | dash | ksh | eval)
-        # The script passed to a shell (-c) or eval: check its text for a direct call.
-        local inner
-        for ((target = i + 1; target < n; target++)); do
-          inner=""
-          if [[ $cmdname == eval ]]; then
-            inner="${WORDS[*]:target}"
-          elif [[ ${WORDS[target]} == -c || ${WORDS[target]} =~ ^-[A-Za-z]*c$ ]]; then
-            inner=${WORDS[target + 1]:-}
-          else
-            continue
-          fi
-          if working_direct_in_text "$inner" "$aliases"; then
-            local scriptseg=$seg
-            scriptseg=${scriptseg#"${scriptseg%%[![:space:]]*}"}
-            scriptseg=${scriptseg%"${scriptseg##*[![:space:]]}"}
-            jq -cn --arg r "local-offload: direct use of the working side ('$scriptseg') is refused. Every working-side command, copy or check goes through \$WORK (~/.claude/skills/local-offload/reasoning/work-task.sh): it runs run-task.ps1 and applies the configured proxy. If the bridge is down, never connect another way without the user's consent: wait for it to come back, then ask the user to start \"local-offload bridge\" on the working side." \
-              '{hookSpecificOutput:{hookEventName:"PreToolUse",permissionDecision:"deny",permissionDecisionReason:$r}}'
-            return 0
-          fi
-          [[ $cmdname == eval ]] || break
-        done
-        continue
-        ;;
-      *) continue ;;
-    esac
-    # ssh/scp/sftp: collect the arguments after the command word.
-    local -a a=("${WORDS[@]:i+1}")
-    local hit=0 prev="" word
-    for word in "${a[@]}"; do
-      for target in $aliases; do
-        if [[ $word == "$target" || $word == *@"$target" || $word == "$target":* ]]; then hit=1; fi
-      done
-      if [[ $word == 2222 && ( $prev == -p || $prev == -P ) ]]; then hit=1; fi
-      if [[ $word =~ ^-[pP]2222$ ]]; then hit=1; fi
-      if [[ $word =~ ^(Port|port)=2222$ ]]; then hit=1; fi
-      if [[ $word =~ ^(127\.0\.0\.1|localhost|\[?::1\]?):2222$ || $word =~ :2222(,|$) ]]; then hit=1; fi
-      if [[ $word =~ ^(.*@)?100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\. ]]; then hit=1; fi
-      prev=$word
-    done
-    ((hit)) || continue
-    seg=${seg#"${seg%%[![:space:]]*}"}
-    seg=${seg%"${seg##*[![:space:]]}"}
-    jq -cn --arg r "local-offload: direct use of the working side ('$seg') is refused. Every working-side command, copy or check goes through \$WORK (~/.claude/skills/local-offload/reasoning/work-task.sh): it runs run-task.ps1 and applies the configured proxy. If the bridge is down, never connect another way without the user's consent: wait for it to come back, then ask the user to start \"local-offload bridge\" on the working side." \
-      '{hookSpecificOutput:{hookEventName:"PreToolUse",permissionDecision:"deny",permissionDecisionReason:$r}}'
-    return 0
-  done
-  return 1
+  bridge_port=${bridge_port:-2222}
+  judge_segments "$cmd"
+  [[ -n $verdict ]] || return 1
+  [[ $verdict == tailnet && $cmd == "LOCAL_OFFLOAD_ALLOW_DIRECT_SSH=1 "* ]] && return 1
+  bad_seg=${bad_seg#"${bad_seg%%[![:space:]]*}"}
+  bad_seg=${bad_seg%"${bad_seg##*[![:space:]]}"}
+  reason="local-offload: direct use of the working side ('$bad_seg') is refused. Every working-side command, copy or check goes through \$WORK (~/.claude/skills/local-offload/reasoning/work-task.sh): it runs run-task.ps1 and applies the configured proxy. If the bridge is down, never connect another way without the user's consent: wait for it to come back, then ask the user to start \"local-offload bridge\" on the working side."
+  if [[ $verdict == tailnet ]]; then
+    reason="local-offload: '$bad_seg' connects to a Tailscale address, which may be the working side; direct use of the working side is refused, use \$WORK (~/.claude/skills/local-offload/reasoning/work-task.sh). If it is another machine, ask the user; only with their agreement start the command with LOCAL_OFFLOAD_ALLOW_DIRECT_SSH=1."
+  fi
+  jq -cn --arg r "$reason" \
+    '{hookSpecificOutput:{hookEventName:"PreToolUse",permissionDecision:"deny",permissionDecisionReason:$r}}'
+  return 0
 }
+
+# ---------------------------------------------------------------------------------------
 
 deny_worktree() {
   local repo=$WT_REPO name
@@ -834,7 +920,7 @@ main() {
   done
   # So is PowerShell that would delete files on the working side.
   deny_powershell && return 0
-  # No direct ssh/scp/sftp to the working side, in any form (no escape hatch).
+  # So is direct ssh/scp/sftp to the working side, even with the heavy-work escape hatch.
   deny_working_direct && return 0
   [[ $cmd == "LOCAL_OFFLOAD_ALLOW_HEAVY=1 "* ]] && return 0
   for ((k = 0; k < ${#SEG_TEXT[@]}; k++)); do

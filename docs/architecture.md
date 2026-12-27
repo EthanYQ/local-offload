@@ -75,7 +75,7 @@ Windows 服务（包括 OpenSSH Server 的 `sshd`）运行在 Session 0。Sessio
 桥接中的常驻进程（主隧道、看门狗、扩展隧道）在启动时加载代码，更新副本后仍运行旧代码。`start-bridge.ps1` 启动主隧道时，把 `start-bridge.ps1`、`bridge-watchdog.ps1`、`common.ps1` 的哈希记入 `working\.state\bridge.json`；哈希与副本不同即为过期（`bridge-restart -IfStale`）。
 
 - 重启在桌面会话中进行：计划任务 `LocalOffload-BridgeRestart` 运行 `bridge-restart.ps1`。它不属于任何 SSH 会话，主隧道停止时不受影响。
-- 主隧道承载推理端的全部 SSH 调用。重启前先建立救援隧道（`rescueReversePort` → 工作端 22），推理端在主隧道恢复前经它查看进度、读取日志、处理失败。救援隧道的远端命令是推理端上的 `sleep`，到时自动结束；重启成功后推理端提前结束它。救援隧道建立不了时不重启。
+- 主隧道承载推理端的全部 SSH 调用。重启前先建立救援隧道（`rescueReversePort` → 工作端 22），推理端在主隧道恢复前经它查看进度、读取日志、处理失败。救援隧道的远端命令在推理端上等待，到时自动结束；重启成功后，推理端创建 `~/.cache/local-offload/rescue-end` 使它提前结束。救援隧道建立不了时不重启。
 - 项目的 Mutagen 会话不经过隧道，重启时保持运行（`stop-bridge.ps1 -KeepSync`）；调试 Chrome 也不停止。
 - 隧道的 `ssh.exe` 以 `CREATE_NO_WINDOW` 启动（`start-bridge.ps1 -Headless`）：没有窗口，不抢焦点；也不挂在计划任务的控制台上，计划任务随之结束。
 
@@ -160,13 +160,14 @@ Windows 服务（包括 OpenSSH Server 的 `sshd`）运行在 Session 0。Sessio
 - `setup-host.ps1 -AuthorizedKeyPath` 以 `restrict` 授权推理端公钥：该密钥不能转发端口、agent 或 X11，也不能分配 pty；命令、`scp` 和 `sftp` 不受影响。`restrict` 不限制可运行的命令。之前版本授权的公钥需按 [CHANGELOG](../CHANGELOG.md) 的升级步骤重新授权。
 - 不使用时关闭隧道：运行 `stop-bridge.cmd`（桌面 “local-offload bridge (stop)”），或设置 `tunnelIdleHours`，让桥接在空闲后自动停止（默认 `0`，关闭）。空闲判断统计推理端的 SSH 会话、CDP 客户端和扩展客户端（到扩展工作端端口的连接）：推理端的 SSH 连接复用（`ControlPersist`，30 分钟）在最后一次调用后仍保持会话，保持连接的 CDP 客户端（例如仍在运行、已连接过调试 Chrome 的浏览器 MCP）也算作活动，因此空闲计时可能晚于预期开始；每次调用才建立连接的扩展只在连接打开时算作活动。见 [setup-working-side.md 第 4 节](setup-working-side.md#4-启动与停止)。
 - 调试 Chrome 使用独立的 profile（`chromeProfileDir`），不要在其中登录个人账户。
-- 可选加固：Windows 的 sshd 默认监听所有网卡、允许密码登录，OpenSSH 安装程序通常还会自行添加 22 端口入站防火墙规则（如 `OpenSSH-Server-In-TCP`），因此局域网内的其他主机可能连接到工作端的 sshd。桥接只需要回环地址上的 sshd（隧道经 `127.0.0.1` 进入），可在 `%ProgramData%\ssh\sshd_config` 中设置 `ListenAddress 127.0.0.1` 后重启 sshd 服务，或禁用该安装程序添加的入站规则；也可设置 `PasswordAuthentication no`。`setup-host.ps1` 不修改这些设置。
+- sshd 只监听回环地址：Windows 的 sshd 默认监听所有网卡、允许密码登录，OpenSSH 安装程序通常还会自行添加 22 端口入站防火墙规则（如 `OpenSSH-Server-In-TCP`），因此局域网内的其他主机可能连接到工作端的 sshd。桥接只需要 `127.0.0.1` 上的 sshd。`setup-host.ps1 -Install` 和 `-SshdLoopbackOnly` 在 `sshd_config` 中设置 `ListenAddress 127.0.0.1`；带 `-OpenFirewall` 时不设置。脚本不修改 `PasswordAuthentication` 和安装程序添加的入站规则。
+- 推理端的 Claude Code 会话在 pasta 网络命名空间中运行（`reasoning/pasta-netns.sh`）：会话中的 `ss` 和 `/proc/net/tcp` 只显示会话自己的连接，环境变量 `SSH_CLIENT` 和 `SSH_CONNECTION` 被清除，避免用户的 IP 地址进入 agent 的上下文。这不是安全边界：会话以同一用户身份运行，可以读取该用户的文件，也可以访问网络和推理端 `127.0.0.1` 上的端口。
 
 **数据流。** 项目文件、命令输出、截图和控制台消息会到达推理端，并经 agent 发送给模型提供方。只对允许离开工作站的代码使用桥接。
 
 **桥接不做的事。**
 
-- 不为隧道开放入站端口：隧道由工作端向外建立，只监听推理端的 `127.0.0.1`；`setup-host.ps1` 仅在 `-OpenFirewall` 时创建 22 端口入站规则。OpenSSH 安装程序自己添加的入站规则和 sshd 的默认监听不受桥接控制，见上文“可选加固”。
+- 不为隧道开放入站端口：隧道由工作端向外建立，只监听推理端的 `127.0.0.1`；`setup-host.ps1` 仅在 `-OpenFirewall` 时创建 22 端口入站规则。OpenSSH 安装程序自己添加的入站规则不受桥接控制，见上文“sshd 只监听回环地址”。
 - 只转发列出的端口：`sshReversePort` → 工作端 22、`cdpPort`，以及扩展在 `extension.json` 中声明的端口。
 - 只结束自己的残留会话：建立隧道前，工作端经自己的 SSH 登录运行 `reasoning/clear-stale-listeners.sh`，它只结束同时满足以下条件的进程：属于同一用户的 sshd 会话进程、监听 `127.0.0.1:<待转发端口>`、其 SSH 连接的对端 IP 与调用方相同、不是调用方自己的会话或其上级进程。其他监听者保持不变并被报告。被结束的也可能是本工作站一条仍在运行、但没有状态文件的隧道（例如非提升的启动看不到的、经 SSH 启动的隧道）；它在工作端的 `ssh.exe` 随之退出。
 - 工作端脚本运行时可能被本机安全软件误报为恶意程序；用户可能需要按 [setup-working-side.md 第 7 节](setup-working-side.md#7-安全软件) 将其加入允许列表。

@@ -75,6 +75,21 @@ function Test-IsElevated {
     return $principal.IsInRole([System.Security.Principal.WindowsBuiltInRole]::Administrator)
 }
 
+# The addresses this machine's sshd listens on at port 22, the port the tunnel forwards to.
+# Works without administrator rights; empty when sshd does not run.
+function Get-SshdListenAddress {
+    $sshdIds = @(Get-Process -Name sshd -ErrorAction SilentlyContinue | ForEach-Object { $_.Id })
+    return @(Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue |
+            Where-Object { $_.LocalPort -eq 22 -and $sshdIds -contains $_.OwningProcess } |
+            ForEach-Object { [string]$_.LocalAddress } | Sort-Object -Unique)
+}
+
+# Whether every address in $Address is loopback (true for none: nothing is reachable).
+function Test-LoopbackOnly {
+    param([AllowEmptyCollection()][AllowNull()][string[]]$Address)
+    return @($Address | Where-Object { $_ -and $_ -notin @('127.0.0.1', '::1') }).Count -eq 0
+}
+
 function Test-IsAdministratorGroupMember {
     # Unlike Test-IsElevated, this also works with a UAC-filtered token.
     $identity = [System.Security.Principal.WindowsIdentity]::GetCurrent()

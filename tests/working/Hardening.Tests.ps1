@@ -13,7 +13,7 @@ BeforeAll {
     # setup-host.ps1 and bridge-watchdog.ps1 run their main part when dot-sourced: load
     # only the functions under test.
     foreach ($entry in @(
-            @{ File = 'setup-host.ps1'; Names = @('Split-AuthorizedKeyLine', 'Format-AuthorizedKeyLine', 'Update-AuthorizedKeyLines', 'Update-AuthorizedKeysFile', 'Get-UnrestrictedBridgeKeyLines', 'Get-SshAgentState', 'Disable-SshAgentService', 'Invoke-KeepingSshAgent') },
+            @{ File = 'setup-host.ps1'; Names = @('Split-AuthorizedKeyLine', 'Format-AuthorizedKeyLine', 'Update-AuthorizedKeyLines', 'Update-AuthorizedKeysFile', 'Get-UnrestrictedBridgeKeyLines', 'Get-SshAgentState', 'Disable-SshAgentService', 'Invoke-KeepingSshAgent', 'Get-SshdListenState', 'Restart-SshdLoopback', 'Set-SshdLoopbackOnly', 'Test-SshdListen') },
             @{ File = 'bridge-watchdog.ps1'; Names = @('Test-BridgeIdle', 'Measure-BridgeActivity', 'Get-ExtensionWorkingPorts') })) {
         $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $script:WorkingDir $entry.File), [ref]$null, [ref]$null)
         foreach ($name in $entry.Names) {
@@ -382,5 +382,136 @@ Describe 'ssh-agent service during the OpenSSH install' {
         Disable-SshAgentService
         $script:Agent.Status | Should -Be 'Stopped'
         $script:Agent.StartType | Should -Be 'Disabled'
+    }
+}
+
+Describe 'sshd listens on loopback only' {
+    BeforeAll {
+        foreach ($name in 'Restart-Service', 'Get-NetTCPConnection') {
+            if (-not (Get-Command $name -ErrorAction SilentlyContinue)) {
+                Set-Item -Path "function:$name" -Value { param($Name, $State, [switch]$Force) }
+            }
+        }
+        # setup-host.ps1's own functions that are not loaded here.
+        function Get-OpenSshExecutable { }
+        function Write-Check { param($Name, [bool]$Ok, $Detail) }
+        $script:FakeSshd = Join-Path $TestDrive 'sshd.ps1'
+        Set-Content -LiteralPath $script:FakeSshd -Value 'exit $env:LO_SSHD_TEST_EXIT'
+        function Get-Backup { @(Get-ChildItem -LiteralPath $TestDrive -Filter 'sshd_config.local-offload-bak-*') }
+    }
+
+    BeforeEach {
+        Get-Backup | Remove-Item
+        $script:SshdConfig = Join-Path $TestDrive 'sshd_config'
+        $script:Original = @('Port 22', 'ListenAddress 0.0.0.0', 'Match Group administrators', '  AuthorizedKeysFile x')
+        Set-Content -LiteralPath $script:SshdConfig -Value $script:Original
+        $script:Bound = @('0.0.0.0', '::')
+        $script:BoundAfterRestart = @('127.0.0.1')
+        $env:LO_SSHD_TEST_EXIT = '0'
+        Mock Test-IsElevated { $true }
+        Mock Get-OpenSshExecutable { $script:FakeSshd }
+        Mock Get-SshdListenAddress { $script:Bound }
+        Mock Restart-Service { $script:Bound = $script:BoundAfterRestart }
+        Mock Start-Sleep { }
+    }
+
+    AfterAll { Remove-Item Env:LO_SSHD_TEST_EXIT -ErrorAction SilentlyContinue }
+
+    It 'leaves a config and an sshd that are already right alone' {
+        Set-Content -LiteralPath $script:SshdConfig -Value 'ListenAddress 127.0.0.1', 'ListenAddress ::1'
+        $script:Bound = @('127.0.0.1', '::1')
+        Set-SshdLoopbackOnly -ConfigPath $script:SshdConfig 6> $null | Should -Be 'ok'
+        Should -Invoke Restart-Service -Times 0
+        @(Get-Backup).Count | Should -Be 0
+    }
+
+    It 'comments out the old address, inserts before Match and keeps a backup' {
+        Set-SshdLoopbackOnly -ConfigPath $script:SshdConfig 6> $null | Should -Be 'changed'
+        Get-Content -LiteralPath $script:SshdConfig | Should -Be @('Port 22', '# local-offload: was ListenAddress 0.0.0.0',
+            'ListenAddress 127.0.0.1', 'Match Group administrators', '  AuthorizedKeysFile x')
+        Get-Content -LiteralPath @(Get-Backup)[0].FullName | Should -Be $script:Original
+    }
+
+    It 'appends the address when there is no Match block' {
+        Set-Content -LiteralPath $script:SshdConfig -Value 'Port 22', '#ListenAddress 0.0.0.0'
+        Set-SshdLoopbackOnly -ConfigPath $script:SshdConfig 6> $null | Should -Be 'changed'
+        Get-Content -LiteralPath $script:SshdConfig | Should -Be @('Port 22', '#ListenAddress 0.0.0.0', 'ListenAddress 127.0.0.1')
+    }
+
+    It 'only restarts an sshd that still runs with the old addresses' {
+        Set-Content -LiteralPath $script:SshdConfig -Value 'ListenAddress 127.0.0.1'
+        Set-SshdLoopbackOnly -ConfigPath $script:SshdConfig 6> $null | Should -Be 'changed'
+        Should -Invoke Restart-Service -Times 1 -Exactly
+        @(Get-Backup).Count | Should -Be 0
+    }
+
+    It 'restores the file when sshd -t refuses it, without a restart' {
+        $env:LO_SSHD_TEST_EXIT = '1'
+        Set-SshdLoopbackOnly -ConfigPath $script:SshdConfig 6> $null | Should -Be 'failed'
+        Get-Content -LiteralPath $script:SshdConfig | Should -Be $script:Original
+        Should -Invoke Restart-Service -Times 0
+    }
+
+    It 'restores the file and restarts again when sshd does not move to loopback' {
+        $script:BoundAfterRestart = @('0.0.0.0')
+        Set-SshdLoopbackOnly -ConfigPath $script:SshdConfig -TimeoutSec 0 6> $null | Should -Be 'failed'
+        Get-Content -LiteralPath $script:SshdConfig | Should -Be $script:Original
+        Should -Invoke Restart-Service -Times 2 -Exactly
+    }
+
+    It 'restores the file when the restart throws' {
+        Mock Restart-Service { throw 'service did not start' }
+        Set-SshdLoopbackOnly -ConfigPath $script:SshdConfig 6> $null | Should -Be 'failed'
+        Get-Content -LiteralPath $script:SshdConfig | Should -Be $script:Original
+    }
+
+    It 'leaves the file alone without administrator rights' {
+        Mock Test-IsElevated { $false }
+        Set-SshdLoopbackOnly -ConfigPath $script:SshdConfig 6> $null | Should -Be 'needs-admin'
+        Get-Content -LiteralPath $script:SshdConfig | Should -Be $script:Original
+        @(Get-Backup).Count | Should -Be 0
+    }
+
+    Context 'when setup-host.ps1 may change it' {
+        BeforeEach {
+            $problems = New-Object System.Collections.Generic.List[string]
+            Mock Set-SshdLoopbackOnly { 'changed' }
+        }
+
+        It 'only reports without a switch' {
+            Test-SshdListen -ConfigPath $script:SshdConfig 6> $null
+            Should -Invoke Set-SshdLoopbackOnly -Times 0
+            $problems.Count | Should -Be 1
+        }
+
+        It 'changes it when asked to' {
+            Test-SshdListen -ConfigPath $script:SshdConfig -Change 6> $null
+            Should -Invoke Set-SshdLoopbackOnly -Times 1 -Exactly
+            $problems.Count | Should -Be 0
+        }
+
+        It 'never changes it with -OpenFirewall, and does not call it a problem' {
+            Test-SshdListen -ConfigPath $script:SshdConfig -Change -LanWanted 6> $null
+            Should -Invoke Set-SshdLoopbackOnly -Times 0
+            $problems.Count | Should -Be 0
+        }
+
+        It 'is wired to -Install, -SshdLoopbackOnly and -OpenFirewall' {
+            Get-Content -LiteralPath (Join-Path $script:WorkingDir 'setup-host.ps1') -Raw |
+                Should -Match ([regex]::Escape('-Change:($Install -or $SshdLoopbackOnly) -LanWanted:$OpenFirewall'))
+        }
+    }
+
+    It 'Get-SshdListenAddress counts only sshd on port 22' {
+        # The real function, not the mock above.
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $script:WorkingDir 'common.ps1'), [ref]$null, [ref]$null)
+        $body = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Get-SshdListenAddress' }, $true).Body.Extent.Text
+        Mock Get-Process { [pscustomobject]@{ Id = 10 } }
+        Mock Get-NetTCPConnection {
+            [pscustomobject]@{ LocalAddress = '127.0.0.1'; LocalPort = 22; OwningProcess = 10 }
+            [pscustomobject]@{ LocalAddress = '0.0.0.0'; LocalPort = 22; OwningProcess = 99 }
+            [pscustomobject]@{ LocalAddress = '0.0.0.0'; LocalPort = 80; OwningProcess = 10 }
+        }
+        & ([scriptblock]::Create($body.Trim().TrimStart('{').TrimEnd('}'))) | Should -Be @('127.0.0.1')
     }
 }

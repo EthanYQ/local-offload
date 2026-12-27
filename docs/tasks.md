@@ -122,7 +122,7 @@ Get-Content 'a b.txt' | Select-String "x"
 PS
 ```
 
-两种写法都等同于：
+两种写法都等同于下面的命令。该命令只供用户手动排查；agent 一律使用 `work-task.sh`，`guard-bash` hook 会拒绝直接的 `ssh working-side`：
 
 ```bash
 B64=$(printf '%s' "$CMD" | base64 -w0)       # UTF-8 字节，不换行
@@ -136,7 +136,7 @@ ssh working-side "\"$WORK_PWSH\" -NoProfile -NonInteractive -File \"$WORK_RUN_TA
 - `work-task.sh` 返回命令的退出码；`--cmd 'exit 7'` 返回 7。
 - 用 `printf '%s'` 而不是 `echo`，避免编码末尾换行；`-w0` 使 Base64 保持一行（GNU coreutils）。
 - bash 变量在编码前展开：`--cmd "Get-Content -Tail 20 '$file'"`，`$file` 中不能有单引号，或将其写成两个（`''`）。不带引号的 heredoc（`<<PS`）也会展开变量，但须把每个 PowerShell 的 `$` 写成 `\$`；优先使用 `<<'PS'`。
-- 在读取 stdin 的循环中直接调用 `ssh` 时须加 `ssh -n`，否则 ssh 会读走其余输入。`work-task.sh` 没有这个问题，`--cmd -` 除外（它读取 stdin）。
+- 在读取 stdin 的循环中可以调用 `work-task.sh`，它不读取 stdin；`--cmd -` 除外。用户手动直接调用 `ssh` 时须加 `ssh -n`，否则 ssh 会读走其余输入。
 - `work-task.sh` 在调用返回前退出时（被结束、Bash 超时、连接断开），工作端停止本次运行及其启动的所有进程，并记录到 `working/run-task.log`。需要持续运行的程序用服务（`svc-start`），或添加配置任务。
 - 不要在 `--cmd` 中运行 `ssh <reasoningHost>` 或其他连回推理端的命令：在 SSH 会话中，Windows 的 ssh 客户端可能永远不退出。`probe.ps1 -Reasoning` 和 `start-bridge` 在工作端桌面上运行。
 

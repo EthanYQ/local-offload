@@ -66,6 +66,11 @@ if (-not $service) {
     $mode = (Get-CimInstance Win32_Service -Filter "Name='sshd'" -ErrorAction SilentlyContinue).StartMode
     if ($service.Status -eq 'Running' -and $mode -eq 'Auto') { Add-Result 'sshd' 'ok' "Running, $mode" }
     else { Add-Result 'sshd' 'fail' "Status=$($service.Status), StartMode=$mode" "pwsh -NoProfile -File `"$setupHost`" -Install -Elevate" }
+    # The tunnel reaches sshd on 127.0.0.1:22; any other address is open to the network.
+    $listen = @(Get-SshdListenAddress)
+    if ($listen.Count -eq 0) { Add-Result 'sshd-listen' 'skip' 'sshd does not listen on port 22' }
+    elseif (Test-LoopbackOnly -Address $listen) { Add-Result 'sshd-listen' 'ok' 'port 22 on loopback only' }
+    else { Add-Result 'sshd-listen' 'warn' 'port 22 is open on other interfaces; the bridge needs 127.0.0.1 only' "pwsh -NoProfile -File `"$setupHost`" -SshdLoopbackOnly -Elevate  (not when the user wants SSH from the LAN)" }
 }
 
 # The network proxy (working/proxy.ps1). Only its state: the details are private.

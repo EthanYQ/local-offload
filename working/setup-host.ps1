@@ -9,6 +9,7 @@
     pwsh -NoProfile -File .\working\setup-host.ps1 -Install
     pwsh -NoProfile -File .\working\setup-host.ps1 -AuthorizedKeyPath .\remote-key.pub -FixAuthorizedKeysAcl
     pwsh -NoProfile -File .\working\setup-host.ps1 -Install -Elevate   # 从非管理员终端（如 agent）运行：弹一次 UAC
+    pwsh -NoProfile -File .\working\setup-host.ps1 -SshdLoopbackOnly -Elevate   # sshd 只监听 127.0.0.1
     pwsh -NoProfile -File .\working\setup-host.ps1 -DesktopShortcut    # 桌面放双击启动、停止桥接的快捷方式
 
 .NOTES
@@ -21,6 +22,8 @@ param(
     [switch]$Install,
     [switch]$FixAuthorizedKeysAcl,
     [switch]$OpenFirewall,
+    # sshd 只监听 127.0.0.1（-Install 时也会设置；与 -OpenFirewall 同用时不修改）。
+    [switch]$SshdLoopbackOnly,
     [switch]$StopSshAgentService,
     [string]$AuthorizedKeyPath,
     [string]$ConfigPath,
@@ -200,50 +203,117 @@ function Ensure-OpenSshService {
 
 # The bridge forwards the reasoning side's 127.0.0.1:2222 to 127.0.0.1:22 through the tunnel,
 # so sshd only needs the loopback listener. Without ListenAddress sshd listens on every
-# interface (LAN, Tailscale, ...) and other hosts could reach port 22 directly, bypassing the
-# tunnel. Edits sshd_config (with a backup), tests it with sshd -t and restarts sshd; needs
-# administrator rights. Returns 'ok', 'changed', 'needs-admin' or 'failed'.
-function Set-SshdLoopbackOnly {
+# interface (LAN, Tailscale, ...) and other hosts could reach port 22 directly.
+# Returns 'ok', 'config' (sshd_config lets it listen elsewhere) or 'restart' (sshd_config is
+# right, but the running sshd still listens elsewhere).
+function Get-SshdListenState {
     param([Parameter(Mandatory)][string]$ConfigPath)
-    $desired = 'ListenAddress 127.0.0.1'
-    $lines = @(Get-Content -LiteralPath $ConfigPath -Encoding utf8 -ErrorAction Stop)
-    $active = @($lines | Where-Object { $_ -match '^\s*ListenAddress\s+' })
-    if ($active.Count -eq 1 -and $active[0].Trim() -eq $desired) { return 'ok' }
+    $active = @(Get-Content -LiteralPath $ConfigPath -Encoding utf8 -ErrorAction Stop | Where-Object { $_ -match '^\s*ListenAddress[\s=]' })
+    $other = @($active | Where-Object { $_ -notmatch '^\s*ListenAddress[\s=]+(127\.0\.0\.1(:22)?|::1|\[::1\](:22)?)\s*(#.*)?$' })
+    if ($other.Count -gt 0 -or -not ($active -match '127\.0\.0\.1')) { return 'config' }
+    if (-not (Test-LoopbackOnly -Address (Get-SshdListenAddress))) { return 'restart' }
+    return 'ok'
+}
+
+# Restarts sshd and waits until it listens on 127.0.0.1:22 and nowhere else.
+function Restart-SshdLoopback {
+    param([int]$TimeoutSec = 10)
+    Restart-Service -Name sshd -Force -ErrorAction Stop
+    $deadline = (Get-Date).AddSeconds($TimeoutSec)
+    while ($true) {
+        $bound = @(Get-SshdListenAddress)
+        if ($bound -contains '127.0.0.1' -and (Test-LoopbackOnly -Address $bound)) { return $true }
+        if ((Get-Date) -ge $deadline) { break }
+        Start-Sleep -Milliseconds 500
+    }
+    Write-Host "  sshd 监听地址：$(if ($bound.Count) { $bound -join ', ' } else { '无（22 端口未监听）' })"
+    return $false
+}
+
+# Makes sshd listen on 127.0.0.1 only: edits sshd_config (old file kept as a backup), checks
+# it with sshd -t and restarts sshd. When the check, the restart or the new listener fails,
+# the old file comes back. Returns 'ok', 'changed', 'needs-admin' or 'failed'.
+function Set-SshdLoopbackOnly {
+    param([Parameter(Mandatory)][string]$ConfigPath, [int]$TimeoutSec = 10)
+    $state = Get-SshdListenState -ConfigPath $ConfigPath
+    if ($state -eq 'ok') { return 'ok' }
     if (-not (Test-IsElevated)) { return 'needs-admin' }
+    if ($state -eq 'restart') {
+        try {
+            if (Restart-SshdLoopback -TimeoutSec $TimeoutSec) { return 'changed' }
+        } catch { Write-Host "  重启 sshd 失败：$($_.Exception.Message)" }
+        return 'failed'
+    }
     $sshdExe = Get-OpenSshExecutable
     if (-not $sshdExe) { return 'failed' }
     $backup = "$ConfigPath.local-offload-bak-$(Get-Date -Format 'yyyyMMdd-HHmmss')"
     Copy-Item -LiteralPath $ConfigPath -Destination $backup -Force
+    Write-Host "  原文件已备份：$backup"
     $out = New-Object System.Collections.Generic.List[string]
     $inserted = $false
-    foreach ($line in $lines) {
-        if ($line -match '^\s*ListenAddress\s+') {
+    foreach ($line in @(Get-Content -LiteralPath $ConfigPath -Encoding utf8)) {
+        if ($line -match '^\s*ListenAddress[\s=]') {
             $out.Add('# local-offload: was ' + $line.Trim())
             continue
         }
-        if (-not $inserted -and $line -match '^\s*Match\s+') {
-            $out.Add($desired)
+        # A global option: after a Match line it would be refused.
+        if (-not $inserted -and $line -match '^\s*Match[\s=]') {
+            $out.Add('ListenAddress 127.0.0.1')
             $inserted = $true
         }
         $out.Add($line)
     }
-    if (-not $inserted) { $out.Add($desired) }
+    if (-not $inserted) { $out.Add('ListenAddress 127.0.0.1') }
     [System.IO.File]::WriteAllLines($ConfigPath, $out, [System.Text.UTF8Encoding]::new($false))
     $test = & $sshdExe -t 2>&1 | Out-String
     if ($LASTEXITCODE -ne 0) {
         Copy-Item -LiteralPath $backup -Destination $ConfigPath -Force
-        Write-Host "  sshd -t failed: $($test.Trim())"
+        Write-Host "  sshd -t 未通过，已恢复原文件：$($test.Trim())"
         return 'failed'
     }
-    Restart-Service -Name sshd -Force
-    Start-Sleep -Milliseconds 800
-    $bound = @(Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue |
-            Where-Object LocalPort -eq 22 | ForEach-Object { $_.LocalAddress } | Sort-Object -Unique)
-    if (($bound -join ',') -ne '127.0.0.1') {
-        Write-Host "  sshd still listens on: $($bound -join ', ')"
-        return 'failed'
+    try {
+        if (Restart-SshdLoopback -TimeoutSec $TimeoutSec) { return 'changed' }
+    } catch { Write-Host "  重启 sshd 失败：$($_.Exception.Message)" }
+    Copy-Item -LiteralPath $backup -Destination $ConfigPath -Force
+    Write-Host '  已恢复原 sshd_config，重新启动 sshd。'
+    try { Restart-Service -Name sshd -Force -ErrorAction Stop }
+    catch { Write-Host "  sshd 未能启动：$($_.Exception.Message)。请运行 Start-Service sshd。" -ForegroundColor Red }
+    return 'failed'
+}
+
+# Reports where sshd listens. Changes it only with -Change, and never with -LanWanted
+# (-OpenFirewall: the user wants SSH from the LAN).
+function Test-SshdListen {
+    param([Parameter(Mandatory)][string]$ConfigPath, [switch]$Change, [switch]$LanWanted)
+    $fix = '  修复（会弹出 UAC）：pwsh -NoProfile -File .\working\setup-host.ps1 -SshdLoopbackOnly -Elevate'
+    try {
+        if ($LanWanted) {
+            if ((Get-SshdListenState -ConfigPath $ConfigPath) -eq 'config') {
+                Write-Check -Name 'sshd-listen' -Ok $true -Detail '指定了 -OpenFirewall：保留局域网 SSH，不修改监听地址'
+            } else {
+                Write-Check -Name 'sshd-listen' -Ok $true -Detail 'sshd_config 只监听 127.0.0.1；需要局域网 SSH 时，删除其中的 ListenAddress 并重启 sshd'
+            }
+            return
+        }
+        $result = if ($Change) { Set-SshdLoopbackOnly -ConfigPath $ConfigPath } else { Get-SshdListenState -ConfigPath $ConfigPath }
+        switch ($result) {
+            'ok' { Write-Check -Name 'sshd-listen' -Ok $true -Detail '仅 127.0.0.1:22' }
+            'changed' { Write-Check -Name 'sshd-listen' -Ok $true -Detail '已改为仅监听 127.0.0.1:22，并重启 sshd' }
+            'failed' {
+                Write-Check -Name 'sshd-listen' -Ok $false -Detail '未能改为仅监听 127.0.0.1（原因见上）'
+                $problems.Add('sshd 监听地址')
+            }
+            default {
+                $detail = if ($result -eq 'restart') { 'sshd_config 已限定 127.0.0.1，但 sshd 仍监听其他地址，需要重启' } else { 'sshd 监听所有网卡，桥接只需要 127.0.0.1' }
+                Write-Check -Name 'sshd-listen' -Ok $false -Detail $detail
+                Write-Host $fix
+                $problems.Add('sshd 监听 127.0.0.1 以外的地址')
+            }
+        }
+    } catch {
+        Write-Check -Name 'sshd-listen' -Ok $false -Detail $_.Exception.Message
+        $problems.Add('sshd 监听地址')
     }
-    return 'changed'
 }
 
 # 桥接不使用 ssh-agent 服务，但 OpenSSH 的安装程序会启用并启动它。系统级 agent 以
@@ -332,24 +402,7 @@ function Test-OpenSshServer {
     }
     $sshdConfig = Join-Path $env:ProgramData 'ssh\sshd_config'
     Write-Host "  sshd_config: $sshdConfig"
-    try {
-        switch (Set-SshdLoopbackOnly -ConfigPath $sshdConfig) {
-            'ok' { Write-Check -Name 'listen' -Ok $true -Detail '127.0.0.1:22 (tunnel only)' }
-            'changed' { Write-Check -Name 'listen' -Ok $true -Detail 'set ListenAddress 127.0.0.1 and restarted sshd' }
-            'needs-admin' {
-                Write-Check -Name 'listen' -Ok $false -Detail 'sshd listens on all interfaces; ListenAddress 127.0.0.1 is missing'
-                Write-Host '  Fix (UAC): pwsh -NoProfile -File .\working\setup-host.ps1 -Elevate'
-                $problems.Add('sshd listens beyond 127.0.0.1')
-            }
-            default {
-                Write-Check -Name 'listen' -Ok $false -Detail 'could not set ListenAddress 127.0.0.1 (see sshd -t output)'
-                $problems.Add('sshd listen address')
-            }
-        }
-    } catch {
-        Write-Check -Name 'listen' -Ok $false -Detail $_.Exception.Message
-        $problems.Add('sshd listen address')
-    }
+    Test-SshdListen -ConfigPath $sshdConfig -Change:($Install -or $SshdLoopbackOnly) -LanWanted:$OpenFirewall
 
     $agentService = Get-Service ssh-agent -ErrorAction SilentlyContinue
     if ($agentService) {

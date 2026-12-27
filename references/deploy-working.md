@@ -90,7 +90,7 @@ pwsh -NoProfile -File "$SKILL/working/setup-host.ps1" -Install -AuthorizedKeyPat
 
 Exit 3: UAC declined (ask once more, then stop). Exit 1 lists what is missing. Drop `-Install` when nothing is missing. It creates the desktop shortcuts **local-offload bridge** and **local-offload bridge (stop)**.
 
-`setup-host.ps1` also sets sshd to `ListenAddress 127.0.0.1` (needs the UAC elevation). If the probe reports `listen`, re-run with `-Elevate`.
+`-Install` also makes sshd listen on `127.0.0.1` only, which ends SSH from the LAN: if the user needs that, add `-OpenFirewall`. If the probe warns `sshd-listen`, run `setup-host.ps1 -SshdLoopbackOnly -Elevate`, unless the user wants SSH from the LAN.
 
 `skill` warns that a bridge runs from another folder: follow README "移动工作副本"; the user restarts the bridge from the desktop shortcut.
 

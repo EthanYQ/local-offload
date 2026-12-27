@@ -46,10 +46,21 @@ function Test-ReasoningListener {
     return ($capture.Ok -and $capture.Output -match 'LISTENING=1')
 }
 
+# The rescue tunnel's remote command: waits $Seconds, less when the reasoning side ends it
+# early by creating ~/.cache/local-offload/rescue-end (a session in a namespace of its own
+# cannot signal this process) or, before v1.12.5, by killing the sleep named
+# local-offload-rescue. bash runs it, as the login shell may not know exec -a. No double
+# quotes: it passes through PowerShell and ssh.exe.
+function Get-RescueRemoteCommand {
+    param([Parameter(Mandatory)][int]$Seconds)
+    $script = 'mkdir -p ~/.cache/local-offload && cd ~/.cache/local-offload || exit 1; rm -f rescue-end; ' +
+    "(exec -a local-offload-rescue sleep $Seconds) & p=`$!; " +
+    'while kill -0 $p 2>/dev/null && [ ! -e rescue-end ]; do sleep 2; done; kill $p 2>/dev/null; rm -f rescue-end'
+    return "exec bash -c '$script'"
+}
+
 # Starts the rescue tunnel: ssh -R <rescueReversePort>:127.0.0.1:22 that ends by itself after
-# $Seconds (its remote command is a sleep named local-offload-rescue, which the reasoning
-# side ends early once the main tunnel is back; bash names it, as the login shell may not
-# know exec -a). Detached through WMI, like the watchdog.
+# $Seconds (Get-RescueRemoteCommand). Detached through WMI, like the watchdog.
 # Returns its PID once the reasoning side listens on the port, 0 otherwise.
 function Start-RescueTunnel {
     param([Parameter(Mandatory)]$Config, [Parameter(Mandatory)][int]$Seconds)
@@ -65,7 +76,7 @@ function Start-RescueTunnel {
     $ssh = (Get-Command ssh -ErrorAction Stop).Source
     $quote = { param([string]$Text) "'$($Text.Replace("'", "''"))'" }
     $arguments = @('-n', '-o', 'ExitOnForwardFailure=yes', '-o', 'ServerAliveInterval=30', '-o', 'ServerAliveCountMax=3',
-        '-R', "127.0.0.1:${port}:127.0.0.1:22", $Config.reasoningHost, "exec bash -c 'exec -a local-offload-rescue sleep $Seconds'")
+        '-R', "127.0.0.1:${port}:127.0.0.1:22", $Config.reasoningHost, (Get-RescueRemoteCommand -Seconds $Seconds))
     $command = "& $(& $quote $ssh) $(($arguments | ForEach-Object { & $quote $_ }) -join ' ')"
     $logPath = Join-Path (Get-StateDirectory) 'rescue-tunnel.log'
     Write-Host "建立救援隧道：推理端 127.0.0.1:$port → 工作端 22，$Seconds 秒后自动关闭。"

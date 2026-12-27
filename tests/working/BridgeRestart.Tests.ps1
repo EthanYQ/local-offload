@@ -71,6 +71,45 @@ Describe 'Get-BridgeCodeState' {
     }
 }
 
+Describe 'Get-RescueRemoteCommand' {
+    BeforeAll {
+        # bridge-restart.ps1 runs its main part when dot-sourced: load the function only.
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $script:WorkingDir 'bridge-restart.ps1'), [ref]$null, [ref]$null)
+        $function = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Get-RescueRemoteCommand' }, $true)
+        . ([scriptblock]::Create($function.Extent.Text))
+        # Runs the command as sshd would; $During runs once it is up. Returns the seconds taken.
+        function Invoke-Rescue([int]$Seconds, [string]$During) {
+            $env:LO_CMD = Get-RescueRemoteCommand -Seconds $Seconds
+            $env:LO_DURING = $During
+            $saved = $env:HOME
+            $env:HOME = Join-Path $TestDrive 'rescue home'
+            New-Item -ItemType Directory -Path (Join-Path $env:HOME '.cache/local-offload') -Force | Out-Null
+            Set-Content -LiteralPath (Join-Path $env:HOME '.cache/local-offload/rescue-end') -Value 'stale'
+            $watch = [System.Diagnostics.Stopwatch]::StartNew()
+            try { & bash -c 'sh -c "$LO_CMD" & r=$!; sleep 1; kill -0 $r || exit 9; eval "$LO_DURING"; wait $r; exit 0' }
+            finally { $env:HOME = $saved; Remove-Item Env:LO_CMD, Env:LO_DURING }
+            $LASTEXITCODE | Should -Be 0
+            return $watch.Elapsed.TotalSeconds
+        }
+    }
+
+    It 'has no double quotes and single quotes only around the script' {
+        $command = Get-RescueRemoteCommand -Seconds 600
+        $command | Should -Not -Match '"'
+        $command | Should -Match "^exec bash -c '[^']*'$"
+        $command | Should -Match 'local-offload-rescue sleep 600\)'
+    }
+
+    It 'ignores a stop file left from before and ends when a new one appears' -Skip:(-not $IsLinux) {
+        Invoke-Rescue -Seconds 30 -During 'touch "$HOME/.cache/local-offload/rescue-end"' | Should -BeLessThan 10
+        Test-Path -LiteralPath (Join-Path $TestDrive 'rescue home/.cache/local-offload/rescue-end') | Should -BeFalse
+    }
+
+    It 'ends by itself after the given time' -Skip:(-not $IsLinux) {
+        Invoke-Rescue -Seconds 3 -During ':' | Should -BeLessThan 10
+    }
+}
+
 Describe 'rescueReversePort' {
     It 'defaults to sshReversePort + 100' {
         $config = Read-LocalOffloadConfig -Path (New-TestConfig -Extra @{ sshReversePort = 2300 })

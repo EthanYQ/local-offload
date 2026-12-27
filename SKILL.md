@@ -19,6 +19,12 @@ Decide the side from the OS, never from memory:
 
 Bridge health is never stored: probe it (`reasoning/probe.sh`, read-only, ~5 s).
 
+## When the bridge is down
+
+Both sides: **never reach the other host another way without the user's consent.** The bridge is the only route: no other address, port, account or ssh alias, no LAN, VPN, remote desktop, cloud relay or new tunnel, and no searching for one, not even for a quick read-only check. An urgent task is not consent; consent covers only the route and the task the user named. A `RESCUE_PORT` that `bridge-restart.sh` prints is part of the bridge.
+
+If the work needs the bridge: wait for it to reconnect by itself (normally within 2 minutes; on the reasoning side `sleep 90` once, then `reasoning/probe.sh`). Still down: tell the user what is blocked, ask them to double-click **local-offload bridge** on the Windows desktop, and wait. Meanwhile do only work that does not need the other host.
+
 ## Rules
 
 1. **No heavy work here** (vite, tsc, builds, test runners, browsers: 2 GB host). Run them with `$WORK`; the `guard-bash` hook refuses them here. Editing, `git`, `grep`, `jq` and small scripts are fine. `node_modules` is not synced: `$WORK --cmd 'npm install'`.

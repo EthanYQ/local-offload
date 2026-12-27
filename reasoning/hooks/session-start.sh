@@ -32,7 +32,7 @@ main() {
 
   update=$(update_note)
   if ! tcp_listening "$WORK_SSH_PORT"; then
-    emit "local-offload: tunnel DOWN — ask the user to start \"local-offload bridge\" on the working side.$update"
+    emit "local-offload: tunnel DOWN — ask the user to start \"local-offload bridge\" on the working side, or wait for it to reconnect; never connect to the working side another way without the user's consent.$update"
     return 0
   fi
   tcp_listening "$CDP_PORT" && cdp=up || cdp=down

@@ -19,6 +19,7 @@ Entries from v1.0.0 on are headed by the release tag: `## vX.Y.Z — <date>`. A 
 
 ### Changed
 
+- While the bridge is down, the agent must not reach the other host another way without the user's consent: it waits for the bridge to reconnect or asks the user to start it. The rule is in `SKILL.md`; the session-start line repeats it.
 - `setup-host.ps1 -StopSshAgentService` disables the service instead of setting it to manual start, so that other programs cannot start it again.
 
 ### Upgrade

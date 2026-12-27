@@ -7,6 +7,12 @@ side** is the host where the agent runs (Linux).
 Entries from v1.0.0 on are headed by the release tag: `## vX.Y.Z — <date>`. A protocol change
 (`PROTOCOL`) raises the minor version while at 1.x and is named in its entry.
 
+## v1.12.4 — 2026-12-28
+
+### Fixed
+
+- Exiting Claude Code started from an interactive SSH shell returns to that shell again.
+
 ## v1.12.3 — 2026-12-28
 
 ### Changed

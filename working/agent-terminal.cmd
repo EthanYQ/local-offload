@@ -1,6 +1,7 @@
 @echo off
-rem Double-click for an agent terminal on the reasoning side. It reconnects after a lost
-rem connection. Extra arguments are passed to agent-terminal.ps1.
+rem Double-click for an agent terminal on the reasoning side. New Claude Code sessions
+rem run there in a pasta network namespace (reasoning/pasta-netns.sh). It reconnects after
+rem a lost connection. Extra arguments are passed to agent-terminal.ps1.
 setlocal
 title local-offload agent
 call :find_pwsh || goto :no_pwsh

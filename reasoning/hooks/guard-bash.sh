@@ -18,7 +18,13 @@
 # lies inside the repository (its main worktree or the current one): worktrees live next to
 # the repository, <parent>/<repo>-<name>. The path is read from the original text (quotes
 # kept) and resolved against `git -C <dir>` or the hook's cwd.
-# Not inspected: text inside quotes (bash -c '...', eval '...'), heredoc bodies, xargs.
+#
+# Also refuses any direct ssh/scp/sftp/ssh-copy-id/ssh-keyscan to the working side (its
+# WORK_ALIAS from reasoning.env, the bridge's tunnel port 2222, or a Tailscale CGNAT
+# address), including inside `bash -c '...'` and `eval` text. Every working-side access
+# goes through $WORK (reasoning/work-task.sh), which runs run-task.ps1 and its proxy
+# environment. No escape hatch.
+# Not inspected: heredoc bodies, xargs, a command assembled in a bash variable.
 #
 # Also reads the PowerShell that `$WORK --cmd` sends to the working side (inline, heredoc,
 # here-string, or `echo` / `cat <<PS` piped in; $WORK stands for any $variable or a path to
@@ -28,7 +34,7 @@
 #   - deletion commands (Remove-Item, its aliases, [IO.File]::Delete, .Delete(), cmd /c del),
 #     unless the Bash command starts with "LOCAL_OFFLOAD_ALLOW_DELETE=1 ".
 # The reading itself, and what it cannot see, is in powershell-scan.sh. Not seen here: a
-# script in a bash variable or behind `< file`, and direct ssh.
+# script in a bash variable or behind `< file`.
 
 HEAVY_CMDS=" vite tsc vue-tsc webpack webpack-cli rollup esbuild vitest jest playwright next nuxt astro chromium chromium-browser google-chrome google-chrome-stable "
 HEAVY_SCRIPTS=" dev build preview test typecheck start serve watch e2e "
@@ -661,6 +667,119 @@ deny_powershell() {
   return 1
 }
 
+# Whether text $1 contains a direct ssh/scp/sftp call to the working side. $2: space-separated
+# aliases. Returns 0 on a match.
+working_direct_in_text() {
+  local text=$1 aliases=$2 alias esc re
+  local cmd='(^|[^A-Za-z0-9_.-])(ssh|scp|sftp|ssh-copy-id|ssh-keyscan)[[:space:]]+[^;&|]*'
+  for alias in $aliases; do
+    esc=${alias//./\\.}
+    re=$cmd$esc'([[:space:]:]|$)'
+    [[ $text =~ $re ]] && return 0
+    re=$cmd'@'$esc'([[:space:]]|$)'
+    [[ $text =~ $re ]] && return 0
+  done
+  re=$cmd'(127\.0\.0\.1|localhost|::1)(:|,)?2222([^0-9]|$)'
+  [[ $text =~ $re ]] && return 0
+  re=$cmd'100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.'
+  [[ $text =~ $re ]] && return 0
+  return 1
+}
+
+# Refuse direct access to the working side: only $WORK (work-task.sh) may reach it. Direct
+# ssh/scp would skip run-task.ps1 and its proxy environment, and while the bridge is down it
+# would look for another route. Returns 0 when it denied something.
+deny_working_direct() {
+  local k seg i n cmdname target alias env_file="${LOCAL_OFFLOAD_ENV:-$HOME/.config/local-offload/reasoning.env}"
+  local aliases="working-side"
+  # Cheap prefilter first: most commands never mention ssh/scp/sftp (keeps the hook fast).
+  [[ $cmd == *ssh* || $cmd == *scp* || $cmd == *sftp* ]] || return 1
+  if [[ -r $env_file ]]; then
+    alias=$(sed -n "s/^[[:space:]]*WORK_ALIAS=['\"]\\{0,1\\}\\([^'\"]*\\)['\"]\\{0,1\\}[[:space:]]*\\$/\\1/p" "$env_file" 2>/dev/null | tail -n 1)
+    [[ -n $alias && " $aliases " != *" $alias "* ]] && aliases+=" $alias"
+  fi
+  for ((k = 0; k < ${#SEG_TEXT[@]}; k++)); do
+    seg=${cmd:SEG_FROM[k]:SEG_TO[k]-SEG_FROM[k]}
+    [[ $seg == *ssh* || $seg == *scp* || $seg == *sftp* ]] || continue
+    split_words "$seg"
+    n=${#WORDS[@]} i=0
+    while ((i < n)); do
+      target=${WORDS[i]}
+      case $target in
+        [A-Za-z_]*=*) ((i++)); continue ;;
+        sudo | env | nice | nohup | exec | command | time)
+          ((i++))
+          while ((i < n)) && [[ ${WORDS[i]} == -* ]]; do
+            case $target:${WORDS[i]} in
+              sudo:-[ugCDhprtUT] | env:-[uC] | nice:-n | time:-[fo] | exec:-a) i=$((i + 2)) ;;
+              *) ((i++)) ;;
+            esac
+          done
+          ;;
+        timeout)
+          ((i++))
+          while ((i < n)) && [[ ${WORDS[i]} == -* ]]; do
+            case ${WORDS[i]} in -[sk]) i=$((i + 2)) ;; *) ((i++)) ;; esac
+          done
+          ((i++))
+          ;;
+        *) break ;;
+      esac
+    done
+    ((i < n)) || continue
+    cmdname=${WORDS[i]##*/}
+    case $cmdname in
+      ssh | scp | sftp | ssh-copy-id | ssh-keyscan) ;;
+      bash | sh | zsh | dash | ksh | eval)
+        # The script passed to a shell (-c) or eval: check its text for a direct call.
+        local inner
+        for ((target = i + 1; target < n; target++)); do
+          inner=""
+          if [[ $cmdname == eval ]]; then
+            inner="${WORDS[*]:target}"
+          elif [[ ${WORDS[target]} == -c || ${WORDS[target]} =~ ^-[A-Za-z]*c$ ]]; then
+            inner=${WORDS[target + 1]:-}
+          else
+            continue
+          fi
+          if working_direct_in_text "$inner" "$aliases"; then
+            local scriptseg=$seg
+            scriptseg=${scriptseg#"${scriptseg%%[![:space:]]*}"}
+            scriptseg=${scriptseg%"${scriptseg##*[![:space:]]}"}
+            jq -cn --arg r "local-offload: direct use of the working side ('$scriptseg') is refused. Every working-side command, copy or check goes through \$WORK (~/.claude/skills/local-offload/reasoning/work-task.sh): it runs run-task.ps1 and applies the configured proxy. If the bridge is down, never connect another way without the user's consent: wait for it to come back, then ask the user to start \"local-offload bridge\" on the working side." \
+              '{hookSpecificOutput:{hookEventName:"PreToolUse",permissionDecision:"deny",permissionDecisionReason:$r}}'
+            return 0
+          fi
+          [[ $cmdname == eval ]] || break
+        done
+        continue
+        ;;
+      *) continue ;;
+    esac
+    # ssh/scp/sftp: collect the arguments after the command word.
+    local -a a=("${WORDS[@]:i+1}")
+    local hit=0 prev="" word
+    for word in "${a[@]}"; do
+      for target in $aliases; do
+        if [[ $word == "$target" || $word == *@"$target" || $word == "$target":* ]]; then hit=1; fi
+      done
+      if [[ $word == 2222 && ( $prev == -p || $prev == -P ) ]]; then hit=1; fi
+      if [[ $word =~ ^-[pP]2222$ ]]; then hit=1; fi
+      if [[ $word =~ ^(Port|port)=2222$ ]]; then hit=1; fi
+      if [[ $word =~ ^(127\.0\.0\.1|localhost|\[?::1\]?):2222$ || $word =~ :2222(,|$) ]]; then hit=1; fi
+      if [[ $word =~ ^(.*@)?100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\. ]]; then hit=1; fi
+      prev=$word
+    done
+    ((hit)) || continue
+    seg=${seg#"${seg%%[![:space:]]*}"}
+    seg=${seg%"${seg##*[![:space:]]}"}
+    jq -cn --arg r "local-offload: direct use of the working side ('$seg') is refused. Every working-side command, copy or check goes through \$WORK (~/.claude/skills/local-offload/reasoning/work-task.sh): it runs run-task.ps1 and applies the configured proxy. If the bridge is down, never connect another way without the user's consent: wait for it to come back, then ask the user to start \"local-offload bridge\" on the working side." \
+      '{hookSpecificOutput:{hookEventName:"PreToolUse",permissionDecision:"deny",permissionDecisionReason:$r}}'
+    return 0
+  done
+  return 1
+}
+
 deny_worktree() {
   local repo=$WT_REPO name
   name=${WT_PATH##*/}
@@ -715,6 +834,8 @@ main() {
   done
   # So is PowerShell that would delete files on the working side.
   deny_powershell && return 0
+  # No direct ssh/scp/sftp to the working side, in any form (no escape hatch).
+  deny_working_direct && return 0
   [[ $cmd == "LOCAL_OFFLOAD_ALLOW_HEAVY=1 "* ]] && return 0
   for ((k = 0; k < ${#SEG_TEXT[@]}; k++)); do
     if is_heavy "${SEG_TEXT[k]}"; then

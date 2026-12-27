@@ -4,7 +4,8 @@
     在本窗口打开推理端的 agent 终端；连接断开后自动重连，回到同一个会话。
 
 .DESCRIPTION
-    经 ssh 在推理端运行 reasoning/agent-session.sh：agent 在推理端的 tmux 会话里运行，终端断开时
+    经 ssh 在推理端运行 reasoning/agent-session.sh：agent 在推理端的 tmux 会话里运行（新会话由
+    reasoning/pasta-netns.sh 放入 pasta 网络命名空间，见 reasoning/setup-pasta.sh），终端断开时
     继续工作。本机只显示终端，不运行 agent。
 
     - 连接断开（ssh 退出 255）时自动重连，间隔 5、10、20、40、60 秒；按 Ctrl+C 停止重连。

@@ -497,7 +497,42 @@ B"
   assert_allowed "\$WORK --cmd '& C:\\t\\cleanup.ps1'"
   assert_allowed "\$WORK --cmd 'Invoke-Expression \"rm x\"'"
   assert_allowed "\$WORK --cmd 'pwsh -Command \"rm x\"'"
-  assert_allowed "ssh working-side 'pwsh -c \"rm x\"'"
+  assert_allowed "ssh example.com 'pwsh -c \"rm x\"'"
+}
+
+# Assert the guard refuses a direct working-side command (any reason).
+assert_refused() {
+  run guard "$1"
+  [ "$status" -eq 0 ] || { echo "status $status for: $1"; return 1; }
+  [ "$(jq -r '.hookSpecificOutput.permissionDecision' <<<"$output")" = deny ] \
+    || { echo "not denied: $1 -> '$output'"; return 1; }
+  [[ "$(jq -r '.hookSpecificOutput.permissionDecisionReason' <<<"$output")" == *"direct use of the working side"* ]] \
+    || { echo "wrong reason for: $1 -> $output"; return 1; }
+}
+
+@test "denied: direct ssh/scp/sftp to the working side" {
+  assert_refused 'ssh working-side echo hi'
+  assert_refused 'ssh -o BatchMode=yes working-side true'
+  assert_refused 'timeout 10 ssh working-side "echo ok"'
+  assert_refused 'sudo ssh working-side true'
+  assert_refused 'scp file.txt working-side:AppData/Local/Temp/'
+  assert_refused 'scp working-side:D:/x/y.png .'
+  assert_refused 'sftp working-side'
+  assert_refused 'ssh -p 2222 yuanyq@127.0.0.1'
+  assert_refused 'ssh -p2222 127.0.0.1'
+  assert_refused 'ssh -o Port=2222 127.0.0.1'
+  assert_refused 'ssh localhost:2222'
+  assert_refused 'ssh 100.100.1.1'
+  assert_refused "bash -c 'ssh working-side true'"
+  assert_refused "eval 'scp file.txt working-side:/tmp/'"
+  assert_refused 'LOCAL_OFFLOAD_ALLOW_HEAVY=1 ssh working-side true'
+}
+
+@test "allowed: \$WORK and a plain mention of the working side" {
+  assert_allowed "\$WORK --cmd 'Get-ChildItem'"
+  assert_allowed 'grep -rn working-side docs'
+  assert_allowed 'ssh other-host echo ok'
+  assert_allowed 'cat ~/.ssh/config'
 }
 
 @test "PowerShell: a 60 KB script finishes within 40 x GUARD_TIME_LIMIT_MS (default 2 s), best of 3" {

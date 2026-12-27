@@ -133,6 +133,19 @@ command -v claude >/dev/null || die "claude CLI not found on PATH."
 command -v npm >/dev/null || die "npm not found on PATH."
 command -v jq >/dev/null || die "jq not found (apt-get install -y jq)."
 
+# Claude Code sessions run in a pasta network namespace (reasoning/pasta-netns.sh) when
+# pasta works there; without it they fall back to the host namespace and ss -tn shows the
+# host's connections (session-start.sh warns).
+if command -v pasta >/dev/null 2>&1; then
+  if pasta --config-net -- true >/dev/null 2>&1; then
+    ok "pasta works: Claude Code sessions run in a separate network namespace."
+  else
+    warn "pasta is installed but cannot create a user namespace; run reasoning/setup-pasta.sh as root (Ubuntu 24.04+ AppArmor profile). Sessions will not be network-isolated until then."
+  fi
+else
+  warn "pasta (passt package) is not installed; run reasoning/setup-pasta.sh as root. Sessions fall back to the host network namespace (ss -tn shows the host's connections)."
+fi
+
 # Never let any package pull a browser onto this small host.
 export PUPPETEER_SKIP_DOWNLOAD=1 PUPPETEER_SKIP_CHROMIUM_DOWNLOAD=1 PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1
 

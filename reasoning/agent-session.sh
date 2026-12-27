@@ -19,6 +19,10 @@
 #      one of the two continuations.)
 # A session left at that shell with nothing running and no terminal is removed.
 # --dir-b64 and --command-b64 take the same values as base64url.
+# New sessions run in a pasta network namespace (reasoning/pasta-netns.sh): ss -tn and
+# /proc/net/tcp inside show only the namespace, not this host's connection tables, while
+# the bridge's 127.0.0.1 ports stay reachable. LOCAL_OFFLOAD_NO_PASTA=1 or missing pasta
+# falls back to the host network namespace.
 # The sessions live on a tmux server of their own (socket local-offload, settings in
 # shell/agent-tmux.conf). A reboot of this host ends them.
 # --list prints: name, attached or detached, running or shell, folder.
@@ -147,8 +151,18 @@ if [[ -z "$target" ]]; then
   fi
   # bash -i reads ~/.bashrc: PATH and the claude wrapper that lets Claude Code restart itself.
   # shellcheck disable=SC2016  # expanded inside the session
+  session_shell=(bash -ic 'c="$LO_COMMAND"; unset LO_COMMAND; eval "$c"; tmux set-option @lo_done 1; exec bash -l')
+  if [[ "${LOCAL_OFFLOAD_NO_PASTA:-0}" != 1 && -x "$HERE/pasta-netns.sh" ]] && command -v pasta >/dev/null 2>&1; then
+    if pasta --config-net -- true >/dev/null 2>&1; then
+      session_shell=("$HERE/pasta-netns.sh" -- "${session_shell[@]}")
+    else
+      echo "local-offload: pasta cannot create a user namespace; this session runs in the host network namespace. Run reasoning/setup-pasta.sh as root, then restart the session." >&2
+    fi
+  elif [[ "${LOCAL_OFFLOAD_NO_PASTA:-0}" != 1 ]]; then
+    echo "local-offload: pasta (passt) is not installed; this session runs in the host network namespace. Run reasoning/setup-pasta.sh as root, then restart the session." >&2
+  fi
   t new-session -d -s "$target" -c "$dir" -e COLORTERM=truecolor -e "LO_COMMAND=$command" \
-    bash -ic 'c="$LO_COMMAND"; unset LO_COMMAND; eval "$c"; tmux set-option @lo_done 1; exec bash -l' ||
+    "${session_shell[@]}" ||
     die "tmux could not start a session"
   t set-option -t "=$target:" @lo_resume "$resume"
 else

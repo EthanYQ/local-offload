@@ -198,6 +198,54 @@ function Ensure-OpenSshService {
     }
 }
 
+# The bridge forwards the reasoning side's 127.0.0.1:2222 to 127.0.0.1:22 through the tunnel,
+# so sshd only needs the loopback listener. Without ListenAddress sshd listens on every
+# interface (LAN, Tailscale, ...) and other hosts could reach port 22 directly, bypassing the
+# tunnel. Edits sshd_config (with a backup), tests it with sshd -t and restarts sshd; needs
+# administrator rights. Returns 'ok', 'changed', 'needs-admin' or 'failed'.
+function Set-SshdLoopbackOnly {
+    param([Parameter(Mandatory)][string]$ConfigPath)
+    $desired = 'ListenAddress 127.0.0.1'
+    $lines = @(Get-Content -LiteralPath $ConfigPath -Encoding utf8 -ErrorAction Stop)
+    $active = @($lines | Where-Object { $_ -match '^\s*ListenAddress\s+' })
+    if ($active.Count -eq 1 -and $active[0].Trim() -eq $desired) { return 'ok' }
+    if (-not (Test-IsElevated)) { return 'needs-admin' }
+    $sshdExe = Get-OpenSshExecutable
+    if (-not $sshdExe) { return 'failed' }
+    $backup = "$ConfigPath.local-offload-bak-$(Get-Date -Format 'yyyyMMdd-HHmmss')"
+    Copy-Item -LiteralPath $ConfigPath -Destination $backup -Force
+    $out = New-Object System.Collections.Generic.List[string]
+    $inserted = $false
+    foreach ($line in $lines) {
+        if ($line -match '^\s*ListenAddress\s+') {
+            $out.Add('# local-offload: was ' + $line.Trim())
+            continue
+        }
+        if (-not $inserted -and $line -match '^\s*Match\s+') {
+            $out.Add($desired)
+            $inserted = $true
+        }
+        $out.Add($line)
+    }
+    if (-not $inserted) { $out.Add($desired) }
+    [System.IO.File]::WriteAllLines($ConfigPath, $out, [System.Text.UTF8Encoding]::new($false))
+    $test = & $sshdExe -t 2>&1 | Out-String
+    if ($LASTEXITCODE -ne 0) {
+        Copy-Item -LiteralPath $backup -Destination $ConfigPath -Force
+        Write-Host "  sshd -t failed: $($test.Trim())"
+        return 'failed'
+    }
+    Restart-Service -Name sshd -Force
+    Start-Sleep -Milliseconds 800
+    $bound = @(Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue |
+            Where-Object LocalPort -eq 22 | ForEach-Object { $_.LocalAddress } | Sort-Object -Unique)
+    if (($bound -join ',') -ne '127.0.0.1') {
+        Write-Host "  sshd still listens on: $($bound -join ', ')"
+        return 'failed'
+    }
+    return 'changed'
+}
+
 # 桥接不使用 ssh-agent 服务，但 OpenSSH 的安装程序会启用并启动它。系统级 agent 以
 # LocalSystem 运行，SourceTree 等 GUI 工具读取该进程时报 Access is denied。
 function Get-SshAgentState {
@@ -284,6 +332,24 @@ function Test-OpenSshServer {
     }
     $sshdConfig = Join-Path $env:ProgramData 'ssh\sshd_config'
     Write-Host "  sshd_config: $sshdConfig"
+    try {
+        switch (Set-SshdLoopbackOnly -ConfigPath $sshdConfig) {
+            'ok' { Write-Check -Name 'listen' -Ok $true -Detail '127.0.0.1:22 (tunnel only)' }
+            'changed' { Write-Check -Name 'listen' -Ok $true -Detail 'set ListenAddress 127.0.0.1 and restarted sshd' }
+            'needs-admin' {
+                Write-Check -Name 'listen' -Ok $false -Detail 'sshd listens on all interfaces; ListenAddress 127.0.0.1 is missing'
+                Write-Host '  Fix (UAC): pwsh -NoProfile -File .\working\setup-host.ps1 -Elevate'
+                $problems.Add('sshd listens beyond 127.0.0.1')
+            }
+            default {
+                Write-Check -Name 'listen' -Ok $false -Detail 'could not set ListenAddress 127.0.0.1 (see sshd -t output)'
+                $problems.Add('sshd listen address')
+            }
+        }
+    } catch {
+        Write-Check -Name 'listen' -Ok $false -Detail $_.Exception.Message
+        $problems.Add('sshd listen address')
+    }
 
     $agentService = Get-Service ssh-agent -ErrorAction SilentlyContinue
     if ($agentService) {

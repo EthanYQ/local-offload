@@ -13,7 +13,7 @@
 # shows from the session after the fetch. LOCAL_OFFLOAD_UPDATE_CHECK=0 turns both off.
 
 main() {
-  local cwd root cache line path name paired="" best="" top main_wt cdp msg update
+  local cwd root cache line path name paired="" best="" top main_wt cdp msg update pasta_note
   command -v jq >/dev/null || return 0
   cwd=$(jq -r '.cwd // empty' 2>/dev/null) || return 0
   [[ -n $cwd ]] || return 0
@@ -31,8 +31,12 @@ main() {
   [[ $cwd == "$root"/* ]] || return 0
 
   update=$(update_note)
+  pasta_note=""
+  if [[ ${LOCAL_OFFLOAD_PASTA_ACTIVE:-} != 1 ]]; then
+    pasta_note=' WARNING: this session is not inside a pasta network namespace: ss -tn here shows this host'\''s connections; run reasoning/setup-pasta.sh as root, then restart Claude Code.'
+  fi
   if ! tcp_listening "$WORK_SSH_PORT"; then
-    emit "local-offload: tunnel DOWN — ask the user to start \"local-offload bridge\" on the working side, or wait for it to reconnect; never connect to the working side another way without the user's consent.$update"
+    emit "local-offload: tunnel DOWN — ask the user to start \"local-offload bridge\" on the working side, or wait for it to reconnect; never connect to the working side another way without the user's consent.$update$pasta_note"
     return 0
   fi
   tcp_listening "$CDP_PORT" && cdp=up || cdp=down
@@ -63,7 +67,7 @@ main() {
   else
     msg="local-offload: tunnel up, CDP $cdp; this folder is not known to be paired — run pair.sh --init before the first \$WORK call."
   fi
-  emit "$msg$update"
+  emit "$msg$update$pasta_note"
 }
 
 # " <notice>" when the installed skill is behind, else empty. Starts the daily fetch.

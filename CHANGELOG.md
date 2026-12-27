@@ -7,6 +7,12 @@ side** is the host where the agent runs (Linux).
 Entries from v1.0.0 on are headed by the release tag: `## vX.Y.Z — <date>`. A protocol change
 (`PROTOCOL`) raises the minor version while at 1.x and is named in its entry.
 
+## v1.12.6 — 2026-12-28
+
+### Fixed
+
+- Stopping the bridge, a service or the debug Chrome on the working side no longer ends an unrelated process whose earlier parent had the same PID (Windows reuses PIDs).
+
 ## v1.12.5 — 2026-12-28
 
 ### Fixed

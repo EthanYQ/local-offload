@@ -118,6 +118,43 @@ Describe 'Find-UntrackedBridgeProcess' {
     }
 }
 
+Describe 'Stop-ProcessTree' {
+    BeforeAll {
+        # Not on Linux, where Mock needs a command to replace.
+        if (-not (Get-Command Get-CimInstance -ErrorAction SilentlyContinue)) {
+            function Get-CimInstance { [CmdletBinding()] param([string]$ClassName, [string]$Filter) }
+        }
+        function New-Started {
+            param([int]$Id, [int]$Parent, $Minute)
+            [pscustomobject]@{ ProcessId = $Id; ParentProcessId = $Parent; CreationDate = $(if ($null -ne $Minute) { ([datetime]'2026-12-28T10:00:00').AddMinutes($Minute) }) }
+        }
+    }
+    BeforeEach {
+        $script:Stopped = [System.Collections.Generic.List[int]]::new()
+        Mock Stop-Process { $script:Stopped.Add([int]$Id[0]) }
+        Mock Get-Process { }
+    }
+
+    It 'stops the tree, children first' {
+        Mock Get-CimInstance { (New-Started 100 1 10), (New-Started 101 100 10), (New-Started 102 101 11), (New-Started 200 1 10) }
+        Stop-ProcessTree -ProcessId 100 | Should -BeTrue
+        $script:Stopped | Should -Be @(102, 101, 100)
+    }
+
+    It 'leaves a process alone whose parent PID was reused, and everything below it' {
+        # 300 and 400 are older than 100 and 101: their own parents had those PIDs before.
+        Mock Get-CimInstance { (New-Started 100 1 10), (New-Started 101 100 10), (New-Started 300 100 0), (New-Started 301 300 20), (New-Started 400 101 0) }
+        Stop-ProcessTree -ProcessId 100 | Should -BeTrue
+        $script:Stopped | Should -Be @(101, 100)
+    }
+
+    It 'still stops a child whose start time cannot be read' {
+        Mock Get-CimInstance { (New-Started 100 1 10), (New-Started 101 100 $null) }
+        Stop-ProcessTree -ProcessId 100 | Should -BeTrue
+        $script:Stopped | Should -Be @(101, 100)
+    }
+}
+
 Describe 'Test-SameForwards' {
     It 'compares in any order and never matches an empty list' {
         Test-SameForwards @('a', 'b') @('b', 'a') | Should -BeTrue
@@ -241,6 +278,8 @@ Describe 'Start-DetachedCommand with a log another process holds' -Tag 'Windows'
 
 Describe 'an extension tunnel launcher without ext-tunnel.json' -Tag 'Windows' {
     It 'is found by command line and stopped by Stop-ExtensionTunnel' {
+        # This test stops real processes: no state file of an earlier test may name one.
+        Test-Path -LiteralPath (Join-Path $script:StateDir 'ext-tunnel.json') | Should -BeFalse
         $log = Join-Path $TestDrive 'ext-tunnel.log'
         $processId = Start-DetachedCommand -Name 'ext-tunnel' -Command 'Start-Sleep -Seconds 120' -WorkingDirectory $TestDrive -LogPath $log
         try {

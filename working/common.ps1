@@ -430,15 +430,24 @@ function Get-ProcessCommandLine {
     }
 }
 
+# Stops $ProcessId and every process started below it; $true when none is left. Windows keeps
+# the parent PID of a process after the parent has ended and reuses PIDs: a process older than
+# its recorded parent belongs to an earlier process with that PID and is left alone, with
+# everything below it.
 function Stop-ProcessTree {
     param(
         [Parameter(Mandatory)][int]$ProcessId,
         [int]$WaitMilliseconds = 5000
     )
-    $allProcesses = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Select-Object ProcessId, ParentProcessId)
+    $allProcesses = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Select-Object ProcessId, ParentProcessId, CreationDate)
     $childrenByParent = @{}
+    $createdById = @{}
+    foreach ($process in $allProcesses) { $createdById[[int]$process.ProcessId] = $process.CreationDate }
     foreach ($process in $allProcesses) {
         $parentId = [int]$process.ParentProcessId
+        $parentCreated = $createdById[$parentId]
+        # One second for a clock that was set back in between, as in Stop-DescendantProcesses.
+        if ($parentCreated -and $process.CreationDate -and $process.CreationDate -lt $parentCreated.AddSeconds(-1)) { continue }
         if (-not $childrenByParent.ContainsKey($parentId)) {
             $childrenByParent[$parentId] = New-Object System.Collections.Generic.List[int]
         }

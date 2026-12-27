@@ -59,4 +59,9 @@ search=$(awk '$1 == "search" { sub(/^[[:space:]]*search[[:space:]]+/, ""); print
   [[ -n $search ]] && printf 'search %s\n' "$search"
 } >"$resolv"
 
-exec pasta --config-net --dns-forward 169.254.1.1 -- "$0" --inner "$resolv" "$@"
+# Run the inner phase through bash with an absolute path: $0 may be relative, and some
+# environments (CI workspaces on noexec mounts, for one) cannot exec the script directly.
+bash_bin=$(command -v bash || echo /bin/bash)
+self=$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || true)
+self=${self:-${BASH_SOURCE[0]}}
+exec pasta --config-net --dns-forward 169.254.1.1 -- "$bash_bin" "$self" --inner "$resolv" "$@"

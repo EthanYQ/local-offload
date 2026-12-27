@@ -23,11 +23,11 @@ $SKILL/reasoning/probe.sh          # read-only, ~5 s; --json for machine-readabl
 
 ```bash
 $SKILL/reasoning/setup-ssh-alias.sh --yes    # Host working-side block + key check; reads reasoning.env
-sudo $SKILL/reasoning/setup-pasta.sh         # passt + AppArmor userns for pasta (needs root)
+sudo $SKILL/reasoning/setup-pasta.sh         # enable pasta isolation (needs root)
 $SKILL/reasoning/setup-claude.sh             # chrome-devtools-mcp and the hooks
 ```
 
-- `setup-pasta.sh` needs root (ask the user or run it with sudo). It installs `passt` and, on Ubuntu 24.04+ where unprivileged user namespaces are restricted by AppArmor, adds `/etc/apparmor.d/pasta` with `userns,`. Claude Code sessions then run in a pasta network namespace (`reasoning/pasta-netns.sh`): `ss -tn` and `/proc/net/tcp` inside a session show only that namespace, not the host's connections, while the bridge's `127.0.0.1` ports stay reachable. Verify with `$SKILL/reasoning/pasta-netns.sh -- ss -tn` (only the namespace table). Sessions started before the change must be restarted to enter pasta; `session-start.sh` warns while one is outside it.
+- `setup-pasta.sh` needs root (ask the user or run it with sudo). Afterwards ask the user to restart Claude Code sessions.
 - Key not authorized: the script prints a PowerShell line for the working side. Pass it to the user and wait; then re-run.
 - `setup-claude.sh` may `npm install -g chrome-devtools-mcp`: ask first if the user has not approved it. Afterwards ask the user to restart Claude Code.
 - Recommend shorter sshd keepalive limits on this host (`ClientAliveInterval 30`, `ClientAliveCountMax 3` in `/etc/ssh/sshd_config.d/`, `sshd -t`, reload): a vanished working side then frees the tunnel ports sooner. Needs root: ask first, and never in a session that would lose its only way in.

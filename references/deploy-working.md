@@ -90,7 +90,7 @@ pwsh -NoProfile -File "$SKILL/working/setup-host.ps1" -Install -AuthorizedKeyPat
 
 Exit 3: UAC declined (ask once more, then stop). Exit 1 lists what is missing. Drop `-Install` when nothing is missing. It creates the desktop shortcuts **local-offload bridge** and **local-offload bridge (stop)**.
 
-`setup-host.ps1` also restricts sshd to loopback (`ListenAddress 127.0.0.1`, backing up `sshd_config` and restarting sshd; needs the UAC elevation). The tunnel forwards the reasoning side's `127.0.0.1:2222` to `127.0.0.1:22`, so sshd does not need LAN or Tailscale listeners, and leaving them open lets a host on those networks bypass the tunnel. If the probe reports `listen`, re-run with `-Elevate`.
+`setup-host.ps1` also sets sshd to `ListenAddress 127.0.0.1` (needs the UAC elevation). If the probe reports `listen`, re-run with `-Elevate`.
 
 `skill` warns that a bridge runs from another folder: follow README "移动工作副本"; the user restarts the bridge from the desktop shortcut.
 

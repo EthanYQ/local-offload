@@ -7,6 +7,12 @@ side** is the host where the agent runs (Linux).
 Entries from v1.0.0 on are headed by the release tag: `## vX.Y.Z — <date>`. A protocol change
 (`PROTOCOL`) raises the minor version while at 1.x and is named in its entry.
 
+## v1.12.3 — 2026-12-28
+
+### Changed
+
+- Agent-facing docs trimmed: `SKILL.md` no longer explains pasta namespace internals or hook warnings; the installation steps in `references/` keep only the actions the installing agent takes.
+
 ## v1.12.2 — 2026-12-28
 
 ### Fixed

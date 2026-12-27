@@ -6,6 +6,8 @@ bats_require_minimum_version 1.5.0
 load helpers
 
 setup() {
+  # The tests may themselves run in a session's namespace.
+  unset LOCAL_OFFLOAD_PASTA_ACTIVE LOCAL_OFFLOAD_NO_PASTA
   HOOK="$REASONING_DIR/hooks/session-start.sh"
   export HOME="$BATS_TEST_TMPDIR/home"
   DEV_ROOT="$BATS_TEST_TMPDIR/dev"

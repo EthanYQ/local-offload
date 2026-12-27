@@ -30,6 +30,7 @@ if [[ "${1:-}" == --inner ]]; then
   # home folder instead (owned by the user, seen as 0 in the namespace).
   export CLAUDE_CODE_TMPDIR="${XDG_CACHE_HOME:-$HOME/.cache}/local-offload/claude-tmp"
   mkdir -p "$CLAUDE_CODE_TMPDIR" 2>/dev/null && chmod 700 "$CLAUDE_CODE_TMPDIR" 2>/dev/null || true
+  # shellcheck disable=SC2016  # expanded by the inner sh, not here
   exec unshare --mount --propagation private sh -c '
     mount --bind "$1" /etc/resolv.conf 2>/dev/null || echo "local-offload: cannot bind $1 over /etc/resolv.conf; DNS may fail" >&2
     shift

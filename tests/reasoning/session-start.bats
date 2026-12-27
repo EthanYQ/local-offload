@@ -69,7 +69,15 @@ context() { jq -r '.hookSpecificOutput.additionalContext' <<<"$output"; }
   printf '%s\t%s\n' "$PROJECT" my-app >>"$CACHE"
   run --separate-stderr session "$PROJECT"
   [ "$status" -eq 0 ]
-  [ "$(context)" = "local-offload: tunnel up, CDP up; this folder is paired (project my-app) — run pair.sh --init (starts its sync) before the first \$WORK call." ]
+  [ "$(context)" = "local-offload: tunnel up, CDP up; this folder is paired (project my-app) — run pair.sh --init (starts its sync) before the first \$WORK call. WARNING: this session is not inside a pasta network namespace: ss -tn here shows this host's connections; run reasoning/setup-pasta.sh as root, then restart Claude Code." ]
+}
+
+@test "inside a pasta network namespace: no isolation warning" {
+  write_env "$(listen)" "$(listen)" "REASONING_DEV_ROOT=$DEV_ROOT"
+  export LOCAL_OFFLOAD_PASTA_ACTIVE=1
+  run --separate-stderr session "$PROJECT"
+  [ "$status" -eq 0 ]
+  [[ "$(context)" != *"not inside a pasta"* ]]
 }
 
 @test "a subfolder of a paired project counts as paired; a bare path line works" {

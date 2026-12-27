@@ -70,6 +70,7 @@ function claude {
     local pasta_netns="$HOME/.claude/skills/local-offload/reasoning/pasta-netns.sh"
     if [[ -x "$pasta_netns" ]] && command -v pasta >/dev/null 2>&1 && pasta --config-net -- true >/dev/null 2>&1; then
       export LOCAL_OFFLOAD_PASTA_ACTIVE=1
+      # shellcheck disable=SC2016  # expanded by the inner bash, not here
       exec "$pasta_netns" -- "$BASH" -c 'source "$HOME/.claude/skills/local-offload/reasoning/shell/claude-relaunch.bash"; claude "$@"' _ "$@"
     fi
   fi

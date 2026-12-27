@@ -7,6 +7,13 @@ side** is the host where the agent runs (Linux).
 Entries from v1.0.0 on are headed by the release tag: `## vX.Y.Z — <date>`. A protocol change
 (`PROTOCOL`) raises the minor version while at 1.x and is named in its entry.
 
+## v1.12.1 — 2026-12-28
+
+### Fixed
+
+- shellcheck passes again: annotated the intentional single-quoted inner scripts (`SC2016`) in `reasoning/pasta-netns.sh` and `reasoning/shell/claude-relaunch.bash`.
+- `tests/reasoning/session-start.bats` expects the pasta warning when a session is outside the namespace, and covers the inside-namespace case.
+
 ## v1.12.0 — 2026-12-28
 
 ### Added

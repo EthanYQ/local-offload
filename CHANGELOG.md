@@ -7,6 +7,12 @@ side** is the host where the agent runs (Linux).
 Entries from v1.0.0 on are headed by the release tag: `## vX.Y.Z — <date>`. A protocol change
 (`PROTOCOL`) raises the minor version while at 1.x and is named in its entry.
 
+## v1.12.2 — 2026-12-28
+
+### Fixed
+
+- `reasoning/pasta-netns.sh` starts its inner phase through `bash` with an absolute path: sessions work when the script is on a mount that cannot be executed directly (GitHub Actions workspace) or was called by a relative path, so CI's `test-bash` is green again.
+
 ## v1.12.1 — 2026-12-28
 
 ### Fixed

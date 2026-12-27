@@ -42,6 +42,18 @@ if [[ "${1:-}" == --inner ]]; then
     mount --bind "$1" /etc/resolv.conf 2>/dev/null || echo "local-offload: cannot bind $1 over /etc/resolv.conf; DNS may fail" >&2
     uid=$2 gid=$3
     shift 3
+    # Files of the host root have an unknown owner in here, and ssh refuses such files when
+    # ssh_config includes them: put a copy that belongs to the user in their place.
+    d=/etc/ssh/ssh_config.d
+    if ls "$d"/*.conf >/dev/null 2>&1 && tmp=$(mktemp -d); then
+      if mount -t tmpfs -o mode=755 tmpfs "$tmp" 2>/dev/null; then
+        (umask 022; cp -L "$d"/*.conf "$tmp"/ 2>/dev/null)
+        chmod go-w "$tmp"/* 2>/dev/null
+        mount --bind "$tmp" "$d" 2>/dev/null || echo "local-offload: cannot replace $d; ssh may refuse to start" >&2
+        umount "$tmp"
+      fi
+      rmdir "$tmp"
+    fi
     exec unshare --user --map-user="$uid" --map-group="$gid" -- "$@"
   ' pasta-netns "$resolv" "$uid" "$gid" "$@"
 fi

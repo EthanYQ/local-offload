@@ -3,6 +3,7 @@
 # namespaces. Skipped where pasta cannot start; CI prepares it with setup-pasta.sh.
 
 load helpers
+bats_require_minimum_version 1.5.0
 
 setup() {
   setup_fake_env
@@ -15,7 +16,7 @@ setup() {
 }
 
 @test "the command keeps its user, arguments and exit code" {
-  run "$N" -- bash -c 'id -u; id -g; printf "%s|" "$@"; exit 7' _ "a b" c
+  run --separate-stderr "$N" -- bash -c 'id -u; id -g; printf "%s|" "$@"; exit 7' _ "a b" c
   [ "$status" -eq 7 ]
   [ "$output" = "$(id -u)"$'\n'"$(id -g)"$'\n'"a b|c|" ]
 }
@@ -23,7 +24,7 @@ setup() {
 @test "ssh reads the user's own config" {
   home="$(getent passwd "$(id -u)" | cut -d: -f6)"
   run "$N" -- /usr/bin/ssh -G example.invalid
-  [ "$status" -eq 0 ]
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
   [[ "$output" == *"userknownhostsfile $home/.ssh/known_hosts"* ]]
 }
 

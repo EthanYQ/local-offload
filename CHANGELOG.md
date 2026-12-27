@@ -7,6 +7,23 @@ side** is the host where the agent runs (Linux).
 Entries from v1.0.0 on are headed by the release tag: `## vX.Y.Z — <date>`. A protocol change
 (`PROTOCOL`) raises the minor version while at 1.x and is named in its entry.
 
+## v1.12.0 — 2026-12-28
+
+### Added
+
+- Claude Code sessions run in a pasta network namespace (`reasoning/pasta-netns.sh`): `ss -tn` and `/proc/net/tcp` inside a session show only its own traffic, while outbound connections use the host network and the bridge's `127.0.0.1` ports stay reachable. `agent-session.sh` and the `claude` shell wrapper (`reasoning/shell/claude-relaunch.bash`) enter it automatically; `LOCAL_OFFLOAD_NO_PASTA=1` opts out. `reasoning/setup-pasta.sh` installs `passt` and, on Ubuntu 24.04+, the AppArmor profile pasta needs.
+- `guard-bash` refuses direct `ssh`/`scp`/`sftp` (and `ssh-copy-id`/`ssh-keyscan`) to the working side (its `WORK_ALIAS`, the bridge port 2222, or a Tailscale address), including inside `bash -c` and `eval`. Every access to the working side goes through `$WORK`.
+
+### Changed
+
+- `working/setup-host.ps1` restricts sshd to `ListenAddress 127.0.0.1`: the bridge forwards to loopback through the tunnel, so port 22 is no longer reachable on other interfaces.
+- `SKILL.md`, `session-start.sh` and `setup-claude.sh` describe and check the network namespace.
+
+### Upgrade
+
+- On the reasoning side run `sudo reasoning/setup-pasta.sh` once to enable the network namespace; without it sessions run in the host network namespace and `session-start.sh` warns.
+- On the working side run `working\setup-host.ps1` (elevated) to set `ListenAddress 127.0.0.1`.
+
 ## v1.11.0 — 2026-12-28
 
 ### Added

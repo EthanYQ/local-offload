@@ -60,11 +60,9 @@ The `guard-bash` hook reads the script of a `--cmd` call (inline, heredoc, here-
 
 | Refused | Do this |
 | --- | --- |
-| A `function` or `filter` named like a built-in alias (`rd`, `gc`, `sort`, `h`, …). An alias wins over a function: `rd $file` runs `Remove-Item`, not your helper. | Use a Verb-Noun name (`Read-LogText`). No declaration lifts this. |
-| A deletion: `Remove-Item`, `rd rm del ri erase rmdir`, `[IO.File]::Delete`, `[IO.Directory]::Delete`, `.Delete()`, `cmd /c del`. | Not meant: use the full name of the command you want. Only when the task itself calls for the deletion: list what it will remove, then start the Bash command with `LOCAL_OFFLOAD_ALLOW_DELETE=1`. |
+| A `function` or `filter` named like a built-in alias (`rd`, `gc`, `sort`, `h`, …). An alias wins over a function: `rd $file` runs `Remove-Item`, not your helper. | Use a Verb-Noun name (`Read-LogText`). |
+| An alias of `Remove-Item` as a command: `rd rm del ri erase rmdir`. | To delete, write `Remove-Item` in full. Otherwise use the full name of the command you want. |
 
-```bash
-LOCAL_OFFLOAD_ALLOW_DELETE=1 $WORK --cmd 'Remove-Item -LiteralPath "$env:TEMP\my-test" -Recurse' -NoFlush
-```
+This guards against deleting by accident; deleting itself is allowed. `Remove-Item`, `[IO.File]::Delete`, `.Delete()` and `cmd /c del` pass: check what they will remove before you run them.
 
 The hook does not see: a script in a bash variable (`--cmd "$script"`), behind `< file` or in a `.ps1` run on the working side; code in strings (`Invoke-Expression`, `pwsh -Command "…"`); calls made inside your own scripts; direct `ssh`; and other ways to lose data (`robocopy /MIR`, `Clear-Content`, `Move-Item -Force`, `git clean`). Check those yourself.

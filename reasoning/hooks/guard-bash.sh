@@ -34,8 +34,8 @@
 # work-task.sh) and denies:
 #   - a function or filter named like a built-in alias: aliases win over functions, so
 #     `function rd` never runs and `rd $file` is Remove-Item. No escape hatch: rename it.
-#   - deletion commands (Remove-Item, its aliases, [IO.File]::Delete, .Delete(), cmd /c del),
-#     unless the Bash command starts with "LOCAL_OFFLOAD_ALLOW_DELETE=1 ".
+#   - an alias of Remove-Item as a command (rd, rm, del, ri, erase, rmdir): it may be meant as
+#     something else. No escape hatch: Remove-Item in full, .Delete() and cmd /c del pass.
 # The reading itself, and what it cannot see, is in powershell-scan.sh. Not seen here: a
 # script in a bash variable or behind `< file`.
 
@@ -645,13 +645,12 @@ hit_list() {
 }
 
 # Refuse PowerShell for the working side that defines a function named like an alias, or
-# that deletes without the declaration. Returns 1 when there is none.
+# that uses an alias of Remove-Item. Returns 1 when there is none.
 deny_powershell() {
-  local k SCRIPT PS_FN PS_DEL reason="" declared=0
+  local k SCRIPT PS_FN PS_DEL reason=""
   [[ $cmd == *--cmd* ]] || return 1
   # shellcheck source=powershell-scan.sh
   source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/powershell-scan.sh" || return 1
-  [[ $cmd =~ ^([A-Za-z_][A-Za-z0-9_]*=[^[:space:]\;\&\|]*[[:blank:]]+)*LOCAL_OFFLOAD_ALLOW_DELETE=1[[:blank:]] ]] && declared=1
   for ((k = 0; k < ${#SEG_TEXT[@]}; k++)); do
     [[ ${SEG_TEXT[k]} == *--cmd* ]] || continue
     read_script "$k" || continue
@@ -659,8 +658,8 @@ deny_powershell() {
     if ((${#PS_FN[@]})); then
       reason="it defines function $(hit_list "${PS_FN[@]}"). That is the name of a built-in alias, and PowerShell resolves an alias before a function: calling it runs the alias's command, never your function (rd, rm, del, ri, erase and rmdir are Remove-Item, so a helper with such a name deletes the files it is given). Give the function a full Verb-Noun name (Read-LogText) and use no aliases in scripts; try a new helper on a temporary file first."
     fi
-    if ((!declared && ${#PS_DEL[@]})); then
-      reason+="${reason:+ Also, }it deletes: $(hit_list "${PS_DEL[@]}"). rd, rm, del, ri, erase and rmdir are aliases of Remove-Item. If you did not mean to delete, use the full Verb-Noun name of the command you want. Only when the task itself calls for this deletion: list exactly what it will remove first, then start the Bash command with LOCAL_OFFLOAD_ALLOW_DELETE=1."
+    if ((${#PS_DEL[@]})); then
+      reason+="${reason:+ Also, }it uses an alias of Remove-Item: $(hit_list "${PS_DEL[@]}"). This only guards against deleting by accident (rd, rm, del, ri, erase and rmdir all delete, whatever the short name was meant for); deleting itself is allowed. If you mean to delete, write Remove-Item in full and run it again. If not, use the full Verb-Noun name of the command you want."
     fi
     [[ -n $reason ]] || continue
     jq -cn --arg r "local-offload: PowerShell for the working side refused, nothing was run: $reason" \

@@ -2,7 +2,7 @@
 # Sourced by guard-bash.sh: finds two kinds of mistake in a PowerShell script before it is
 # sent to the working side.
 #   ps_scan <script>  sets PS_FN (functions named like a built-in alias) and PS_DEL
-#                     (deletion commands), each "<name><TAB><script line>".
+#                     (aliases of Remove-Item used as commands), each "<name><TAB><script line>".
 #
 # It reads tokens, not a full grammar: strings, here-strings and comments are skipped (code
 # in $( ) inside "..." is read), and a word counts as a command only where a statement or
@@ -14,10 +14,12 @@
 
 # Every alias of PowerShell 7 on Windows (Get-Alias in a plain session).
 PS_ALIASES=" ? % ac cat cd chdir clc clear clhy cli clp cls clv cnsn compare copy cp cpi cpp cvpa dbp del diff dir dnsn ebp echo epal epcsv erase etsn exsn fc fhx fl foreach ft fw gal gbp gc gcb gci gcm gcs gdr gerr ghy gi gin gjb gl gm gmo gp gps gpv group gsn gsv gtz gu gv h history icm iex ihy ii ipal ipcsv ipmo irm iwr kill ls man md measure mi mount move mp mv nal ndr ni nmo nsn nv ogv oh popd ps pushd pwd r rbp rcjb rcsn rd rdr ren ri rjb rm rmdir rmo rni rnp rp rsn rv rvpa sajb sal saps sasv sbp scb select set shcm si sl sleep sls sort sp spjb spps spsv start stz sv tee type where wjb write "
-PS_DELETE=" remove-item rd rm del ri erase rmdir "
+# The aliases of Remove-Item. The full name and other explicit deletions are not looked for:
+# the scan catches slips, it does not forbid deleting.
+PS_DELETE=" rd rm del ri erase rmdir "
 
 # Patterns for [[ =~ ]], kept in variables so that quoting stays readable.
-PS_RE_CANDIDATE='function|filter|delete|remove-item|(^|[^a-z0-9_-])(rd|rm|del|ri|erase|rmdir)([^a-z0-9_-]|$)'
+PS_RE_CANDIDATE='function|filter|(^|[^a-z0-9_-])(rd|rm|del|ri|erase|rmdir)([^a-z0-9_-]|$)'
 PS_RE_WORD='^[^][:space:](){};|&"'\''`$,=<>[]+'
 PS_RE_VAR='^\$(\{[^}]*\}|[A-Za-z0-9_:?^$]+)'
 PS_RE_DQ='^[^"`$]+'
@@ -28,9 +30,6 @@ PS_RE_SQ_PLAIN="^'([^']*)'"
 PS_RE_REDIR='^[0-9*]?>>?(&[0-9])?'
 PS_RE_KEY='^[[:space:]]*='
 PS_RE_CLAUSE='^[[:space:]]*\{'
-PS_RE_METHOD='(\.|::)delete(file|directory|async)?$'
-PS_RE_MEMBER='^[[:space:]]+(-membername[[:space:]]+)?["'\'']?delete([^a-z]|$)'
-PS_RE_CMD='^[[:space:]]+(/[a-z:]+[[:space:]]+)*/[ck][[:space:]]*(["'\'' (@]*|.*[&|(][[:space:]]*)(del|erase|rd|rmdir)([^a-z0-9_.-]|$)'
 
 # Record $2 in array $1 with the current script line, shortened.
 ps_hit() {
@@ -74,15 +73,7 @@ ps_command() {
       return | throw | exit | else | do | try | finally | begin | process | end | :*) return 0 ;;
     esac
   fi
-  w=${w#microsoft.powershell.management\\}
-  w=${w%.exe}
-  if [[ $PS_DELETE == *" $w "* ]]; then
-    ps_hit PS_DEL "$1"
-  elif [[ $w == % || $w == foreach || $w == foreach-object ]]; then
-    [[ ${rest,,} =~ $PS_RE_MEMBER ]] && ps_hit PS_DEL "$1 Delete"
-  elif [[ ${w##*\\} == cmd ]]; then
-    [[ ${rest,,} =~ $PS_RE_CMD ]] && ps_hit PS_DEL "cmd /c ${BASH_REMATCH[3]}"
-  fi
+  [[ $PS_DELETE == *" $w "* ]] && ps_hit PS_DEL "$1"
   pos=0 incmd=1 called=0
 }
 
@@ -204,10 +195,7 @@ ps_scan() {
       if [[ $rest =~ $PS_RE_WORD ]]; then
         word=${BASH_REMATCH[0]}
         rest=${rest:${#word}}
-        if [[ $rest == '('* && ${word,,} =~ $PS_RE_METHOD ]]; then
-          ps_hit PS_DEL "$word()"
-          pos=0
-        elif ((pos)); then
+        if ((pos)); then
           ps_command "$word"
         elif [[ $top == '(' && $incmd == 0 && ${word,,} == in ]]; then
           pos=1 opener=';'

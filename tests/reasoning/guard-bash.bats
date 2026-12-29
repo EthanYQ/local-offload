@@ -350,9 +350,7 @@ function rd($p){
   try { (New-Object IO.StreamReader($fs)).ReadToEnd() } finally { $fs.Dispose() }
 }
 foreach ($f in Get-ChildItem "$env:TEMP\logs" -Filter *.log) { rd $f.FullName | Select-String "x" }'
-  assert_script_denied "$script" "function 'rd'" 'built-in alias' 'before a function' 'Verb-Noun' "it deletes: 'rd' in: foreach"
-  # Declaring the deletion does not make the name right.
-  assert_ps_denied "LOCAL_OFFLOAD_ALLOW_DELETE=1 $(ps_heredoc "$script")" "function 'rd'"
+  assert_script_denied "$script" "function 'rd'" 'built-in alias' 'before a function' 'Verb-Noun' "alias of Remove-Item: 'rd' in: foreach"
   assert_ps_denied "LOCAL_OFFLOAD_ALLOW_HEAVY=1 $(ps_heredoc "$script")" "function 'rd'"
 }
 
@@ -379,36 +377,33 @@ foreach ($f in Get-ChildItem "$env:TEMP\logs" -Filter *.log) { rd $f.FullName | 
   done
 }
 
-@test "PowerShell: deletion commands in command position are refused" {
+@test "PowerShell: aliases of Remove-Item in command position are refused, with the reason" {
   local s
-  for s in 'Remove-Item a.txt' 'remove-item -LiteralPath "a b" -Recurse' 'rd x' 'rm x' 'del x' 'ri x' 'erase x' 'RMDIR x' \
-    'Get-ChildItem *.log | Remove-Item' 'gci|ri' 'gci | % { rm $_ }' 'gci | ri {$_.FullName}' '$x = rd y' 'if (Test-Path x) { del x }' \
-    'if ($a) { 1 } else { rd x }' 'Test-Path x && rm x' 'cd C:\t; rm x' '& Remove-Item x' "& 'rm' x" '. "del" x' '$(rm x)' '"done: $(rm x)"' \
+  for s in 'rd x' 'rm x' 'del x' 'ri x' 'erase x' 'RMDIR x' \
+    'gci|ri' 'gci | % { rm $_ }' 'gci | ri {$_.FullName}' '$x = rd y' 'if (Test-Path x) { del x }' \
+    'if ($a) { 1 } else { rd x }' 'Test-Path x && rm x' 'cd C:\t; rm x' "& 'rm' x" '. "del" x' '$(rm x)' '"done: $(rm x)"' \
     '@"
 now $(rd x)
 "@' 'foreach ($f in $l) {
   rd $f
-}' 'try { 1 } finally { Remove-Item x }' 'Get-Item x |
-  Remove-Item' 'Microsoft.PowerShell.Management\Remove-Item x' 'return rm x' '[void](rd x)' '@(rd x)' \
-    '[IO.File]::Delete("x")' '[System.IO.Directory]::Delete($d, $true)' '(Get-Item x).Delete()' '$f.Delete()' '$_.Directory.delete($true)' \
-    '$a[0].Delete()' 'gci | % Delete' 'gci | ForEach-Object -MemberName Delete' \
-    '[Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile("x")' 'cmd /c del x' 'cmd.exe /c "rd /s /q x"' 'cmd /c "cd x && del y"' \
+}' 'try { 1 } finally { ri x }' 'Get-Item x |
+  ri' 'return rm x' '[void](rd x)' '@(rd x)' \
     "Write-Output 'it''s'; rd x" '<# note #> rd x' 'Write-Output a `
-  b; rm x' 'rd "a", "b"' "\$h = @{ a = rd x }"; do
-    assert_script_denied "$s" 'LOCAL_OFFLOAD_ALLOW_DELETE=1' 'Only when the task itself calls for'
+  b; rm x' 'rd "a", "b"' "\$h = @{ a = rd x }" 'Remove-Item a; rm b'; do
+    assert_script_denied "$s" 'alias of Remove-Item' 'by accident' 'deleting itself is allowed' 'write Remove-Item in full'
   done
+  # The former declaration changes nothing.
+  assert_ps_denied "LOCAL_OFFLOAD_ALLOW_DELETE=1 $(ps_inline 'rm x')" 'write Remove-Item in full'
 }
 
-@test "PowerShell: LOCAL_OFFLOAD_ALLOW_DELETE=1 at the start of the command declares the deletion" {
-  local d='LOCAL_OFFLOAD_ALLOW_DELETE=1 '
-  assert_allowed "$d$(ps_inline 'Remove-Item a.txt')"
-  assert_allowed "  $d$(ps_heredoc 'rd x; [IO.File]::Delete("y")')"
-  assert_allowed "LOCAL_OFFLOAD_ALLOW_PROXY_READ=1 $d$(ps_inline 'Remove-Item a.txt')"
-  assert_ps_denied "cd app && $d$(ps_inline 'Remove-Item a.txt')"
-  assert_ps_denied "LOCAL_OFFLOAD_ALLOW_HEAVY=1 $(ps_inline 'Remove-Item a.txt')"
-  assert_ps_denied "LOCAL_OFFLOAD_ALLOW_DELETE=0 $(ps_inline 'Remove-Item a.txt')"
-  # It declares a deletion, not heavy work.
-  assert_denied "${d}npm run build"
+@test "PowerShell: deletions written in full pass" {
+  local s
+  for s in 'Remove-Item a.txt' 'remove-item -LiteralPath "a b" -Recurse' 'Get-ChildItem *.log | Remove-Item' '& Remove-Item x' \
+    'try { 1 } finally { Remove-Item x }' 'Microsoft.PowerShell.Management\Remove-Item x' '[IO.File]::Delete("x")' \
+    '[System.IO.Directory]::Delete($d, $true)' '(Get-Item x).Delete()' '$f.Delete()' 'gci | % Delete' \
+    'gci | ForEach-Object -MemberName Delete' 'cmd /c del x' 'cmd.exe /c "rd /s /q x"' 'cmd /c "cd x && del y"'; do
+    assert_script_ok "$s"
+  done
 }
 
 @test "PowerShell: names in strings, comments, paths, parameters and other programs' arguments pass" {
@@ -463,7 +458,7 @@ E"
   assert_ps_denied 'out="$($WORK --cmd "rm x")"'
   assert_ps_denied 'for f in a b; do $WORK --cmd "rm $f"; done'
   assert_ps_denied '$WORK --cmd Get-Date; $WORK --cmd "rm x"'
-  assert_ps_denied '$WORK --cmd "Get-ChildItem \$env:TEMP | % { Remove-Item \"\$_\" }"'
+  assert_ps_denied '$WORK --cmd "Get-ChildItem \$env:TEMP | % { rm \"\$_\" }"'
   assert_ps_denied '$WORK --cmd "cd $(cygpath x) ; rm x"'
   assert_ps_denied "\$WORK --cmd 'Get-Date
 rm x'"

@@ -36,7 +36,7 @@ Every workspace is a project of its own: the main checkout and each git worktree
 `--init`, `--copy`, `--clone`, `--with` or `--relocate` can exit 13. `pair.sh` lists files that differ on both sides: `(alpha)` is the working side's copy, `(beta)` this side's. Ask the user which to keep, then delete the other one where it lives:
 
 - keep the working side's: `rm <file>` here;
-- keep this side's: `LOCAL_OFFLOAD_ALLOW_DELETE=1 $WORK --cmd 'Remove-Item -LiteralPath "<file>"' -NoFlush`.
+- keep this side's: `$WORK --cmd 'Remove-Item -LiteralPath "<file>"' -NoFlush`.
 
 Then `$WORK sync-create` in the project folder.
 

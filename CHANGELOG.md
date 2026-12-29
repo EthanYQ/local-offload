@@ -7,6 +7,12 @@ side** is the host where the agent runs (Linux).
 Entries from v1.0.0 on are headed by the release tag: `## vX.Y.Z — <date>`. A protocol change
 (`PROTOCOL`) raises the minor version while at 1.x and is named in its entry.
 
+## v1.13.1 — 2026-12-29
+
+### Changed
+
+- The `guard-bash` hook refuses only the aliases of `Remove-Item` (`rd`, `rm`, `del`, `ri`, `erase`, `rmdir`) in PowerShell for the working side. `Remove-Item` in full, `[IO.File]::Delete`, `.Delete()` and `cmd /c del` now pass, and `LOCAL_OFFLOAD_ALLOW_DELETE` is no longer needed or read. The refusal says that it guards against deleting by accident and that `Remove-Item` in full is allowed.
+
 ## v1.13.0 — 2026-12-29
 
 ### Added

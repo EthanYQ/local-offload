@@ -159,6 +159,8 @@ function Read-LocalOffloadConfig {
         $item.base = [string](Get-ConfigProperty $entry 'base' '')
         $item.ports = Get-ConfigProperty $entry 'ports' $null
         $item.syncIgnores = @(Get-ConfigProperty $entry 'syncIgnores' @() | ForEach-Object { [string]$_ } | Where-Object { $_ })
+        # Whether start-bridge.ps1 resumes this project's paused sync. Not inherited from base.
+        $item.syncOnStart = [bool](Get-ConfigProperty $entry 'syncOnStart' $false)
         $projects.Add($item)
     }
     if ($projects.Count -eq 0 -and $legacyWorking -and $legacyReasoning) {
@@ -226,6 +228,7 @@ function New-ProjectEntry {
         base          = ''
         ports         = $null
         syncIgnores   = @()
+        syncOnStart   = $false
     }
 }
 
@@ -300,6 +303,7 @@ function Save-ConfigProjects {
             if ($project.PSObject.Properties['base'] -and $project.base) { $entry.base = $project.base }
             if ($project.PSObject.Properties['ports'] -and $project.ports -and @($project.ports.PSObject.Properties).Count) { $entry.ports = $project.ports }
             if ($project.PSObject.Properties['syncIgnores'] -and @($project.syncIgnores).Count) { $entry.syncIgnores = @($project.syncIgnores) }
+            if ($project.PSObject.Properties['syncOnStart'] -and $project.syncOnStart) { $entry.syncOnStart = $true }
             [pscustomobject]$entry
         })
     foreach ($legacy in 'reasoningProjectPath', 'workingProjectPath', 'remoteProjectPath', 'localProjectPath') {
@@ -1135,9 +1139,63 @@ function Get-MutagenSessionName {
     return 'local-offload-' + $hash.Substring(0, 8)
 }
 
+# Runs mutagen with a time limit: a resume waits for the connection to the other side.
+# Returns ExitCode ($null after a timeout) and Output.
+function Invoke-MutagenBounded {
+    param([Parameter(Mandatory)][string]$Mutagen, [Parameter(Mandatory)][string[]]$Arguments, [int]$TimeoutSec = 30)
+    $psi = [System.Diagnostics.ProcessStartInfo]::new($Mutagen)
+    foreach ($argument in $Arguments) { $psi.ArgumentList.Add($argument) }
+    $psi.RedirectStandardInput = $true
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $psi.UseShellExecute = $false
+    $psi.CreateNoWindow = $true
+    $process = [System.Diagnostics.Process]::Start($psi)
+    $process.StandardInput.Close()
+    $stdout = $process.StandardOutput.ReadToEndAsync()
+    $stderr = $process.StandardError.ReadToEndAsync()
+    if (-not $process.WaitForExit($TimeoutSec * 1000)) {
+        try { $process.Kill($true) } catch { Write-Verbose "mutagen already gone: $_" }
+        return [pscustomobject]@{ ExitCode = $null; Output = '' }
+    }
+    return [pscustomobject]@{ ExitCode = $process.ExitCode; Output = ($stdout.Result + $stderr.Result).Trim() }
+}
+
+# Resumes the paused sessions of the projects with syncOnStart. Creates none: a first sync, with
+# its check for conflicts, belongs to the project init (pair.sh --init). Returns Active (the
+# names of the projects whose session runs) and Warnings.
+function Resume-StartupSync {
+    param([Parameter(Mandatory)]$Config, [Parameter(Mandatory)][string]$Mutagen, [int]$TimeoutSec = 30)
+    $active = @()
+    $warnings = @()
+    foreach ($project in @($Config.projects | Where-Object { $_.syncOnStart })) {
+        $session = Get-MutagenSessionName -WorkingProjectPath $project.workingPath
+        $listing = Invoke-MutagenBounded -Mutagen $Mutagen -Arguments @('sync', 'list', $session) -TimeoutSec $TimeoutSec
+        if ($null -eq $listing.ExitCode) {
+            $warnings += "项目 $($project.name) 的同步状态在 $TimeoutSec 秒内没有读到。"
+            continue
+        }
+        if ($listing.ExitCode -ne 0) {
+            $warnings += "项目 $($project.name) 设置了 syncOnStart，但没有找到同步会话 ${session}：在推理端的项目目录运行 pair.sh --init 创建。"
+            continue
+        }
+        if ($listing.Output -match '(?m)^\s*Status:.*Paused') {
+            $resumed = Invoke-MutagenBounded -Mutagen $Mutagen -Arguments @('sync', 'resume', $session) -TimeoutSec $TimeoutSec
+            if ($resumed.ExitCode -ne 0) {
+                $why = if ($null -eq $resumed.ExitCode) { "$TimeoutSec 秒内未完成" } else { $resumed.Output }
+                $warnings += "项目 $($project.name) 的同步未能恢复：$why"
+                continue
+            }
+            Write-Host "已恢复同步：$($project.name)"
+        }
+        $active += $project.name
+    }
+    return [pscustomobject]@{ Active = $active; Warnings = $warnings }
+}
+
 # Create or resume the Mutagen session of one project and wait until it watches. Called by the
-# project init (sync-create over SSH), never by start-bridge: the daemon, which start-bridge
-# starts in the desktop session, makes the connection.
+# project init (sync-create over SSH), never by start-bridge (it only resumes sessions, see
+# Resume-StartupSync): the daemon, which start-bridge starts in the desktop session, makes the connection.
 # -SyncMode two-way-safe reports conflicts instead of resolving them (first pairing).
 function Ensure-ProjectSync {
     param([Parameter(Mandatory)]$Config, [Parameter(Mandatory)]$Project, [string]$SyncMode = 'two-way-resolved',

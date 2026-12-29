@@ -66,7 +66,7 @@ Batch steps into one `--cmd` (`;`). Never poll with `$WORK` in a loop: put the l
 
 ## Projects: init before you work
 
-Each project here is paired with a working-side folder and has its own sync. The bridge starts no project's sync. Run `~/.claude/skills/local-offload/reasoning/pair.sh --init` in the project folder before the first `$WORK` work there this session, and whenever `$WORK` exits 4 (`UNPAIRED=`) or a flush warns that the sync is not running.
+Each project here is paired with a working-side folder and has its own sync. The bridge starts no project's sync (except projects with `syncOnStart`). Run `~/.claude/skills/local-offload/reasoning/pair.sh --init` in the project folder before the first `$WORK` work there this session, and whenever `$WORK` exits 4 (`UNPAIRED=`) or a flush warns that the sync is not running.
 
 | Exit | Do this |
 | --- | --- |

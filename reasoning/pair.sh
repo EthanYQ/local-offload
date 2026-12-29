@@ -10,7 +10,7 @@
 #                                 paired -> start its Mutagen session (resume it, or create
 #                                 it when missing) and exit 0 once it watches; not paired ->
 #                                 exactly as --status (exit 10 or 11). The bridge itself
-#                                 starts no project session.
+#                                 only resumes the sync of projects with syncOnStart.
 #   pair.sh --status              exit 0 paired; 10 the user's own checkout of the same name
 #                                 holds files under the working side's dev folder (pair.sh
 #                                 --copy, the default); 11 there is none, or it is empty
@@ -241,7 +241,7 @@ report_conflicts() {
 }
 
 # Project init of a paired project: resume its session (stop-bridge pauses every session),
-# or create it when there is none. Starting the bridge starts no project session.
+# or create it when there is none. Starting the bridge only resumes projects with syncOnStart.
 init_sync() {
   local out code
   NAME="$1"

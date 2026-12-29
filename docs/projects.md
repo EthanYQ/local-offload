@@ -28,6 +28,7 @@
 - 每个项目的 `devServerPort`、`tasks` 和 `services` 均为可选；项目内的 `tasks`、`services` 覆盖顶层的同名条目。`pair.sh`（经 `project-add`）为新项目分配一个其他项目和服务都未使用的 `devServerPort`。
 - `base`（可选）：该项目是另一个项目的工作空间（git worktree），按“顶层 → 基础项目 → 自身”的顺序合并 `tasks` 和 `services`。
 - `ports`（工作端维护）：服务名 → 端口，记录为避免与其他项目冲突而另配的端口（见 [tasks.md](tasks.md#服务)）。
+- `syncOnStart`（可选，默认 `false`）：启动桥接时恢复该项目的同步，见[同步会话](#同步会话)。在工作端的 `config.local.json` 中手动设置，工作空间不从 `base` 继承。
 - `syncIgnores`（`pair.sh` 维护）：项目同步不包含的子目录，即仓库之内的 worktree。
 - `maxServices`（顶层，可选）：同时运行的服务数上限；未设置或为 0 时不限制。服务见 [tasks.md](tasks.md#服务)。
 - 项目列表由 `pair.sh`（经 `project-add`）维护，无需手动编辑。解除配对：`work-task.sh project-remove -Project <name>`（结束其同步会话，两端目录保留）。
@@ -112,7 +113,8 @@ agent 对各退出码的处理见 [references/projects.md](../references/project
 
 ## 同步会话
 
-- 桥接是全局的：`start-bridge.ps1`（桌面双击）只启动 Mutagen 守护进程（在桌面会话中启动，使经 SSH 创建的会话可用），不启动任何项目的会话。`stop-bridge.ps1`（以及空闲自动关闭）暂停所有项目的会话。
+- 桥接是全局的：`start-bridge.ps1`（桌面双击）只启动 Mutagen 守护进程（在桌面会话中启动，使经 SSH 创建的会话可用），默认不启动任何项目的会话。`stop-bridge.ps1`（以及空闲自动关闭）暂停所有项目的会话。
 - 在项目目录中运行 `pair.sh --init`（项目初始化）恢复该项目的会话，没有会话时创建（此时 `sync-resume` 输出 `SESSION=missing`）。
+- 项目在没有 agent 工作时也会在工作端写入需要传到推理端的文件时，设置 `"syncOnStart": true`：每次启动或重启桥接时恢复它的会话。只恢复，不创建；会话不存在时 `start-bridge.ps1` 给出警告。桥接停止期间会话仍然暂停。看门狗断线重连不恢复会话（断线不会暂停会话）。
 - 推理端可用的命令：`sync-status`、`sync-resume`、`sync-flush`、`sync-pause`、`sync-create`（重建；谨慎重新同步时加 `-SyncMode two-way-safe`）。
-- `probe.ps1` 为每个项目显示一项 `sync:<name>` 检查；会话暂停或不存在时为 `info`（在该项目下次初始化之前属于正常）。
+- `probe.ps1` 为每个项目显示一项 `sync:<name>` 检查；会话暂停或不存在时为 `info`（在该项目下次初始化之前属于正常），设置了 `syncOnStart` 的项目为 `warn`。

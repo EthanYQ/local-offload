@@ -4,8 +4,9 @@
     启动 LocalOffload 桥接（全局环境，与项目无关）：保活 SSH 反向隧道（22/9222）、扩展隧道、Mutagen 守护进程，以及看门狗（bridge-watchdog.ps1：断线重连、空闲关闭）。
 
 .DESCRIPTION
-    不创建也不恢复任何项目的 Mutagen 会话：那是项目初始化的事，由推理端在项目目录里
-    运行 reasoning/pair.sh --init 完成（配对、创建或恢复该项目的会话）。这里只在桌面会话
+    不创建任何项目的 Mutagen 会话：那是项目初始化的事，由推理端在项目目录里
+    运行 reasoning/pair.sh --init 完成（配对、创建或恢复该项目的会话）。只恢复配置中
+    syncOnStart 为 true 的项目的已暂停会话。这里只在桌面会话
     启动 Mutagen 守护进程，推理端经 SSH 创建的会话由它建立连接。
 
 .EXAMPLE
@@ -18,7 +19,7 @@
 param(
     [switch]$WithChrome,
     [string]$ConfigPath,
-    # Do not start the Mutagen daemon.
+    # Do not start the Mutagen daemon or resume any session.
     [switch]$SkipMutagen,
     [switch]$SkipTunnel,
     # Start the tunnel's ssh.exe with no window of any kind (bridge-restart.ps1 runs this in the
@@ -265,9 +266,8 @@ function Enable-DebugChrome {
     return $false
 }
 
-# Start the Mutagen daemon in this (desktop) session. Global: no project session is touched.
-# Project sessions are created or resumed over SSH by the project init (pair.sh --init); the
-# daemon running here makes their connections. Returns $false when it could not start.
+# Start the Mutagen daemon in this (desktop) session. Project sessions are created or resumed
+# over SSH by the project init (pair.sh --init), or resumed by Resume-StartupSync; the daemon running here makes their connections. Returns $false when it could not start.
 function Start-MutagenDaemon {
     $mutagen = Get-MutagenExecutable
     if (-not $mutagen) {
@@ -300,7 +300,7 @@ function Write-Banner {
 # The end of every successful start: a green OK bar (yellow with warnings), the state of
 # each part, then the warnings. $null marks a part this run did not start or check.
 function Write-BridgeSummary {
-    param($Config, [int]$TunnelPid, $MutagenUp, [string]$WorkingProxy, $ReasoningProxy, $ChromeReady, [string[]]$Warnings)
+    param($Config, [int]$TunnelPid, $MutagenUp, [string]$WorkingProxy, $ReasoningProxy, $ChromeReady, [string[]]$Warnings, [string[]]$Synced)
     Write-Host ''
     if (@($Warnings).Count -or $ChromeReady -eq $false) { Write-Banner -Text '就绪，有警告  见下方说明' -Color Yellow }
     else { Write-Banner -Text 'OK  桥接已就绪' -Color Green }
@@ -318,6 +318,7 @@ function Write-BridgeSummary {
         $rows['看门狗'] = if (-not $duties.Count) { '关闭' } elseif (Get-BridgeWatchdog) { $duties -join '；' } else { '未运行' }
     }
     $rows['Mutagen'] = if ($null -eq $MutagenUp) { '未启动（-SkipMutagen）' } elseif ($MutagenUp) { '运行中' } else { '未运行' }
+    if (@($Synced).Count) { $rows['同步'] = "$($Synced -join '、')（随桥接启动）" }
     $reasoning = if ($null -eq $ReasoningProxy) { '未检查' } else { Format-ProxyState $ReasoningProxy }
     $rows['代理'] = "工作端 $(Format-ProxyState $WorkingProxy)；推理端 $reasoning"
     if ($null -ne $ChromeReady) { $rows['调试 Chrome'] = if ($ChromeReady) { '就绪' } else { '未就绪' } }
@@ -356,6 +357,7 @@ try {
         $warnings += '工作端代理无法连通：隧道、Mutagen 和联网任务都经过它，会连接失败（不会改为直连）。启动代理程序，或运行 working/proxy.ps1 clear 改回直连。'
     }
     $mutagenUp = $null
+    $synced = @()
     $reasoningProxy = $null
     $tunnelPid = 0
     if (-not $SkipMutagen) {
@@ -409,6 +411,17 @@ try {
         }
     }
 
+    # After the tunnel: a sync that is slow to connect must not hold it up.
+    if ($mutagenUp) {
+        try {
+            $startup = Resume-StartupSync -Config $config -Mutagen (Get-MutagenExecutable)
+            $synced = @($startup.Active)
+            $warnings += @($startup.Warnings)
+        } catch {
+            $warnings += "项目同步未能恢复：$($_.Exception.Message)"
+        }
+    }
+
     $chromeReady = $true
     if ($WithChrome) {
         $chromeReady = Enable-DebugChrome -Config $config
@@ -420,7 +433,7 @@ try {
         Write-Host "  pwsh -NoProfile -File `"$(Join-Path (Get-LocalOffloadDir) 'handoff.ps1')`""
     }
     Write-BridgeSummary -Config $config -TunnelPid $tunnelPid -MutagenUp $mutagenUp -WorkingProxy $workingProxy `
-        -ReasoningProxy $reasoningProxy -ChromeReady $(if ($WithChrome) { $chromeReady } else { $null }) -Warnings $warnings
+        -ReasoningProxy $reasoningProxy -ChromeReady $(if ($WithChrome) { $chromeReady } else { $null }) -Warnings $warnings -Synced $synced
     if (-not $chromeReady) {
         Write-Host '注意：隧道已建立，但调试 Chrome 未就绪。' -ForegroundColor Yellow
         exit 1

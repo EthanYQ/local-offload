@@ -415,7 +415,8 @@ function Invoke-InProcessCommand {
 
 # Push the reasoning side's latest edits to the working side before a check runs (Mutagen on the reasoning side only
 # rescans every 10 s). Never fatal: a paused or missing session only prints a warning. The
-# bridge starts no project session: the project init on the reasoning side (pair.sh --init) does.
+# bridge resumes only sessions of projects with syncOnStart; the project init on the reasoning
+# side (pair.sh --init) does the rest.
 function Invoke-SyncFlush {
     param($Config, [int]$TimeoutSec = 20, [switch]$Verbose)
     $mutagen = Get-MutagenExecutable

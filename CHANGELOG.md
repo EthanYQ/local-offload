@@ -7,6 +7,17 @@ side** is the host where the agent runs (Linux).
 Entries from v1.0.0 on are headed by the release tag: `## vX.Y.Z — <date>`. A protocol change
 (`PROTOCOL`) raises the minor version while at 1.x and is named in its entry.
 
+## v1.13.0 — 2026-12-29
+
+### Added
+
+- `syncOnStart` for a project in the working side's `config.local.json`: starting or restarting the bridge resumes that project's paused sync. For projects that write files on the working side while no agent works on them. Off by default; it creates no sync, and stopping the bridge still pauses every sync.
+- With `syncOnStart` on, `probe.ps1` reports a paused or missing sync of that project as a warning, and the start summary names the project.
+
+### Upgrade
+
+- Optional: add `"syncOnStart": true` to a project's entry in `working/config.local.json`.
+
 ## v1.12.6 — 2026-12-28
 
 ### Fixed

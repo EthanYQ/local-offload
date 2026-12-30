@@ -60,6 +60,17 @@ create() { jq -n --arg d "$1" --arg n "$2" '{hook_event_name:"WorktreeCreate",cw
   [[ "$stderr" == *"kept branch worktree-ahead"* ]]
 }
 
+@test "remove deletes the merged branch when it runs from inside the worktree" {
+  export HOME="$BATS_TEST_TMPDIR/home"; mkdir -p "$HOME"
+  run --separate-stderr create "$REPO" within
+  local path=$output
+  run --separate-stderr bash -c "cd '$path' && jq -n --arg p '$path' '{worktree_path:\$p}' | '$REMOVE'"
+  [ "$status" -eq 0 ]
+  [ ! -e "$path" ]
+  [[ "$stderr" != *"kept branch"* ]]
+  run ! git -C "$REPO" rev-parse -q --verify refs/heads/worktree-within
+}
+
 @test "remove deletes a clean worktree and keeps one with changes" {
   export HOME="$BATS_TEST_TMPDIR/home"; mkdir -p "$HOME"
   run --separate-stderr create "$REPO" gone

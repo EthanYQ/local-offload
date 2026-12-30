@@ -7,6 +7,12 @@ side** is the host where the agent runs (Linux).
 Entries from v1.0.0 on are headed by the release tag: `## vX.Y.Z — <date>`. A protocol change
 (`PROTOCOL`) raises the minor version while at 1.x and is named in its entry.
 
+## v1.13.3 — 2026-12-30
+
+### Fixed
+
+- Removing a worktree from a session inside it also deletes its merged `worktree-<name>` branch. Before, the branch stayed and the message wrongly said that it had unmerged commits. When a branch stays, the message now shows git's own reason.
+
 ## v1.13.2 — 2026-12-30
 
 ### Fixed

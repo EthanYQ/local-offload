@@ -10,7 +10,7 @@
 # still there.
 
 main() {
-  local path here branch common
+  local path here branch common err
   command -v jq >/dev/null || { echo "local-offload worktree-remove: jq is missing" >&2; return 1; }
   path=$(jq -r '.worktree_path // empty')
   [[ -n $path ]] || { echo "local-offload worktree-remove: no worktree_path" >&2; return 1; }
@@ -19,8 +19,9 @@ main() {
   common=$(git -C "$path" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)
   git -C "$path" worktree remove "$path" >&2 || return 1
   if [[ $branch == worktree-* && -n $common ]]; then
-    git --git-dir="$common" branch -d "$branch" >/dev/null 2>&1 \
-      || echo "local-offload: kept branch $branch: it has commits not merged yet (git branch -D $branch drops them)" >&2
+    # -C /: the hook may run inside the worktree, and git fails in a folder that is gone.
+    err=$(git -C / --git-dir="$common" branch -d "$branch" 2>&1 >/dev/null) \
+      || echo "local-offload: kept branch $branch: git branch -d refused: $err" >&2
   fi
   here=$(dirname "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")")
   if [[ -x $here/pair.sh ]]; then

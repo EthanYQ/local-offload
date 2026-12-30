@@ -66,6 +66,17 @@ function Move-LegacyLocalFiles {
 Move-LegacyLocalFiles
 function Get-ScheduledTaskName { return $script:ScheduledTaskName }
 
+# schtasks.exe exits 1 on its own errors (no such task, nobody logged in). Any other failure code
+# means it did not run properly, for example because security software ended it.
+function Get-SchtasksFailureText {
+    param(
+        [Parameter(Mandatory)][int]$ExitCode,
+        [Parameter(Mandatory)][string]$Reason
+    )
+    if ($ExitCode -eq 1) { return $Reason }
+    return "schtasks.exe 没有正常运行（exit $ExitCode），可能被安全软件拦截。请查看安全软件的日志；计划任务本身不一定有问题。"
+}
+
 function Get-UserIdentityName {
     return [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
 }

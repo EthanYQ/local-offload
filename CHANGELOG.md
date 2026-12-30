@@ -7,6 +7,12 @@ side** is the host where the agent runs (Linux).
 Entries from v1.0.0 on are headed by the release tag: `## vX.Y.Z — <date>`. A protocol change
 (`PROTOCOL`) raises the minor version while at 1.x and is named in its entry.
 
+## Unreleased
+
+### Fixed
+
+- When `schtasks.exe` does not run properly on the working side, for example because security software ends it, `chrome-start`, `bridge-restart` and the bridge start say so. Before, they reported a missing scheduled task or a user who is not logged in.
+
 ## v1.13.1 — 2026-12-29
 
 ### Changed

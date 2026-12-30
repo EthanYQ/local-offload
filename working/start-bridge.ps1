@@ -247,11 +247,12 @@ function Enable-DebugChrome {
         Write-Host "通过计划任务 $taskName 唤醒调试 Chrome ..."
         & schtasks.exe /run /tn $taskName | Out-Host
         if ($LASTEXITCODE -ne 0) {
-            Write-Host '警告：schtasks /run 失败，请确认当前用户已交互式登录。' -ForegroundColor Yellow
+            Write-Host "警告：$(Get-SchtasksFailureText -ExitCode $LASTEXITCODE -Reason 'schtasks /run 失败，请确认当前用户已交互式登录。')" -ForegroundColor Yellow
             return $false
         }
     } else {
-        Write-Host "警告：计划任务 $taskName 不存在，直接在当前会话启动（可能没有完整 GPU 加速）。" -ForegroundColor Yellow
+        $reason = Get-SchtasksFailureText -ExitCode $LASTEXITCODE -Reason "计划任务 $taskName 不存在。"
+        Write-Host "警告：${reason}直接在当前会话启动（可能没有完整 GPU 加速）。" -ForegroundColor Yellow
         $scriptPath = Join-Path $PSScriptRoot 'chrome-cdp.ps1'
         $arguments = @('-NoProfile', '-File', $scriptPath, '-Action', 'start', '-ConfigPath', $Config.configPath)
         & (Get-PwshExecutable) @arguments | Out-Host

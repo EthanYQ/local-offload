@@ -280,15 +280,16 @@ function Start-ChromeViaTask {
 
     & schtasks.exe /query /tn $taskName *> $null
     if ($LASTEXITCODE -ne 0) {
-        Write-Host "计划任务 $taskName 不存在。请先在 Windows 本机运行："
-        Write-Host "  pwsh -NoProfile -File `"$(Join-Path $PSScriptRoot 'setup-host.ps1')`""
+        Write-Host (Get-SchtasksFailureText -ExitCode $LASTEXITCODE -Reason (
+                "计划任务 $taskName 不存在。请先在 Windows 本机运行：`n" +
+                "  pwsh -NoProfile -File `"$(Join-Path $PSScriptRoot 'setup-host.ps1')`""))
         return 1
     }
 
     Write-Host "触发计划任务 $taskName ..."
     & schtasks.exe /run /tn $taskName | Out-Host
     if ($LASTEXITCODE -ne 0) {
-        Write-Host 'schtasks /run 失败。请确认当前 Windows 用户已交互式登录。'
+        Write-Host (Get-SchtasksFailureText -ExitCode $LASTEXITCODE -Reason 'schtasks /run 失败。请确认当前 Windows 用户已交互式登录。')
         return 1
     }
 
@@ -627,10 +628,11 @@ function Invoke-BridgeRestart {
             updatedAt = (Get-Date).ToString('o')
         }) | Out-Null
     & schtasks.exe /run /tn $script:BridgeRestartTaskName *> $null
-    if ($LASTEXITCODE -ne 0) {
+    $exitCode = $LASTEXITCODE
+    if ($exitCode -ne 0) {
         Remove-StateJson -Name 'bridge-restart.json'
         Write-Host 'BRIDGE_RESTART=failed'
-        Write-Host "schtasks /run $($script:BridgeRestartTaskName) 失败：当前 Windows 用户需要已交互式登录。"
+        Write-Host (Get-SchtasksFailureText -ExitCode $exitCode -Reason "schtasks /run $($script:BridgeRestartTaskName) 失败：当前 Windows 用户需要已交互式登录。")
         return 1
     }
     Write-Host 'BRIDGE_RESTART=started'

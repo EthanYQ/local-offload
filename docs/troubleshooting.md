@@ -32,6 +32,7 @@
 | 现象 | 处理 |
 | --- | --- |
 | `chrome-start` 超时 | Windows 用户未交互式登录，或计划任务 `LocalOffload-ChromeCDP` 不存在（重新运行 `setup-host.ps1`）。查看 `working/chrome-cdp.log` |
+| `chrome-start` 或 `bridge-restart` 报告 `schtasks.exe` 没有正常运行 | 可能被安全软件拦截：查看其日志，确认是误报后按该软件的方式放行。不需要重新运行 `setup-host.ps1` |
 | WebGL 上下文丢失、画面变黑、MCP 调用无响应 | `reasoning/work-task.sh chrome-restart`，然后重新打开页面（旧 `pageId` 失效） |
 | 渲染器为 SwiftShader（软件渲染）；`chrome-gpu` 退出码 2 | Chrome 不是从桌面会话启动的，或桌面已锁定或注销：`chrome-restart`。判断方法见 [webgl-verification.md](../references/webgl-verification.md) |
 | MCP `new_page` 报 `Navigation timeout of 10000 ms exceeded` | Vite 首次启动需要编译依赖，传入 `timeout: 60000` |

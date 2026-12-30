@@ -223,6 +223,13 @@ else
   add hooks warn "not installed: ${missing_hooks[*]%.sh}" "reasoning/setup-claude.sh, then restart Claude Code"
 fi
 
+# The plugin that reports what a session's worktree holds (reasoning/claude-plugin).
+case "$(jq -r '.enabledPlugins["local-offload-worktrees@local-offload"] | tostring' "$HOME/.claude/settings.json" 2>/dev/null)" in
+  true) add worktree-plugin ok "local-offload-worktrees" ;;
+  false) add worktree-plugin info "local-offload-worktrees is disabled: ExitWorktree cannot check worktrees" ;;
+  *) add worktree-plugin warn "local-offload-worktrees not installed: ExitWorktree cannot check worktrees" "reasoning/setup-claude.sh, then restart Claude Code" ;;
+esac
+
 # ------------------------------------------------------------------ output
 failed=0
 for s in "${statuses[@]}"; do [[ "$s" == fail ]] && failed=$((failed + 1)); done

@@ -7,7 +7,11 @@
 #    -> guard-private.sh (the proxy details stay private), SessionStart -> session-start.sh,
 #    WorktreeCreate / WorktreeRemove -> worktree-create.sh / worktree-remove.sh (worktrees
 #    next to the repository);
-# 3. a `claude` shell wrapper sourced from ~/.bashrc (reasoning/shell/claude-relaunch.bash),
+# 3. the plugin reasoning/claude-plugin (local-offload-worktrees), loaded in place from the
+#    installed skill: it makes the sessions' worktrees with the same scripts and tells Claude
+#    Code what they hold, so ExitWorktree removes a clean one at once. A plugin the user
+#    disabled stays disabled; without it the two worktree hooks still work;
+# 4. a `claude` shell wrapper sourced from ~/.bashrc (reasoning/shell/claude-relaunch.bash),
 #    so Claude Code can restart itself in place (reasoning/relaunch-claude.sh).
 #
 #   setup-claude.sh [--name chrome-devtools] [--scope user|project|local] [--update]
@@ -23,9 +27,9 @@
 # every other hook. A changed settings.json is first copied aside (the path is printed).
 # --name, --scope and the wrapper choice are saved next to reasoning.env
 # (setup-claude.choices); later runs without them, as self-update.sh makes, reuse them.
-# --remove (uninstall) only drops every hook entry ending in " #local-offload" and the
-# shell wrapper, and leaves the MCP server (remove it with: claude mcp remove -s user chrome-devtools).
-# The last line is CLAUDE_RESTART=needed when the MCP server or the hooks changed (a running
+# --remove (uninstall) only drops every hook entry ending in " #local-offload", the plugin and
+# the shell wrapper, and leaves the MCP server (remove it with: claude mcp remove -s user chrome-devtools).
+# The last line is CLAUDE_RESTART=needed when the MCP server, the hooks or the plugin changed (a running
 # Claude Code loads them at start), CLAUDE_RESTART=not-needed otherwise.
 set -euo pipefail
 source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/common.sh"
@@ -79,6 +83,11 @@ HOOKS_DIR="$HOME/.claude/skills/local-offload/reasoning/hooks"
 # shellcheck disable=SC2016  # $HOME is expanded by the shell that runs the hook
 hook_cmd() { printf '"$HOME/.claude/skills/local-offload/reasoning/hooks/%s" #local-offload' "$1"; }
 
+PLUGIN_ID=local-offload-worktrees@local-offload
+PLUGIN_DIR="$HOME/.claude/skills/local-offload/reasoning/claude-plugin"
+# plugin_state: true, false (disabled by the user) or null (not installed).
+plugin_state() { jq -r --arg id "$PLUGIN_ID" '.enabledPlugins[$id] | tostring' "$SETTINGS" 2>/dev/null || echo null; }
+
 # settings.json as compact JSON ({} when missing or empty); fails on invalid JSON.
 read_settings() {
   if [[ -s "$SETTINGS" ]]; then
@@ -121,6 +130,14 @@ if ((REMOVE)); then
     ok "No local-offload hooks in $SETTINGS."
   else
     ok "Removed the local-offload hooks from $SETTINGS. Restart Claude Code."
+  fi
+  if [[ "$(plugin_state)" =~ ^(true|false)$ ]]; then
+    if command -v claude >/dev/null && claude plugin uninstall "$PLUGIN_ID" >/dev/null 2>&1 &&
+      claude plugin marketplace remove "${PLUGIN_ID#*@}" >/dev/null 2>&1; then
+      ok "Removed the plugin $PLUGIN_ID."
+    else
+      warn "could not remove the plugin; run: claude plugin uninstall $PLUGIN_ID"
+    fi
   fi
   if grep -qxF '# >>> local-offload claude relaunch >>>' "$HOME/.bashrc" 2>/dev/null; then
     sed -i '/^# >>> local-offload claude relaunch >>>$/,/^# <<< local-offload claude relaunch <<<$/d' "$HOME/.bashrc"
@@ -253,6 +270,21 @@ fi
 for script in guard-bash.sh guard-chrome.sh session-start.sh; do
   [[ -x "$HOOKS_DIR/$script" ]] || warn "$HOOKS_DIR/$script is missing: update the installed skill (~/.claude/skills/local-offload/reasoning/self-update.sh)."
 done
+
+# ------------------------------------------------------------------ worktree plugin
+case "$(plugin_state)" in
+  true) ok "The plugin $PLUGIN_ID is already installed." ;;
+  false) info "The plugin $PLUGIN_ID is disabled; left as it is." ;;
+  *)
+    if [[ ! -d "$PLUGIN_DIR" ]]; then
+      warn "$PLUGIN_DIR is missing: update the installed skill (~/.claude/skills/local-offload/reasoning/self-update.sh)."
+    elif out="$(claude plugin marketplace add "$PLUGIN_DIR" 2>&1 </dev/null && claude plugin install "$PLUGIN_ID" --scope user 2>&1 </dev/null)"; then
+      changed=1
+      ok "Installed the plugin $PLUGIN_ID (loaded in place from the installed skill)."
+    else
+      warn "could not install the plugin $PLUGIN_ID (the worktree hooks still work; ExitWorktree then asks for discard_changes): ${out##*$'\n'}"
+    fi ;;
+esac
 
 # ------------------------------------------------------------------ shell wrapper
 BASHRC="$HOME/.bashrc"

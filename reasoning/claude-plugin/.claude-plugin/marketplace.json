@@ -1,0 +1,12 @@
+{
+  "name": "local-offload",
+  "description": "Claude Code plugins of the local-offload skill",
+  "owner": { "name": "local-offload" },
+  "plugins": [
+    {
+      "name": "local-offload-worktrees",
+      "source": "./",
+      "description": "Session worktrees next to the repository, with their state reported to Claude Code"
+    }
+  ]
+}

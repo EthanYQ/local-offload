@@ -7,11 +7,20 @@ side** is the host where the agent runs (Linux).
 Entries from v1.0.0 on are headed by the release tag: `## vX.Y.Z — <date>`. A protocol change
 (`PROTOCOL`) raises the minor version while at 1.x and is named in its entry.
 
-## v1.13.3 — 2026-12-30
+## v1.14.0 — 2026-12-31
+
+### Added
+
+- The Claude Code plugin `local-offload-worktrees` (`reasoning/claude-plugin`), installed by `setup-claude.sh` and removed by `setup-claude.sh --remove`. It is loaded in place from the installed skill; a plugin the user disabled stays disabled. `probe.sh` has a new check, `worktree-plugin`.
 
 ### Fixed
 
+- `ExitWorktree` removes a clean worktree at once. Before, it refused every worktree with "Could not verify worktree state" until it was called again with `discard_changes: true`. A worktree with uncommitted files, or with commits that are on no other branch, is still refused, and the message now says what it holds. After a session is resumed, Claude Code keeps its worktree: leave it with `keep`, then run `git worktree remove`.
 - Removing a worktree from a session inside it also deletes its merged `worktree-<name>` branch. Before, the branch stayed and the message wrongly said that it had unmerged commits. When a branch stays, the message now shows git's own reason.
+
+### Upgrade
+
+- Restart Claude Code after the update (`CLAUDE_RESTART=needed`).
 
 ## v1.13.2 — 2026-12-30
 

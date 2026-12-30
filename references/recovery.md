@@ -42,6 +42,7 @@ Diagnose first: `probe.sh` (read-only, ~5 s) names the failing piece and its fix
 | Symptom | Do this |
 | --- | --- |
 | `probe.sh` reports `protocol` | Follow its `fix:` line. Working side lower or unknown: `$WORK self-update`. This side lower: `self-update.sh`. Exit 2 from either: uncommitted changes there; tell the user, never overwrite. Different versions with equal protocol are fine. |
+| `probe.sh` warns `worktree-plugin` | `setup-claude.sh`, then ask the user to restart Claude Code. Until then `ExitWorktree` cannot check a worktree ([projects.md](projects.md#workspaces-one-pairing-and-one-set-of-ports-each)) |
 | `probe.sh` warns `hooks` | `setup-claude.sh`, then ask the user to restart Claude Code. Until then follow the hooks' rules yourself: no heavy commands here, `chrome-ready.sh` before the first browser call, no `bringToFront`, `pair.sh --init` in a new project folder. |
 | `probe.sh` warns `working-skill` | The bridge runs from a folder other than the installed skill. Tell the user; moving it needs them to restart the bridge (README "移动工作副本"). Never treat another clone as the install. |
 | `relaunch-claude.sh` exits 3 | Ask the user to restart Claude Code once; later restarts work by themselves. |

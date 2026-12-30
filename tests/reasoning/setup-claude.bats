@@ -1,6 +1,8 @@
 #!/usr/bin/env bats
 # setup-claude.sh: the browser MCP entry and the four hooks in ~/.claude/settings.json.
 
+bats_require_minimum_version 1.5.0
+
 load helpers
 
 setup() {
@@ -14,6 +16,7 @@ setup() {
   cat >"$BATS_TEST_TMPDIR/bin/claude" <<'SH'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >>"$FAKE_CLAUDE_LOG"
+[[ "$1 $2" != "plugin ${FAKE_PLUGIN_FAILS:-none}" ]] || { echo "unknown command"; exit 1; }
 SH
   printf '#!/usr/bin/env bash\necho "npm must not run" >&2; exit 1\n' >"$BATS_TEST_TMPDIR/bin/npm"
   printf '#!/usr/bin/env bash\necho 1.0.0\n' >"$BATS_TEST_TMPDIR/bin/chrome-devtools-mcp"
@@ -240,4 +243,47 @@ seed_mcp_entry() {
   [[ "$output" == *"'browser'"* ]]
   run "$SETUP" --shell-wrapper
   grep -q 'claude-relaunch.bash' "$HOME/.bashrc"
+}
+
+PLUGIN=local-offload-worktrees@local-offload
+installed_plugin_dir() { mkdir -p "$HOME/.claude/skills/local-offload/reasoning/claude-plugin"; }
+
+@test "the worktree plugin is installed from the installed skill, once" {
+  installed_plugin_dir
+  run "$SETUP"
+  [ "$status" -eq 0 ]
+  grep -qxF "plugin marketplace add $HOME/.claude/skills/local-offload/reasoning/claude-plugin" "$FAKE_CLAUDE_LOG"
+  grep -qxF "plugin install $PLUGIN --scope user" "$FAKE_CLAUDE_LOG"
+  jq --arg p "$PLUGIN" '.enabledPlugins[$p] = true' "$SETTINGS" >"$SETTINGS.new" && mv "$SETTINGS.new" "$SETTINGS"
+  seed_mcp_entry
+  : >"$FAKE_CLAUDE_LOG"
+  run "$SETUP"
+  [ "${lines[-1]}" = CLAUDE_RESTART=not-needed ]
+  run ! grep -q '^plugin' "$FAKE_CLAUDE_LOG"
+}
+
+@test "a plugin the user disabled stays disabled" {
+  installed_plugin_dir
+  jq -n --arg p "$PLUGIN" '{enabledPlugins: {($p): false}}' >"$SETTINGS"
+  run "$SETUP"
+  [ "$status" -eq 0 ]
+  run ! grep -q '^plugin' "$FAKE_CLAUDE_LOG"
+  [ "$(jq --arg p "$PLUGIN" '.enabledPlugins[$p]' "$SETTINGS")" = false ]
+}
+
+@test "a claude that cannot install the plugin only warns; the hooks are registered" {
+  installed_plugin_dir
+  FAKE_PLUGIN_FAILS=marketplace run "$SETUP"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"could not install the plugin"*"unknown command"* ]]
+  [ "$(hook_entries WorktreeRemove worktree-remove.sh | jq length)" -eq 1 ]
+}
+
+@test "--remove uninstalls the plugin" {
+  mkdir -p "$HOME/.claude"
+  jq -n --arg p "$PLUGIN" '{enabledPlugins: {($p): true}}' >"$SETTINGS"
+  run "$SETUP" --remove
+  [ "$status" -eq 0 ]
+  grep -qxF "plugin uninstall $PLUGIN" "$FAKE_CLAUDE_LOG"
+  grep -qxF "plugin marketplace remove local-offload" "$FAKE_CLAUDE_LOG"
 }

@@ -120,6 +120,19 @@ write_hooks_settings() {
   [[ "$output" == *"[ OK ] hooks"* ]]
 }
 
+@test "worktree-plugin: a warning when missing, ok when enabled, info when disabled" {
+  export FAKE_VERSION_OUT=$'PROTOCOL='"$LOCAL_PROTOCOL"
+  run "$PROBE"
+  [[ "$output" == *"[WARN] worktree-plugin"* ]]
+  mkdir -p "$HOME/.claude"
+  echo '{"enabledPlugins":{"local-offload-worktrees@local-offload":true}}' >"$HOME/.claude/settings.json"
+  run "$PROBE"
+  [[ "$output" == *"[ OK ] worktree-plugin"* ]]
+  echo '{"enabledPlugins":{"local-offload-worktrees@local-offload":false}}' >"$HOME/.claude/settings.json"
+  run "$PROBE"
+  [[ "$output" == *"[INFO] worktree-plugin"* ]]
+}
+
 working_git_line() { grep -A1 'working-git' <<<"$output"; }
 
 @test "a paired project whose working-side folder has .git: [WARN] working-git with project-detach-git" {

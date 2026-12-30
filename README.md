@@ -299,7 +299,7 @@ Remove-Item "$desktop\local-offload bridge.lnk", "$desktop\local-offload bridge 
 推理端：
 
 ```bash
-~/.claude/skills/local-offload/reasoning/setup-claude.sh --remove   # 从 ~/.claude/settings.json 删除 local-offload hooks（先备份该文件）
+~/.claude/skills/local-offload/reasoning/setup-claude.sh --remove   # 从 ~/.claude/settings.json 删除 local-offload hooks（先备份该文件），并卸载 worktree 插件
 claude mcp remove -s user chrome-devtools
 # 删除 ~/.ssh/config 中 "# >>> local-offload working-side >>>" 与 "# <<< local-offload working-side <<<" 之间的内容
 rm -rf ~/.config/local-offload ~/.claude/skills/local-offload   # 同时删除推理端的本机笔记，如需保留请先备份

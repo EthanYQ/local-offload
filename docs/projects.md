@@ -49,7 +49,7 @@
   - 登记 `base=<主项目>`：沿用主项目的 `tasks` 和 `services`，每个服务另配端口，`pair.sh` 输出这些端口。
 - 主检出未配对时，worktree 与普通目录一样配对（退出码 10 / 11）。
 - worktree 一律建在仓库同级的 `<父目录>/<仓库名>-<名字>`，不建在仓库之内（包括 `.claude/worktrees/…`），不论由谁创建：
-  - Claude Code：`setup-claude.sh` 注册的 WorktreeCreate hook 让 `EnterWorktree`、`claude --worktree` 建在同级目录；WorktreeRemove hook 删除时同时清理配对。
+  - Claude Code：`setup-claude.sh` 注册的 WorktreeCreate hook 让 `EnterWorktree`、`claude --worktree` 建在同级目录；WorktreeRemove hook 删除时同时清理配对。会话的 worktree 由插件 `local-offload-worktrees`（`reasoning/claude-plugin`）调用同样的脚本创建和删除，并向 Claude Code 报告其中未提交的文件和未发布的提交：`ExitWorktree` 直接删除干净的 worktree，否则列出内容并拒绝。会话恢复（`--resume`）后，Claude Code 不再查询插件，只能保留 worktree，再用 `git worktree remove` 删除。
   - agent 的命令：`guard-bash` hook 拒绝把 worktree 建到或移到仓库之内。
   - 用户在终端中创建的：git 无法拦截。`pair.sh` 拒绝配对位于仓库之内的 worktree（退出码 2），并给出 `git worktree move` 命令；SessionStart 的状态行同样提示。
 - 仓库之内仍有 worktree 时（规则之前建立的，或用户手动建立的），外层项目的同步不包含它：`.claude/` 本来就不同步；其他位置由外层项目每次 `pair.sh --init` 时按 `git worktree list` 写入 `syncIgnores`，并重建外层项目的会话。

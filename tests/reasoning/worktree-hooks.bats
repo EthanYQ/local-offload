@@ -85,3 +85,49 @@ create() { jq -n --arg d "$1" --arg n "$2" '{hook_event_name:"WorktreeCreate",cw
   [ "$status" -ne 0 ]
   [ -e "$path/new.txt" ]
 }
+
+# worktree_status <folder>: what worktree-status.sh prints for it.
+worktree_status() { jq -n --arg p "$1" '{worktree_path:$p}' | "$REASONING_DIR/hooks/worktree-status.sh"; }
+
+@test "status: a fresh worktree holds nothing, ignored files included" {
+  run --separate-stderr create "$REPO" fresh
+  echo '*.log' >"$(git -C "$REPO" rev-parse --absolute-git-dir)/info/exclude"
+  touch "$output/build.log"
+  [ "$(worktree_status "$output")" = '{"changes":[],"unpublished":0}' ]
+}
+
+@test "status lists changed files by state, with spaces and non-ASCII names" {
+  echo a >"$REPO/a"; echo b >"$REPO/b"
+  git -C "$REPO" add a b
+  git -C "$REPO" -c user.name=t -c user.email=t@t commit -q -m files
+  run --separate-stderr create "$REPO" busy
+  local path=$output
+  echo x >>"$path/a"; rm "$path/b"; echo n >"$path/新 文件"; echo s >"$path/s"; git -C "$path" add s
+  [ "$(worktree_status "$path" | jq -c '.changes | sort_by(.state) | map([.state, .path])')" = \
+    '[["added","s"],["deleted","b"],["modified","a"],["untracked","新 文件"]]' ]
+}
+
+@test "status counts commits that are on no other branch; merged or pushed ones do not count" {
+  run --separate-stderr create "$REPO" ahead
+  local path=$output
+  git -C "$path" -c user.name=t -c user.email=t@t commit -q --allow-empty -m one
+  git -C "$path" -c user.name=t -c user.email=t@t commit -q --allow-empty -m two
+  [ "$(worktree_status "$path" | jq .unpublished)" -eq 2 ]
+  git -C "$REPO" update-ref refs/remotes/origin/x worktree-ahead~1
+  [ "$(worktree_status "$path" | jq .unpublished)" -eq 1 ]
+  git -C "$REPO" merge -q --ff-only worktree-ahead
+  [ "$(worktree_status "$path" | jq .unpublished)" -eq 0 ]
+  git -C "$path" checkout -q --detach
+  git -C "$path" -c user.name=t -c user.email=t@t commit -q --allow-empty -m three
+  [ "$(worktree_status "$path" | jq .unpublished)" -eq 1 ]
+}
+
+@test "status fails, with a reason, outside a repository and for a missing folder" {
+  mkdir -p "$BATS_TEST_TMPDIR/plain"
+  run --separate-stderr worktree_status "$BATS_TEST_TMPDIR/plain"
+  [ "$status" -ne 0 ]
+  [ -z "$output" ]
+  [ -n "$stderr" ]
+  run --separate-stderr worktree_status "$BATS_TEST_TMPDIR/none"
+  [ "$status" -ne 0 ]
+}

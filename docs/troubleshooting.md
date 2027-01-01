@@ -8,7 +8,9 @@
 
 | 现象 | 处理 |
 | --- | --- |
-| 推理端 `127.0.0.1:2222` / `9222` 未监听 | 在工作端运行 `working\start-bridge.cmd`（桌面 “local-offload bridge”）。查看 `working/ssh-tunnel.err.log`：推理端端口被占用时，`ExitOnForwardFailure` 会使 ssh 立即退出 |
+| 推理端 `127.0.0.1:2222` / `9222` 未监听 | 在工作端运行 `working\start-bridge.cmd`（桌面 “local-offload bridge”）：它从推理端验证隧道，失败时显示原因。查看 `working/ssh-tunnel.err.log`：推理端端口被占用时，`ExitOnForwardFailure` 会使 ssh 立即退出 |
+| `start-bridge` 显示红色“桥接未连通” | 按色带下的原因处理：连不上推理端（网络、代理、主机）、端口没有转发到本机（见下一行），或本机 sshd 没有应答（`Start-Service sshd`）。提示会自动重连时不需要再次启动 |
+| `start-bridge` 报“另一个 start-bridge.ps1 正在启动桥接” | 看门狗或 `bridge-restart` 正在启动隧道。等它结束后再运行 |
 | `remote port forwarding failed for listen port <N>` | 推理端仍有旧的 sshd 会话监听 `127.0.0.1:<N>`（工作端断开时未关闭 TCP 连接）。`start-bridge` 启动隧道前会请推理端清理，失败时再清理一次并重试一次。仍失败时在推理端运行 `~/.claude/skills/local-offload/reasoning/clear-stale-listeners.sh <N>` 查看占用者（`KEPT=` 行），或等推理端 sshd 的保活时限过后重新运行 `start-bridge`；缩短该时限见 [setup-working-side.md 第 3 节](setup-working-side.md#3-工作端到推理端的免密登录) |
 | `start-bridge` 报 `ext-tunnel.log` “being used by another process”，或 `probe.ps1` 警告 `untracked` | 有本工具启动的隧道、扩展隧道或看门狗没有状态文件。运行 `working\stop-bridge.cmd`，再运行 `start-bridge.cmd`。`stop-bridge` 报告无法结束的进程时，在“以管理员身份运行”的 PowerShell 中运行 `stop-bridge.ps1`；不要手动 `Stop-Process`：桥接账户是管理员时，未提升的会话无法结束经 SSH 启动的进程 |
 | `work-task.sh` 退出码 255 | SSH 失败：隧道断开或公钥未授权。运行 `reasoning/verify-bridge.sh` |

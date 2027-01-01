@@ -85,4 +85,109 @@ Describe 'Get-Extensions' {
         $list[0].error | Should -Not -BeNullOrEmpty
         $list[1].error | Should -BeNullOrEmpty
     }
+    It 'reads syncProjects, once each, and defaults to none' {
+        $list = Get-TestExtensions ([ordered]@{
+                aaa = @{ schema = 1; syncProjects = @('site', 'docs', 'site') }
+                bbb = @{ schema = 1 }
+            })
+        $list[0].error | Should -BeNullOrEmpty
+        $list[0].syncProjects | Should -Be @('site', 'docs')
+        $list[1].syncProjects.Count | Should -Be 0
+    }
+
+    It 'rejects syncProjects that are not names' {
+        $list = Get-TestExtensions ([ordered]@{ tool = @{ schema = 1; syncProjects = @(@{ name = 'site' }) } })
+        $list[0].error | Should -Match 'syncProjects'
+    }
+}
+
+Describe 'Start-ExtensionTunnel' {
+    BeforeAll {
+        $script:StateDir = Join-Path $TestDrive 'state'
+        New-Item -ItemType Directory -Path $script:StateDir -Force | Out-Null
+    }
+    BeforeEach {
+        Mock Get-StateDirectory { $script:StateDir }
+        Mock Get-LocalOffloadDir { $script:StateDir }
+        Mock Find-UntrackedBridgeProcess { @() }
+        Mock Clear-ReasoningListeners { [pscustomobject]@{ Ok = $true; Cleared = @(); Busy = @(); Kept = @() } }
+        Mock Start-Sleep { }
+        # This process stands in for the tunnel; nothing may stop it.
+        Mock Stop-ProcessTrees { if ($ProcessIds -contains $PID) { throw 'stopped the tunnel' } }
+        Mock Get-ProcessStartTime { $null }
+        $script:Started = @()
+        Mock Start-DetachedCommand {
+            $script:Started += $Command
+            [System.IO.File]::AppendAllText($LogPath, "`n===== now ext-tunnel: x =====`n$script:TunnelLog")
+            return $script:TunnelId
+        }
+        $script:TunnelLog = ''
+        $script:TunnelId = $PID
+        $script:ExtensionVerifySec = 1
+        $script:RunningTunnelVerifySec = 1
+        Remove-Item -Path (Join-Path $script:StateDir '*') -Force -ErrorAction SilentlyContinue
+        $script:Config = [pscustomobject]@{ reasoningHost = 'reasoning' }
+        Mock Get-ExtensionForwardSpecs { @('127.0.0.1:4000:127.0.0.1:4000', '127.0.0.1:4100:127.0.0.1:4100') }
+        $script:Answer = { "OPEN=4000`nOPEN=4100`n__LOCAL_OFFLOAD_END__" }
+        Mock Invoke-SshCapture { [pscustomobject]@{ Ok = $true; ExitCode = 0; TimedOut = $false; Error = ''; Output = (& $script:Answer) } }
+        function script:Get-ExtState { Read-StateJson -Name 'ext-tunnel.json' }
+        # An ID no process has.
+        $script:DeadId = 2147480000
+    }
+
+    It 'returns 0 once every port accepts a connection, and bounds the connection attempt' {
+        Start-ExtensionTunnel -Config $script:Config | Should -Be 0
+        $script:Started | Should -Match "'ConnectTimeout=15'"
+        (Get-ExtState).pid | Should -Be $PID
+    }
+
+    It 'returns 1 for a port that does not work, names it, and keeps the process and its state file' {
+        $script:Answer = { "OPEN=4000`n__LOCAL_OFFLOAD_END__" }
+        $failure = $null
+        Start-ExtensionTunnel -Config $script:Config -Failure ([ref]$failure) | Should -Be 1
+        $failure.Ports | Should -Be @(4100)
+        (Get-ExtState).pid | Should -Be $PID
+    }
+
+    It 'also checks a tunnel that already runs, and leaves it running' {
+        Start-ExtensionTunnel -Config $script:Config | Should -Be 0
+        $script:Answer = { "OPEN=4100`n__LOCAL_OFFLOAD_END__" }
+        $failure = $null
+        Start-ExtensionTunnel -Config $script:Config -Failure ([ref]$failure) | Should -Be 1
+        $failure.Ports | Should -Be @(4000)
+        $script:Started.Count | Should -Be 1
+        (Get-ExtState).pid | Should -Be $PID
+    }
+
+    It 'keeps the state file of one that lost its connection, for the watchdog' {
+        # A refused port of an earlier start, still in the same log, is not this one's cause.
+        [System.IO.File]::WriteAllText((Join-Path $script:StateDir 'ext-tunnel.log'), "Error: remote port forwarding failed for listen port 4000`n")
+        $script:TunnelId = $script:DeadId
+        $script:TunnelLog = "ssh: connect to host reasoning port 22: Connection timed out`n"
+        Start-ExtensionTunnel -Config $script:Config | Should -Be 1
+        (Get-ExtState).pid | Should -Be $script:DeadId
+    }
+
+    It 'drops the state file when the reasoning side refused a port' {
+        $script:TunnelId = $script:DeadId
+        $script:TunnelLog = "Error: remote port forwarding failed for listen port 4100`n"
+        $failure = $null
+        Start-ExtensionTunnel -Config $script:Config -Failure ([ref]$failure) | Should -Be 1
+        $failure.Reason | Should -Match '4100 已被占用'
+        Get-ExtState | Should -BeNullOrEmpty
+    }
+
+    It 'blames only the extension whose port does not work' {
+        Mock Get-Extensions {
+            , @(
+                [pscustomobject]@{ name = 'good'; enabled = $true; error = ''; syncProjects = @(); forwards = @([pscustomobject]@{ reasoningPort = 4000 }) },
+                [pscustomobject]@{ name = 'bad'; enabled = $true; error = ''; syncProjects = @(); forwards = @([pscustomobject]@{ reasoningPort = 4100 }) })
+        }
+        $script:Answer = { "OPEN=4000`n__LOCAL_OFFLOAD_END__" }
+        $step = Invoke-ExtensionStartup -Config $script:Config
+        $step.Warnings.Count | Should -Be 0
+        $step.Extensions[0].status | Should -Be '端口 4000 已转发'
+        $step.Extensions[1].status | Should -Be '有问题'
+        $step.Extensions[1].problems | Should -Match '4100'
+    }
 }

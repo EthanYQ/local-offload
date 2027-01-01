@@ -10,7 +10,8 @@
 #                                 paired -> start its Mutagen session (resume it, or create
 #                                 it when missing) and exit 0 once it watches; not paired ->
 #                                 exactly as --status (exit 10 or 11). The bridge itself
-#                                 only resumes the sync of projects with syncOnStart.
+#                                 only resumes the sync of projects an extension needs
+#                                 (syncProjects in its extension.json).
 #   pair.sh --status              exit 0 paired; 10 the user's own checkout of the same name
 #                                 holds files under the working side's dev folder (pair.sh
 #                                 --copy, the default); 11 there is none, or it is empty
@@ -55,7 +56,7 @@ load_env
 require_env WORK_ALIAS WORK_PWSH WORK_RUN_TASK
 WORK="${LOCAL_OFFLOAD_WORK_TASK:-$HERE/work-task.sh}"  # tests point this at a fake
 
-usage() { sed -n '2,52s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"; }
+usage() { sed -n '2,53s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"; }
 # --copy stops above this size (node_modules and dist together) unless --large-ok.
 COPY_LIMIT_BYTES=$((1024 * 1024 * 1024))
 MODE="" WITH="" NAME="" COPY=0 COPY_FROM="" LARGE_OK=0 DELETE_MIRROR=0
@@ -241,7 +242,8 @@ report_conflicts() {
 }
 
 # Project init of a paired project: resume its session (stop-bridge pauses every session),
-# or create it when there is none. Starting the bridge only resumes projects with syncOnStart.
+# or create it when there is none. Starting the bridge only resumes the projects an extension
+# needs (syncProjects in its extension.json).
 init_sync() {
   local out code
   NAME="$1"

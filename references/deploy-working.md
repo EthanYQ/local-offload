@@ -104,7 +104,7 @@ pwsh -NoProfile -File "$SKILL/working/run-task.ps1" -Task chrome-start
 pwsh -NoProfile -File "$SKILL/working/run-task.ps1" -Task chrome-gpu
 ```
 
-`start-bridge` starts the tunnel and the Mutagen daemon, no project sync; safe to re-run. `chrome-gpu` must print `GPU : hardware` (exit 0); exit 2: the user must be at an unlocked desktop. Tunnel errors: `$SKILL/working/ssh-tunnel.err.log`. `remote port forwarding failed`, or a port reported busy: `ssh <reasoningHost> ~/.claude/skills/local-offload/reasoning/clear-stale-listeners.sh <port>` shows what holds it (`KEPT=`).
+`start-bridge` starts the tunnel and the Mutagen daemon, no project sync, and verifies the tunnel from the reasoning side; safe to re-run. Exit 0: up; 3: up, with warnings or extension problems to fix; 1: not up, the cause is printed under the red bar. `chrome-gpu` must print `GPU : hardware` (exit 0); exit 2: the user must be at an unlocked desktop. Tunnel errors: `$SKILL/working/ssh-tunnel.err.log`. `remote port forwarding failed`, or a port reported busy: `ssh <reasoningHost> ~/.claude/skills/local-offload/reasoning/clear-stale-listeners.sh <port>` shows what holds it (`KEPT=`).
 
 ## 6. Reasoning-side config
 

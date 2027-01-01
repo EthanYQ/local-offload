@@ -61,7 +61,7 @@ pwsh -NoProfile -File .\working\init-config.ps1          # 显示当前值；缺
 | `workingDevRoot` | 是 | 工作端开发目录（用户自己的检出）：`pair.sh --copy` 从同名目录复制依赖 |
 | `mirrorRoot` | 否 | 镜像根目录：local-offload 在工作端创建或配对的目录都放在这里（`<mirrorRoot>\<name>`），默认 `<workingDevRoot>\local-offload-mirror` |
 | `reasoningDevRoot` | 是 | 推理端开发目录（Linux 绝对路径） |
-| `projects` | 否 | 已配对的项目：`{ "name", "workingPath", "reasoningPath" }`，可选 `devServerPort`、`tasks`、`services`（覆盖顶层同名项）和 `syncOnStart`（启动桥接时恢复同步，见 [projects.md](projects.md#同步会话)）。由 `pair.sh` 维护，新项目自动分配一个未被占用的 `devServerPort`；旧版顶层的 `reasoningProjectPath` / `workingProjectPath` 读作单个项目 |
+| `projects` | 否 | 已配对的项目：`{ "name", "workingPath", "reasoningPath" }`，可选 `devServerPort`、`tasks`、`services`（覆盖顶层同名项）。由 `pair.sh` 维护，新项目自动分配一个未被占用的 `devServerPort`；旧版顶层的 `reasoningProjectPath` / `workingProjectPath` 读作单个项目 |
 | `sshReversePort` | 否 | 推理端 `127.0.0.1` 上转发到工作端 22 端口的端口，默认 `2222` |
 | `rescueReversePort` | 否 | 重启桥接时救援隧道在推理端使用的端口（只转发 SSH），默认 `sshReversePort` + 100（被扩展占用时顺延到下一个空闲端口）。显式设置后，扩展不能再使用这个端口 |
 | `cdpPort` | 否 | Chrome CDP 端口（两端相同），默认 `9222` |
@@ -110,15 +110,37 @@ pwsh -NoProfile -File .\working\start-bridge.ps1
 `start-bridge.ps1` 依次：
 
 0. 检查工作端网络代理：直连、已配置且可连通、已配置但无法连通，或配置无效（只检查代理端口能否建立 TCP 连接，3 秒，不显示地址）。无法连通时给出警告：经代理的连接会失败，不会改为直连；
-1. 在桌面会话启动 Mutagen 守护进程。桥接是全局环境，与项目无关：不创建任何项目的会话，只恢复设置了 `syncOnStart` 的项目的已暂停会话（在隧道启动之后；每个会话最多等 30 秒，失败只给出警告）。其他项目的会话由推理端的项目初始化（在项目目录运行 `reasoning/pair.sh --init`）创建或恢复（`two-way-resolved`，排除 `node_modules`、`.git`、`dist`、`.claude`），由这里启动的守护进程建立连接；
+1. 在桌面会话启动 Mutagen 守护进程。桥接是全局环境，与项目无关：不创建任何项目的会话。项目的会话由推理端的项目初始化（在项目目录运行 `reasoning/pair.sh --init`）创建或恢复（`two-way-resolved`，排除 `node_modules`、`.git`、`dist`、`.claude`），由这里启动的守护进程建立连接；扩展需要的项目在第 5 步恢复；
 2. 启动保活的 SSH 反向隧道：推理端 `127.0.0.1:<sshReversePort>` → 工作端 22，推理端 `127.0.0.1:<cdpPort>` → 工作端 `<cdpPort>`。启动前先请推理端清理这些端口上残留的 sshd 会话（见第 3 节）；推理端仍报告端口被占用（`remote port forwarding failed`）时，再清理一次并重试一次，仍失败则指出端口；
-3. 从推理端确认端口已监听，并经 `reasoning/proxy.sh check` 读取推理端代理的状态（推理端技能版本没有 `check` 时显示“未知”）；推理端代理无法连通或无效时给出警告；
+3. 经 SSH 在推理端验证隧道：连接 `127.0.0.1:<sshReversePort>` 须得到工作端 sshd 的应答，`127.0.0.1:<cdpPort>` 须能建立连接（Chrome 不必运行）。新隧道最多等待约 45 秒。已在运行或被接管的隧道同样验证；推理端可达、本机 sshd 正常而隧道不通时，停止旧隧道并重建一次。验证未通过即为启动失败（见下文）。通过后经 `reasoning/proxy.sh check` 读取推理端代理的状态；代理无法连通、无效或没有应答时给出警告（推理端技能版本没有 `check` 时只显示“未知”）；
 4. 启动看门狗（`tunnelReconnect` 为 `false` 且 `tunnelIdleHours` 为 `0` 时不启动）；
-5. 有扩展时另起扩展隧道。扩展隧道失败只给出警告，不影响主隧道和看门狗；有警告时 `start-bridge.ps1` 以退出码 3 结束，`start-bridge.cmd` 的窗口保持打开；
+5. 有扩展时另起扩展隧道，从推理端确认每个转发端口可连接，并恢复扩展的 `syncProjects` 列出的项目的已暂停会话（每个最多等 30 秒，见 [extending.md](extending.md#保持项目同步)）。扩展的问题不影响主隧道和看门狗；
 6. 指定 `-WithChrome` 时，通过计划任务立即启动调试 Chrome。一般不需要：推理端在第一次浏览器调用前按需启动它；
-7. 结尾显示一条色带和摘要：没有警告时为绿色 `OK  桥接已就绪`，有警告时为黄色，启动失败时为红色。摘要每项一行：推理端主机、隧道端口、扩展隧道、看门狗、Mutagen、设置了 `syncOnStart` 的项目的同步、两端代理（及 `-WithChrome` 时调试 Chrome），其后是警告。过程中只显示实际执行的动作和问题；已在运行的部分只出现在摘要中。推理端首次配置的交接命令（`handoff.ps1`）只在首次生成配置时显示。
+7. 结尾显示一条色带和摘要。摘要每项一行：推理端主机、隧道端口、看门狗、Mutagen、扩展（名称和状态）、两端代理（及 `-WithChrome` 时调试 Chrome），其后是警告和以“扩展 <名称>：”开头的扩展问题。过程中只显示实际执行的动作和问题；已在运行的部分只出现在摘要中。推理端首次配置的交接命令（`handoff.ps1`）只在首次生成配置时显示。
 
-其他参数：`-SkipMutagen`（不启动 Mutagen 守护进程，也不恢复同步）、`-SkipTunnel`、`-ConfigPath`。重复运行不会产生重复进程：隧道、扩展隧道和看门狗以 `working/.state/` 中的状态文件记录。状态文件丢失时，`start-bridge.ps1` 按命令行找到本工具启动的进程：转发端口与当前配置一致的隧道被接管（重新写入状态文件），其他的先停止。`stop-bridge.ps1` 同样停止没有状态文件的这些进程。
+| 色带 | 含义 | 退出码 |
+| --- | --- | --- |
+| 绿色 `OK  桥接已就绪` | 隧道已验证，没有警告 | 0 |
+| 黄色 `桥接已就绪，扩展有问题` | 隧道已验证，只有扩展有问题 | 3 |
+| 黄色 `就绪，有警告` | 隧道已验证，有其他警告 | 3 |
+| 黄色 `隧道未启动（-SkipTunnel）` | 没有可验证的隧道 | 0 |
+| 红色 `失败` | 隧道未通过验证，或配置有错误 | 1 |
+
+退出码不是 0 时，`start-bridge.cmd` 的窗口保持打开。
+
+隧道未通过验证时，红色色带下说明原因：
+
+| 原因 | 处理 |
+| --- | --- |
+| 连不上推理端 | 检查本机网络、代理和推理端主机 |
+| 能连上推理端，但端口没有转发到本机 | 端口未监听或被其他会话占用，见 [troubleshooting.md](troubleshooting.md#隧道与-ssh) |
+| 端口已转发，但本机 sshd 没有应答 | 启动 OpenSSH Server 服务 |
+
+`tunnelReconnect` 开启时，启动失败后看门狗仍在后台重试，网络恢复后自动重连，不需要再次启动；红色结果下会说明这一点。配置错误（缺少配置、代理文件无效、找不到 `connect.exe`）不重试。
+
+同一时间只有一个 `start-bridge.ps1` 在运行（锁文件 `working/.state/start-bridge.lock`，进程退出即释放）：用户双击、看门狗重连和 `bridge-restart` 依次进行，等待超过 120 秒（`-LockWaitSec`）时报错退出。
+
+其他参数：`-SkipMutagen`（不启动 Mutagen 守护进程，也不恢复同步；看门狗重连时仍恢复扩展需要的同步）、`-SkipTunnel`、`-ConfigPath`。重复运行不会产生重复进程：隧道、扩展隧道和看门狗以 `working/.state/` 中的状态文件记录。状态文件丢失时，`start-bridge.ps1` 按命令行找到本工具启动的进程：转发端口与当前配置一致的隧道被接管（重新写入状态文件），其他的先停止。`stop-bridge.ps1` 同样停止没有状态文件的这些进程。
 
 看门狗 `bridge-watchdog.ps1` 在后台运行（无窗口），负责断线重连和空闲关闭。
 
@@ -133,7 +155,7 @@ pwsh -NoProfile -File .\working\start-bridge.ps1
 三者连续 `tunnelIdleHours` 小时都为 0 时，看门狗运行 `stop-bridge.ps1`（关闭隧道和扩展隧道，暂停同步，不停止调试 Chrome），把原因写入 `working/.state/watchdog.log` 后退出。重新打开桥接：双击 “local-offload bridge”。工作端睡眠和隧道断开的时间不计入空闲。`stop-bridge.ps1` 同时停止看门狗。推理端的 SSH 连接复用（`ControlPersist`）、保持连接的 CDP 客户端和保持连接的扩展客户端都算作活动。扩展客户端只在连接打开期间算作活动：每次调用才建立连接的扩展，在两次检查之间的使用不会被统计。
 
 ```powershell
-pwsh -NoProfile -File .\working\stop-bridge.ps1                    # 停止隧道，暂停所有项目的 Mutagen 会话（下次项目初始化时恢复；syncOnStart 的项目在下次启动桥接时恢复）
+pwsh -NoProfile -File .\working\stop-bridge.ps1                    # 停止隧道，暂停所有项目的 Mutagen 会话（下次项目初始化时恢复；扩展的 syncProjects 中的项目在下次启动桥接时恢复）
 pwsh -NoProfile -File .\working\stop-bridge.ps1 -StopChrome        # 同时停止调试 Chrome（不影响日常使用的 Chrome）
 pwsh -NoProfile -File .\working\stop-bridge.ps1 -TerminateMutagen  # 删除 Mutagen 会话而不是暂停
 ```
@@ -194,5 +216,6 @@ pwsh -NoProfile -File .\working\handoff.ps1 -Format args        # reasoning/setu
 | `working/logs/<项目>/<服务>.log` | `svc-start` 启动的服务（推理端用 `work-task.sh svc-logs -Service <服务>` 查看）。v1.5.0 之前为 `working/vite.log` |
 | `working/ext-<name>.log` | 扩展 `start` 命令的输出 |
 | `working/.state/*.json`、`working/.state/services/<项目>/<服务>.json` | 隧道、服务等进程的 PID 与启动时间 |
+| `working/.state/start-bridge.lock` | 启动锁：占用表示有一个 `start-bridge.ps1` 正在运行 |
 | `working/.state/watchdog.log` | 看门狗的启动、断线与重连、活动变化和停止桥接的原因 |
 | `working/.state/setup-host-elevated.log` | `setup-host.ps1 -Elevate` 提权进程的输出 |

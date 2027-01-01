@@ -97,7 +97,7 @@ function Stop-ProjectSync {
         Write-Host "终止 Mutagen 会话：$session（项目 $($Project.name)）"
         & $mutagen sync terminate $session 2>&1 | Out-Host
     } else {
-        Write-Host "暂停 Mutagen 会话：$session（项目 $($Project.name)；$(if ($Project.syncOnStart) { '下次启动桥接时恢复' } else { '推理端在该项目里运行 pair.sh --init 时恢复' })）"
+        Write-Host "暂停 Mutagen 会话：$session（项目 $($Project.name)；推理端在该项目里运行 pair.sh --init 时恢复，扩展的 syncProjects 中的项目在下次启动桥接时恢复）"
         & $mutagen sync pause $session 2>&1 | Out-Host
     }
     if ($LASTEXITCODE -ne 0) {

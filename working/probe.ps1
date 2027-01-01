@@ -177,7 +177,7 @@ if ($config -and $config.reasoningHost -and $ssh) {
 }
 
 $state = Read-StateJson -Name 'ssh-tunnel.json'
-if ($state -and $state.pid -and (Get-Process -Id ([int]$state.pid) -ErrorAction SilentlyContinue)) {
+if (Get-TrackedProcess -State $state) {
     Add-Result 'tunnel' 'ok' "PID $($state.pid) -> $($state.reasoningHost)"
 } else {
     Add-Result 'tunnel' 'fail' 'reverse tunnel not running' "double-click $(Join-Path $here 'start-bridge.cmd')  (an agent runs: pwsh -NoProfile -File `"$(Join-Path $here 'start-bridge.ps1')`")"
@@ -206,6 +206,19 @@ $stopBridge = "double-click $(Join-Path $here 'stop-bridge.cmd'), then the start
 if ($untracked.Count) { Add-Result 'untracked' 'warn' "running without a state file: $($untracked -join '; ')" $stopBridge }
 else { Add-Result 'untracked' 'ok' 'no bridge process runs untracked' }
 
+# The projects an extension keeps in sync (syncProjects) -> the extension's name.
+$syncNeededBy = @{}
+if ($config) {
+    foreach ($ext in (Get-Extensions -Config $config)) {
+        if (-not $ext.enabled -or $ext.error) { continue }
+        foreach ($name in $ext.syncProjects) { $syncNeededBy[$name] = $ext.name }
+    }
+    if (Get-LegacySyncWarning -Config $config) {
+        $legacy = @($config.projects | Where-Object { $null -ne $_.legacySyncOnStart } | ForEach-Object { $_.name })
+        Add-Result 'sync-on-start' 'warn' "syncOnStart is no longer used and resumes nothing: $($legacy -join ', ')" "list the project in syncProjects of the extension that needs it (docs/extending.md), then delete syncOnStart from $($config.configPath)"
+    }
+}
+
 if ($mutagen -and $config -and $config.projects.Count) {
     foreach ($project in $config.projects) {
         $id = "sync:$($project.name)"
@@ -213,14 +226,14 @@ if ($mutagen -and $config -and $config.projects.Count) {
         $listing = (& $mutagen sync list $session 2>&1 | Out-String)
         if ($LASTEXITCODE -ne 0) {
             # Normal until the project's first init: the bridge creates no project session.
-            Add-Result $id $(if ($project.syncOnStart) { 'warn' } else { 'info' }) "no Mutagen session $session yet" "reasoning side, in the project folder: pair.sh --init"
+            Add-Result $id $(if ($syncNeededBy[$project.name]) { 'warn' } else { 'info' }) "no Mutagen session $session yet$(if ($syncNeededBy[$project.name]) { ", though extension $($syncNeededBy[$project.name]) needs it" })" "reasoning side, in the project folder: pair.sh --init"
             continue
         }
         $status = ([regex]::Match($listing, '(?m)^\s*Status:\s*(.+)$')).Groups[1].Value.Trim()
         $conflicts = $listing -match '(?m)^\s*Conflicts:'
         if ($status -match 'Watching' -and -not $conflicts) { Add-Result $id 'ok' "$session $status" }
         elseif ($conflicts) { Add-Result $id 'fail' "$session has conflicts" "mutagen sync list $session  (resolve, then mutagen sync flush $session)" }
-        elseif ($status -match 'Paused' -and $project.syncOnStart) { Add-Result $id 'warn' "$session paused, though syncOnStart is on" "run-task.ps1 -Task sync-resume -Project $($project.name)" }
+        elseif ($status -match 'Paused' -and $syncNeededBy[$project.name]) { Add-Result $id 'warn' "$session paused, though extension $($syncNeededBy[$project.name]) needs it" "run-task.ps1 -Task sync-resume -Project $($project.name)" }
         elseif ($status -match 'Paused') { Add-Result $id 'info' "$session paused (resumed by the project init)" "reasoning side, in the project folder: pair.sh --init" }
         else { Add-Result $id 'fail' "$session status: $status" "run-task.ps1 -Task sync-resume -Project $($project.name)" }
     }
@@ -233,12 +246,15 @@ if ($config) {
     $invalid = @($extensions | Where-Object { $_.error })
     $forwarding = @(Get-ExtensionForwardSpecs -Config $config)
     $extTunnel = Get-ExtensionTunnel
+    $unpaired = @($syncNeededBy.Keys | Where-Object { -not (Select-ConfigProject -Config $config -Name $_) } | Sort-Object)
     if (-not $extensions.Count) {
         Add-Result 'extensions' 'info' "none (add tools under $($config.extensionsPath); see docs/extending.md)"
     } elseif ($invalid.Count) {
         Add-Result 'extensions' 'fail' (($invalid | ForEach-Object { "$($_.name): $($_.error)" }) -join '; ') "fix the extension.json under $($config.extensionsPath), then run-task.ps1 -Task ext-reload"
     } elseif ($forwarding.Count -and -not $extTunnel.Process) {
         Add-Result 'extensions' 'warn' "extension tunnel not running ($($forwarding -join ' '))" 'run-task.ps1 -Task ext-reload'
+    } elseif ($unpaired.Count) {
+        Add-Result 'extensions' 'warn' "syncProjects names projects that are not paired: $(($unpaired | ForEach-Object { "$_ (extension $($syncNeededBy[$_]))" }) -join ', ')" 'fix the name in extension.json, or pair the project: reasoning side, in the project folder: pair.sh --init'
     } else {
         Add-Result 'extensions' 'ok' (($extensions | ForEach-Object { "$($_.name)$(if (-not $_.enabled) { ' (disabled)' })" }) -join ', ')
     }

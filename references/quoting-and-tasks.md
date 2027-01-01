@@ -33,7 +33,7 @@
 | `project-remove -Project <n>` | ends its sync, removes the pair; both folders stay |
 | `project-detach-git` | moves the working-side `.git` to a backup, prints `MOVED_TO=` |
 | `host-repair` | re-registers the Chrome scheduled task and the desktop shortcuts. 0 / 1 |
-| `ext-list`, `ext-reload`, `ext-start -Extension <n>`, `ext-stop -Extension <n>` | `ext-start`: 0 up / 2 the user must start the tool / 1 failed |
+| `ext-list`, `ext-reload`, `ext-start -Extension <n>`, `ext-stop -Extension <n>` | `ext-start`: 0 up / 2 the user must start the tool / 1 failed. `ext-reload`: 0 / 1 a port does not work. Both resume the sync of the extension's `syncProjects`; a failure there is only a warning |
 | `self-update` | the working side's checkout only; to update, follow [updating.md](updating.md) |
 | `bridge-restart-status [-Lines <n>]` | the last bridge restart; see [recovery.md](recovery.md) |
 

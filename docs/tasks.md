@@ -70,8 +70,8 @@ ssh working-side "<WORK_PWSH>" -NoProfile -NonInteractive -File "<WORK_RUN_TASK>
 | `project-add` | `-Project <name> -WorkingPathB64 -ReasoningPathB64`：把这对目录加入 `config.local.json` 的 `projects`，并分配一个其他项目和服务都未使用、也没有程序监听的 `devServerPort`（从顶层端口往上找；输出 `DEV_SERVER_PORT=`），其他服务的端口同样另配（输出 `PORTS=<服务>:<端口>,…`）。`-Base <项目>`：该项目是基础项目的工作空间（git worktree），沿用其 `tasks` 和 `services`。 | 0 已添加或已存在 / 1 与其他项目冲突，或基础项目不存在 |
 | `project-remove` | `-Project <name>`：停止其服务，结束其 Mutagen 会话并从配置中删除；两端目录保留。`-DeleteMirror`：工作端目录在镜像根目录之内时一并删除（`MIRROR_DELETED=`；目录中的链接只删除链接本身），否则保留（`MIRROR_KEPT=`）。 | 0 / 1 |
 | `ext-list` | `EXTENSIONS_PATH=`、`EXT_TUNNEL=running pid …: <转发>` 或 `stopped`，以及每个扩展一行 `EXT=<name>⇥<状态>⇥forwards: …⇥start\|no start⇥<说明>`（状态：`enabled, up` / `enabled, down` / `disabled` / `invalid: <原因>`）。见 [extending.md](extending.md)。 | 0 |
-| `ext-reload` | 按所有已启用且有效的扩展的转发配置重启扩展隧道（第二条 SSH 隧道，经 WMI 启动，调用结束后继续运行）；主隧道不受影响。 | 0 / 1 失败（输出 `working/ext-tunnel.log`） |
-| `ext-start` | `-Extension <name>`：确保扩展隧道在运行；工具的健康检查端口未监听时，在后台（无窗口）运行其 `start` 命令并等待 `waitSec`。 | 0 已运行 / 2 未运行且没有 `start`（由用户启动）/ 1 失败 |
+| `ext-reload` | 按所有已启用且有效的扩展的转发配置重启扩展隧道（第二条 SSH 隧道，经 WMI 启动，调用结束后继续运行）；主隧道不受影响。从推理端确认每个端口可连接，并恢复各扩展的 `syncProjects` 的同步（失败只给出警告）。 | 0 / 1 失败：扩展隧道未能启动（输出 `working/ext-tunnel.log`），或有端口无法连接（扩展隧道继续运行） |
+| `ext-start` | `-Extension <name>`：确保扩展隧道在运行且端口可连接，并恢复该扩展的 `syncProjects` 的同步（失败只给出警告）；工具的健康检查端口未监听时，在后台（无窗口）运行其 `start` 命令并等待 `waitSec`。 | 0 已运行，或扩展只需要同步 / 2 未运行且没有 `start`（由用户启动）/ 1 失败 |
 | `ext-stop` | `-Extension <name>`：运行其 `stop` 命令，没有时停止 `ext-start` 启动的进程。 | 0 / stop 命令的退出码 |
 
 ## 配置任务

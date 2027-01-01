@@ -416,7 +416,7 @@ function Invoke-InProcessCommand {
 
 # Push the reasoning side's latest edits to the working side before a check runs (Mutagen on the reasoning side only
 # rescans every 10 s). Never fatal: a paused or missing session only prints a warning. The
-# bridge resumes only sessions of projects with syncOnStart; the project init on the reasoning
+# bridge resumes only sessions of projects an extension needs; the project init on the reasoning
 # side (pair.sh --init) does the rest.
 function Invoke-SyncFlush {
     param($Config, [int]$TimeoutSec = 20, [switch]$Verbose)
@@ -1246,15 +1246,39 @@ function Show-Extensions {
     return 0
 }
 
+# Resumes the paused sync of the projects these extensions need. Problems are warnings only.
+function Resume-ProjectsOfExtensions {
+    param($Config, [object[]]$Extensions)
+    $needing = @($Extensions | Where-Object { $_.enabled -and -not $_.error -and $_.syncProjects.Count })
+    if (-not $needing.Count) { return }
+    $mutagen = Get-MutagenExecutable
+    foreach ($ext in $needing) {
+        foreach ($problem in (Resume-ExtensionSync -Config $Config -Extension $ext -Mutagen $mutagen).Problems) {
+            Write-Host "警告：扩展 $($ext.name)：$problem"
+        }
+    }
+}
+
+function Invoke-ExtReload {
+    $config = Get-RequiredConfig
+    $code = Start-ExtensionTunnel -Config $config -Force
+    Resume-ProjectsOfExtensions -Config $config -Extensions (Get-Extensions -Config $config)
+    return $code
+}
+
 function Invoke-ExtStart {
     $config = Get-RequiredConfig
     $ext = Get-NamedExtension $config
     if (-not $ext) { return 1 }
-    if ((Start-ExtensionTunnel -Config $config) -ne 0) { return 1 }
+    $tunnelCode = Start-ExtensionTunnel -Config $config
+    Resume-ProjectsOfExtensions -Config $config -Extensions @($ext)
+    if ($tunnelCode -ne 0) { return 1 }
     if ($ext.healthPort -and (Test-TcpPort -Port $ext.healthPort)) {
         Write-Host "$($ext.name) 已在运行（工作端端口 $($ext.healthPort) 在监听）。"
         return 0
     }
+    # Nothing to start: it only keeps projects in sync.
+    if (-not $ext.start -and -not $ext.healthPort -and $ext.syncProjects.Count) { return 0 }
     if (-not $ext.start) {
         Write-Host "扩展 $($ext.name) 没有 start 命令：请用户在工作端启动这个工具。$($ext.description)"
         return 2
@@ -1395,7 +1419,7 @@ try {
         'project-relocate' { exit (Invoke-ProjectRelocate) }
         'project-detach-git' { exit (Invoke-ProjectDetachGit) }
         'ext-list' { exit (Show-Extensions) }
-        'ext-reload' { exit (Start-ExtensionTunnel -Config $config -Force) }
+        'ext-reload' { exit (Invoke-ExtReload) }
         'ext-start' { exit (Invoke-ExtStart) }
         'ext-stop' { exit (Invoke-ExtStop) }
         'bridge-restart' { exit (Invoke-BridgeRestart) }

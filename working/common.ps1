@@ -170,8 +170,9 @@ function Read-LocalOffloadConfig {
         $item.base = [string](Get-ConfigProperty $entry 'base' '')
         $item.ports = Get-ConfigProperty $entry 'ports' $null
         $item.syncIgnores = @(Get-ConfigProperty $entry 'syncIgnores' @() | ForEach-Object { [string]$_ } | Where-Object { $_ })
-        # Whether start-bridge.ps1 resumes this project's paused sync. Not inherited from base.
-        $item.syncOnStart = [bool](Get-ConfigProperty $entry 'syncOnStart' $false)
+        # Dropped in v1.15.0 (an extension's syncProjects replaces it): kept only to warn about
+        # it (Get-LegacySyncWarning) and to write it back unchanged.
+        $item.legacySyncOnStart = Get-ConfigProperty $entry 'syncOnStart' $null
         $projects.Add($item)
     }
     if ($projects.Count -eq 0 -and $legacyWorking -and $legacyReasoning) {
@@ -230,17 +231,26 @@ function Read-LocalOffloadConfig {
 function New-ProjectEntry {
     param([string]$Name, [string]$WorkingPath, [string]$ReasoningPath, [int]$DevServerPort = 0, $Tasks = $null, $Services = $null)
     return [pscustomobject]@{
-        name          = $Name
-        workingPath   = $WorkingPath.TrimEnd('\')
-        reasoningPath = $(if ($ReasoningPath -eq '/') { '/' } else { $ReasoningPath.TrimEnd('/') })
-        devServerPort = $DevServerPort
-        tasks         = $Tasks
-        services      = $Services
-        base          = ''
-        ports         = $null
-        syncIgnores   = @()
-        syncOnStart   = $false
+        name              = $Name
+        workingPath       = $WorkingPath.TrimEnd('\')
+        reasoningPath     = $(if ($ReasoningPath -eq '/') { '/' } else { $ReasoningPath.TrimEnd('/') })
+        devServerPort     = $DevServerPort
+        tasks             = $Tasks
+        services          = $Services
+        base              = ''
+        ports             = $null
+        syncIgnores       = @()
+        legacySyncOnStart = $null
     }
+}
+
+# What to tell the user while projects still carry the dropped field syncOnStart; '' when
+# none does.
+function Get-LegacySyncWarning {
+    param([Parameter(Mandatory)]$Config)
+    $names = @($Config.projects | Where-Object { $null -ne $_.legacySyncOnStart } | ForEach-Object { $_.name })
+    if (-not $names.Count) { return '' }
+    return "项目 $($names -join '、') 的 syncOnStart 已不再使用，不会恢复同步：在需要这些项目的扩展的 extension.json 中改用 `"syncProjects`"（见 docs/extending.md），再从 $($Config.configPath) 中删除该字段。"
 }
 
 function Merge-TaskTables {
@@ -314,7 +324,7 @@ function Save-ConfigProjects {
             if ($project.PSObject.Properties['base'] -and $project.base) { $entry.base = $project.base }
             if ($project.PSObject.Properties['ports'] -and $project.ports -and @($project.ports.PSObject.Properties).Count) { $entry.ports = $project.ports }
             if ($project.PSObject.Properties['syncIgnores'] -and @($project.syncIgnores).Count) { $entry.syncIgnores = @($project.syncIgnores) }
-            if ($project.PSObject.Properties['syncOnStart'] -and $project.syncOnStart) { $entry.syncOnStart = $true }
+            if ($project.PSObject.Properties['legacySyncOnStart'] -and $null -ne $project.legacySyncOnStart) { $entry.syncOnStart = $project.legacySyncOnStart }
             [pscustomobject]$entry
         })
     foreach ($legacy in 'reasoningProjectPath', 'workingProjectPath', 'remoteProjectPath', 'localProjectPath') {
@@ -614,6 +624,8 @@ function Invoke-SshCapture {
         [Parameter(Mandatory)][string]$Command,
         [string]$Sentinel,
         [int]$TimeoutSec = 20,
+        # Give up as soon as this process is gone (the tunnel the command asks about).
+        [int]$WhileProcessId = 0,
         # Tests only: a stand-in for ssh.exe.
         [string]$SshPath
     )
@@ -648,6 +660,7 @@ function Invoke-SshCapture {
             }
             if ($exited) { break }
             if ((Get-Date) -ge $deadline) { $timedOut = $true; break }
+            if ($WhileProcessId -and -not (Get-Process -Id $WhileProcessId -ErrorAction SilentlyContinue)) { break }
             Start-Sleep -Milliseconds 100
         }
         if (-not $process.WaitForExit(1500)) {
@@ -1172,41 +1185,60 @@ function Invoke-MutagenBounded {
     return [pscustomobject]@{ ExitCode = $process.ExitCode; Output = ($stdout.Result + $stderr.Result).Trim() }
 }
 
-# Resumes the paused sessions of the projects with syncOnStart. Creates none: a first sync, with
-# its check for conflicts, belongs to the project init (pair.sh --init). Returns Active (the
-# names of the projects whose session runs) and Warnings.
-function Resume-StartupSync {
-    param([Parameter(Mandatory)]$Config, [Parameter(Mandatory)][string]$Mutagen, [int]$TimeoutSec = 30)
+# Resumes the paused sessions of the projects an extension needs (its syncProjects). Creates
+# none: a first sync, with its check for conflicts, belongs to the project init (pair.sh
+# --init). Returns Active (the names of the projects whose session runs) and Problems.
+function Resume-ExtensionSync {
+    param(
+        [Parameter(Mandatory)]$Config,
+        [Parameter(Mandatory)]$Extension,
+        # Empty when Mutagen is missing or its daemon does not run.
+        [string]$Mutagen,
+        [int]$TimeoutSec = 30
+    )
     $active = @()
-    $warnings = @()
-    foreach ($project in @($Config.projects | Where-Object { $_.syncOnStart })) {
+    $problems = @()
+    foreach ($name in @($Extension.syncProjects)) {
+        $project = Select-ConfigProject -Config $Config -Name $name
+        if (-not $project) {
+            $problems += "syncProjects 中的项目 $name 没有配对：检查项目名，或在推理端的项目目录运行 pair.sh --init。"
+            continue
+        }
+        if (-not $Mutagen) {
+            $problems += "项目 $name 的同步未能恢复：Mutagen 没有运行。"
+            continue
+        }
         $session = Get-MutagenSessionName -WorkingProjectPath $project.workingPath
-        $listing = Invoke-MutagenBounded -Mutagen $Mutagen -Arguments @('sync', 'list', $session) -TimeoutSec $TimeoutSec
-        if ($null -eq $listing.ExitCode) {
-            $warnings += "项目 $($project.name) 的同步状态在 $TimeoutSec 秒内没有读到。"
-            continue
-        }
-        if ($listing.ExitCode -ne 0) {
-            $warnings += "项目 $($project.name) 设置了 syncOnStart，但没有找到同步会话 ${session}：在推理端的项目目录运行 pair.sh --init 创建。"
-            continue
-        }
-        if ($listing.Output -match '(?m)^\s*Status:.*Paused') {
-            $resumed = Invoke-MutagenBounded -Mutagen $Mutagen -Arguments @('sync', 'resume', $session) -TimeoutSec $TimeoutSec
-            if ($resumed.ExitCode -ne 0) {
-                $why = if ($null -eq $resumed.ExitCode) { "$TimeoutSec 秒内未完成" } else { $resumed.Output }
-                $warnings += "项目 $($project.name) 的同步未能恢复：$why"
+        try {
+            $listing = Invoke-MutagenBounded -Mutagen $Mutagen -Arguments @('sync', 'list', $session) -TimeoutSec $TimeoutSec
+            if ($null -eq $listing.ExitCode) {
+                $problems += "项目 $name 的同步状态在 $TimeoutSec 秒内没有读到。"
                 continue
             }
-            Write-Host "已恢复同步：$($project.name)"
+            if ($listing.ExitCode -ne 0) {
+                $problems += "项目 $name 没有同步会话 ${session}：在推理端的项目目录运行 pair.sh --init 创建。"
+                continue
+            }
+            if ($listing.Output -match '(?m)^\s*Status:.*Paused') {
+                $resumed = Invoke-MutagenBounded -Mutagen $Mutagen -Arguments @('sync', 'resume', $session) -TimeoutSec $TimeoutSec
+                if ($resumed.ExitCode -ne 0) {
+                    $why = if ($null -eq $resumed.ExitCode) { "$TimeoutSec 秒内未完成" } else { $resumed.Output }
+                    $problems += "项目 $name 的同步未能恢复：$why"
+                    continue
+                }
+                Write-Host "已恢复同步：$name（扩展 $($Extension.name)）"
+            }
+            $active += $name
+        } catch {
+            $problems += "项目 $name 的同步未能恢复：$($_.Exception.Message)"
         }
-        $active += $project.name
     }
-    return [pscustomobject]@{ Active = $active; Warnings = $warnings }
+    return [pscustomobject]@{ Active = $active; Problems = $problems }
 }
 
 # Create or resume the Mutagen session of one project and wait until it watches. Called by the
 # project init (sync-create over SSH), never by start-bridge (it only resumes sessions, see
-# Resume-StartupSync): the daemon, which start-bridge starts in the desktop session, makes the connection.
+# Resume-ExtensionSync): the daemon, which start-bridge starts in the desktop session, makes the connection.
 # -SyncMode two-way-safe reports conflicts instead of resolving them (first pairing).
 function Ensure-ProjectSync {
     param([Parameter(Mandatory)]$Config, [Parameter(Mandatory)]$Project, [string]$SyncMode = 'two-way-resolved',
@@ -1303,7 +1335,7 @@ function Get-Extensions {
         if (-not (Test-Path -LiteralPath $manifest -PathType Leaf)) { continue }
         $ext = [pscustomobject]@{
             name = $dir.Name; dir = $dir.FullName; description = ''; enabled = $true
-            forwards = @(); healthPort = 0; start = $null; stop = $null; error = ''
+            forwards = @(); healthPort = 0; start = $null; stop = $null; syncProjects = @(); error = ''
         }
         try {
             $raw = Get-Content -LiteralPath $manifest -Raw -Encoding utf8 | ConvertFrom-Json
@@ -1334,6 +1366,11 @@ function Get-Extensions {
             if (-not $ext.healthPort -and $ext.forwards.Count -and $ext.forwards[0].workingHost -in '127.0.0.1', 'localhost') {
                 $ext.healthPort = $ext.forwards[0].workingPort
             }
+            # Paired projects whose sync the extension needs running (Resume-ExtensionSync).
+            $ext.syncProjects = @(@(foreach ($name in @(Get-ConfigProperty $raw 'syncProjects' @())) {
+                    if ($name -isnot [string] -or [string]::IsNullOrWhiteSpace($name)) { throw 'syncProjects: use an array of project names' }
+                    $name.Trim()
+                }) | Select-Object -Unique)
             foreach ($kind in 'start', 'stop') {
                 $value = Get-ConfigProperty $raw $kind $null
                 if ($null -eq $value) { continue }
@@ -1464,11 +1501,13 @@ function Clear-ReasoningListeners {
 }
 
 # The reasoning-side port an ssh -R refused ("remote port forwarding failed for listen
-# port N"), from the last lines of a log; 0 when there is none.
+# port N"), from the last lines of a log; 0 when there is none. In a log that Start-DetachedCommand
+# appends to, only the last start counts.
 function Get-ForwardFailurePort {
     param([string]$LogPath, [int]$Lines = 20)
     if (-not $LogPath -or -not (Test-Path -LiteralPath $LogPath)) { return 0 }
     $text = (Get-Content -LiteralPath $LogPath -Tail $Lines -Encoding utf8 -ErrorAction SilentlyContinue) -join "`n"
+    $text = [regex]::Split($text, '(?m)^===== .* =====\r?$')[-1]
     $match = [regex]::Matches($text, 'remote port forwarding failed for listen port (\d+)')
     if ($match.Count) { return [int]$match[$match.Count - 1].Groups[1].Value }
     return 0
@@ -1481,47 +1520,209 @@ function Write-ForwardFailureHint {
     Write-Host "  查看与清理：ssh $($Config.reasoningHost) ~/.claude/skills/local-offload/reasoning/clear-stale-listeners.sh $Port ；或等推理端超时后重新运行 start-bridge。" -ForegroundColor Yellow
 }
 
+# ---------------------------------------------------------------- tunnel verification
+# A tunnel counts as up only once the reasoning side reached this computer through it: a
+# running ssh.exe may still be connecting, or hold forwards that no longer work.
+# Seconds to wait for a new main tunnel, for one that already ran, and for the extension tunnel.
+$script:TunnelVerifySec = 45
+$script:RunningTunnelVerifySec = 15
+$script:ExtensionVerifySec = 25
+
+# The remote command that connects to each port on the reasoning side's loopback: prints
+# OPEN=<port> for each that accepts, and BANNER=1 when an SSH server answers on $SshPort. bash
+# runs it (/dev/tcp), as the login shell may be another one. No double quotes: it passes
+# through PowerShell and ssh.exe.
+function Get-ForwardProbeCommand {
+    param([Parameter(Mandatory)][int[]]$Ports, [int]$SshPort = 0)
+    $checks = foreach ($port in $Ports) {
+        $banner = if ($port -eq $SshPort) { ' && IFS= read -r -t 5 l <&3 && case $l in SSH-*) echo BANNER=1;; esac' } else { '' }
+        "(exec 3<>/dev/tcp/127.0.0.1/$port && echo OPEN=$port$banner) 2>/dev/null; "
+    }
+    return "bash -c '$($checks -join '')echo __LOCAL_OFFLOAD_END__'"
+}
+
+# Whether the local sshd answers with its SSH banner.
+function Test-LocalSshd {
+    param([int]$Port = 22, [int]$TimeoutMs = 3000)
+    $client = [System.Net.Sockets.TcpClient]::new()
+    try {
+        if (-not $client.ConnectAsync('127.0.0.1', $Port).Wait($TimeoutMs)) { return $false }
+        $stream = $client.GetStream()
+        $stream.ReadTimeout = $TimeoutMs
+        $buffer = [byte[]]::new(4)
+        $read = 0
+        while ($read -lt 4) {
+            $count = $stream.Read($buffer, $read, 4 - $read)
+            if ($count -le 0) { return $false }
+            $read += $count
+        }
+        return ([System.Text.Encoding]::ASCII.GetString($buffer) -ceq 'SSH-')
+    } catch {
+        return $false
+    } finally {
+        $client.Dispose()
+    }
+}
+
+# Checks forwarded ports once from the reasoning side. With -SshPort, that port must lead to
+# the local sshd; the others only have to accept a connection (Chrome starts on demand).
+# Returns State, Ports (the ones that failed), SshdOk (the local sshd; $null when not
+# checked), Detail and Exited ($false). State:
+#   ok             every port works
+#   unreachable    no ssh connection to the reasoning side (Detail: why)
+#   not-forwarded  connected, but Ports do not lead here: nothing listens, or a stale session does
+#   no-sshd        the forwards work, but the local sshd does not answer
+function Test-ReasoningForward {
+    param(
+        [Parameter(Mandatory)]$Config,
+        [Parameter(Mandatory)][int[]]$Ports,
+        [int]$SshPort = 0,
+        [int]$TimeoutSec = 20,
+        [int]$WhileProcessId = 0
+    )
+    $result = [pscustomobject]@{ State = 'ok'; Ports = @(); SshdOk = $null; Detail = ''; Exited = $false }
+    $capture = Invoke-SshCapture -ReasoningHost $Config.reasoningHost -Command (Get-ForwardProbeCommand -Ports $Ports -SshPort $SshPort) `
+        -Sentinel '__LOCAL_OFFLOAD_END__' -TimeoutSec $TimeoutSec -WhileProcessId $WhileProcessId
+    if (-not $capture.Ok) {
+        $result.State = 'unreachable'
+        $result.Ports = $Ports
+        $last = ($capture.Error + "`n" + $capture.Output) -split "`r?`n" | Where-Object { $_.Trim() } | Select-Object -Last 1
+        $result.Detail = if ($last) { $last.Trim() } elseif ($capture.TimedOut) { 'ssh 超时' } else { "ssh 退出码 $($capture.ExitCode)" }
+        return $result
+    }
+    $failed = @($Ports | Where-Object { $capture.Output -notmatch "(?m)^OPEN=$_\s*`$" })
+    $silent = $SshPort -and $SshPort -notin $failed -and $capture.Output -notmatch '(?m)^BANNER=1\s*$'
+    if (-not $failed.Count -and -not $silent) { return $result }
+    if ($SshPort) {
+        $result.SshdOk = Test-LocalSshd
+        # It accepts connections but they do not reach the local sshd, which works.
+        if ($silent -and $result.SshdOk) { $failed = @($SshPort) + $failed }
+    }
+    $result.Ports = $failed
+    $result.State = if ($failed.Count) { 'not-forwarded' } else { 'no-sshd' }
+    return $result
+}
+
+# Repeats Test-ReasoningForward until every port works, $TimeoutSec is over or the tunnel's
+# process ends (Exited), and returns the last result.
+function Wait-ReasoningForward {
+    param(
+        [Parameter(Mandatory)]$Config,
+        [Parameter(Mandatory)][int[]]$Ports,
+        [int]$SshPort = 0,
+        [Parameter(Mandatory)][int]$ProcessId,
+        [Parameter(Mandatory)][int]$TimeoutSec
+    )
+    $deadline = (Get-Date).AddSeconds($TimeoutSec)
+    $last = $null
+    while ($true) {
+        $left = [int][Math]::Ceiling(($deadline - (Get-Date)).TotalSeconds)
+        if ($last -and $left -lt 1) { return $last }
+        $result = Test-ReasoningForward -Config $Config -Ports $Ports -SshPort $SshPort -TimeoutSec ([Math]::Clamp($left, 1, 20)) -WhileProcessId $ProcessId
+        if (-not (Get-Process -Id $ProcessId -ErrorAction SilentlyContinue)) {
+            # An "ok" came from someone else's listener; a check cut short says nothing new.
+            if ($last -and $result.State -in 'ok', 'unreachable') { $result = $last }
+            elseif ($result.State -eq 'ok') { $result.State = 'not-forwarded'; $result.Ports = $Ports }
+            $result.Exited = $true
+            return $result
+        }
+        if ($result.State -eq 'ok') { return $result }
+        $last = $result
+        Start-Sleep -Seconds 1
+    }
+}
+
+# Takes .state\start-bridge.lock, so that the watchdog, bridge-restart and the user's double
+# click never start tunnels at the same time. Returns the open file: the lock ends when it is
+# closed or this process exits. Throws when another start still holds it after $TimeoutSec.
+function Enter-BridgeStartLock {
+    param([int]$TimeoutSec = 120)
+    $path = Join-Path (Get-StateDirectory) 'start-bridge.lock'
+    $deadline = (Get-Date).AddSeconds($TimeoutSec)
+    $told = $false
+    while ($true) {
+        try {
+            return [System.IO.File]::Open($path, [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
+        } catch [System.IO.IOException] {
+            if ((Get-Date) -ge $deadline) { throw "另一个 start-bridge.ps1 正在启动桥接，$TimeoutSec 秒内没有结束（锁文件 $path）。稍后再试。" }
+            if (-not $told) { Write-Host '另一个 start-bridge.ps1 正在启动桥接，等待它结束 ...'; $told = $true }
+            Start-Sleep -Milliseconds 500
+        }
+    }
+}
+
 # (Re)start the extensions' tunnel when its forwards changed or it is not running. An
 # untracked tunnel of this checkout with exactly the wanted forwards is adopted; any other
-# is stopped. Returns 0 running (or nothing to forward), 1 failed.
+# is stopped. Returns 0 once the reasoning side can connect to every port (or there is nothing
+# to forward), 1 otherwise; -Failure then receives Ports (the ones that do not work) and
+# Reason. A tunnel whose ports do not work keeps running and keeps its state file; so does the
+# state file of one that lost its connection, for the watchdog to start it again.
 function Start-ExtensionTunnel {
-    param([Parameter(Mandatory)]$Config, [switch]$Force)
+    param([Parameter(Mandatory)]$Config, [switch]$Force, [ref]$Failure)
     $specs = @(Get-ExtensionForwardSpecs -Config $Config)
+    $ports = @($specs | ForEach-Object { Get-ForwardReasoningPort $_ })
     $tunnel = Get-ExtensionTunnel
     $wanted = ($specs -join ' ')
-    if (-not $Force -and $tunnel.Process -and $tunnel.State.forwards -eq $wanted -and $tunnel.State.reasoningHost -eq $Config.reasoningHost) {
-        Write-Host "扩展隧道已在运行（PID $($tunnel.Process.Id)）：$wanted"
-        return 0
+    $fail = {
+        param([int[]]$FailedPorts, [string]$Reason)
+        if ($Failure) { $Failure.Value = [pscustomobject]@{ Ports = $FailedPorts; Reason = $Reason } }
     }
-    if (-not $Force -and -not $tunnel.Process -and $specs.Count) {
-        $orphans = @(Find-UntrackedBridgeProcess -Kind ext -Config $Config)
-        if ($orphans.Count -eq 1 -and $orphans[0].Host -eq $Config.reasoningHost -and (Test-SameForwards $orphans[0].Specs $specs) -and $orphans[0].CreationDate) {
-            Write-StateJson -Name 'ext-tunnel.json' -Value ([pscustomobject]@{
-                    pid           = $orphans[0].Id
-                    startedAt     = ([datetime]$orphans[0].CreationDate).ToString('o')
-                    reasoningHost = $Config.reasoningHost
-                    forwards      = $wanted
-                }) | Out-Null
-            Write-Host "扩展隧道已在运行，但没有状态文件：已接管（PID $($orphans[0].Id)）：$wanted"
-            return 0
+    $describe = {
+        param($Health)
+        if ($Health.State -eq 'unreachable') { "无法确认端口转发，连不上推理端：$($Health.Detail)" }
+        else { '扩展隧道在运行，但推理端连不上该端口；运行 ext-reload 重建扩展隧道' }
+    }
+    $runningId = 0
+    if (-not $Force -and $specs.Count) {
+        if ($tunnel.Process) {
+            if ($tunnel.State.forwards -eq $wanted -and $tunnel.State.reasoningHost -eq $Config.reasoningHost) {
+                $runningId = [int]$tunnel.Process.Id
+                Write-Host "扩展隧道已在运行（PID $runningId）：$wanted"
+            }
+        } else {
+            $orphans = @(Find-UntrackedBridgeProcess -Kind ext -Config $Config)
+            if ($orphans.Count -eq 1 -and $orphans[0].Host -eq $Config.reasoningHost -and (Test-SameForwards $orphans[0].Specs $specs) -and $orphans[0].CreationDate) {
+                $runningId = [int]$orphans[0].Id
+                Write-StateJson -Name 'ext-tunnel.json' -Value ([pscustomobject]@{
+                        pid           = $runningId
+                        startedAt     = ([datetime]$orphans[0].CreationDate).ToString('o')
+                        reasoningHost = $Config.reasoningHost
+                        forwards      = $wanted
+                    }) | Out-Null
+                Write-Host "扩展隧道已在运行，但没有状态文件：已接管（PID $runningId）：$wanted"
+            }
         }
+    }
+    if ($runningId) {
+        $health = Wait-ReasoningForward -Config $Config -Ports $ports -ProcessId $runningId -TimeoutSec $script:RunningTunnelVerifySec
+        if ($health.State -eq 'ok') { return 0 }
+        if (-not $health.Exited) {
+            $reason = & $describe $health
+            Write-Host "警告：推理端端口 $($health.Ports -join '、')：$reason。" -ForegroundColor Yellow
+            & $fail $health.Ports $reason
+            return 1
+        }
+        Write-Host '扩展隧道的进程已结束，重新建立。'
     }
     if (-not (Stop-ExtensionTunnel -Config $Config)) {
         Write-Host '旧的扩展隧道仍在运行，未启动新的扩展隧道。' -ForegroundColor Yellow
+        & $fail $ports '旧的扩展隧道未能停止，未启动新的扩展隧道'
         return 1
     }
     if (-not $specs.Count) { Write-Host '没有需要转发的扩展端口。'; return 0 }
-    $ports = @($specs | ForEach-Object { Get-ForwardReasoningPort $_ })
     [void](Clear-ReasoningListeners -Config $Config -Ports $ports)
     $ssh = (Get-Command ssh -ErrorAction Stop).Source
-    $arguments = @('-N', '-o', 'ExitOnForwardFailure=yes', '-o', 'ServerAliveInterval=30', '-o', 'ServerAliveCountMax=3', '-o', 'BatchMode=yes')
+    $arguments = @('-N', '-o', 'ExitOnForwardFailure=yes', '-o', 'ServerAliveInterval=30', '-o', 'ServerAliveCountMax=3', '-o', 'ConnectTimeout=15', '-o', 'BatchMode=yes')
     foreach ($spec in $specs) { $arguments += @('-R', $spec) }
     $arguments += $Config.reasoningHost
     $command = "& '$($ssh.Replace("'", "''"))' $(($arguments | ForEach-Object { "'$($_.Replace("'", "''"))'" }) -join ' ')"
     for ($attempt = 1; $attempt -le 2; $attempt++) {
         $logPath = Join-Path (Get-LocalOffloadDir) 'ext-tunnel.log'
         $processId = Start-DetachedCommand -Name 'ext-tunnel' -Command $command -WorkingDirectory $env:USERPROFILE -LogPath $logPath -LogPathUsed ([ref]$logPath)
-        if (-not $processId) { return 1 }
+        if (-not $processId) {
+            & $fail $ports '扩展隧道的进程未能创建'
+            return 1
+        }
         Write-StateJson -Name 'ext-tunnel.json' -Value ([pscustomobject]@{
                 pid           = $processId
                 startedAt     = (Get-Date).ToString('o')
@@ -1529,11 +1730,17 @@ function Start-ExtensionTunnel {
                 forwards      = $wanted
             }) | Out-Null
         Start-Sleep -Seconds 3
-        if (Get-Process -Id $processId -ErrorAction SilentlyContinue) {
+        $health = Wait-ReasoningForward -Config $Config -Ports $ports -ProcessId $processId -TimeoutSec $script:ExtensionVerifySec
+        if ($health.State -eq 'ok') {
             Write-Host "扩展隧道已启动（PID $processId）：$wanted"
             return 0
         }
-        Remove-StateJson -Name 'ext-tunnel.json'
+        if (-not $health.Exited) {
+            $reason = & $describe $health
+            Write-Host "警告：推理端端口 $($health.Ports -join '、')：$reason。" -ForegroundColor Yellow
+            & $fail $health.Ports $reason
+            return 1
+        }
         $failedPort = Get-ForwardFailurePort -LogPath $logPath
         if ($failedPort -and $attempt -eq 1 -and (Clear-ReasoningListeners -Config $Config -Ports @($failedPort)).Cleared -contains $failedPort) {
             Write-Host "推理端端口 $failedPort 已释放，重试一次扩展隧道。"
@@ -1541,10 +1748,61 @@ function Start-ExtensionTunnel {
         }
         Write-Host "扩展隧道启动后退出。最近日志（$logPath）："
         Show-LogTail -Path $logPath -Lines 15
-        if ($failedPort) { Write-ForwardFailureHint -Port $failedPort -Config $Config }
+        if ($failedPort) {
+            # Held by something else on the reasoning side: starting again would not help.
+            Remove-StateJson -Name 'ext-tunnel.json'
+            Write-ForwardFailureHint -Port $failedPort -Config $Config
+            & $fail $ports "扩展隧道未能启动：推理端端口 $failedPort 已被占用"
+        } else {
+            & $fail $ports "扩展隧道的连接已结束，见 $logPath"
+        }
         return 1
     }
     return 1
+}
+
+# The extensions' part of a bridge start: their tunnel, then the sync of the projects they
+# need (-ResumeSync; -Mutagen is empty when it does not run). Never fails the caller. Returns
+# Extensions (name, status and problems of each) and Warnings (not tied to one extension).
+function Invoke-ExtensionStartup {
+    param([Parameter(Mandatory)]$Config, [switch]$SkipTunnel, [switch]$ResumeSync, [string]$Mutagen)
+    $failure = $null
+    $warnings = @()
+    if (-not $SkipTunnel) {
+        try {
+            if (@(Get-ExtensionForwardSpecs -Config $Config).Count -or (Get-ExtensionTunnel).State) {
+                $output = @(Start-ExtensionTunnel -Config $Config -Failure ([ref]$failure) 6>&1)
+                if (@($output | Where-Object { $_ -is [int] })[-1] -ne 0) {
+                    $output | Where-Object { $_ -isnot [int] } | ForEach-Object { Write-Host $_ }
+                    if (-not $failure -or -not @($failure.Ports).Count) { $warnings += '旧的扩展隧道未能停止（见上方输出）；主隧道不受影响。' }
+                }
+            }
+        } catch {
+            $failure = [pscustomobject]@{ Ports = @(Get-ExtensionForwardSpecs -Config $Config | ForEach-Object { Get-ForwardReasoningPort $_ }); Reason = "扩展隧道未能启动：$($_.Exception.Message)" }
+        }
+    }
+    $extensions = foreach ($ext in (Get-Extensions -Config $Config)) {
+        $problems = @()
+        $parts = @()
+        if ($ext.error) {
+            $problems += "extension.json 无效：$($ext.error)"
+        } elseif (-not $ext.enabled) {
+            $parts += '已停用'
+        } else {
+            $ports = @($ext.forwards | ForEach-Object { $_.reasoningPort })
+            $failed = @(if ($failure) { $ports | Where-Object { $_ -in $failure.Ports } })
+            if ($failed.Count) { $problems += "推理端端口 $($failed -join '、') 不可用：$($failure.Reason)。" }
+            elseif ($ports.Count) { $parts += $(if ($SkipTunnel) { '端口未转发（-SkipTunnel）' } else { "端口 $($ports -join '、') 已转发" }) }
+            if ($ResumeSync -and $ext.syncProjects.Count) {
+                $sync = Resume-ExtensionSync -Config $Config -Extension $ext -Mutagen $Mutagen
+                if ($sync.Active.Count) { $parts += "同步 $($sync.Active -join '、')" }
+                $problems += $sync.Problems
+            }
+            if (-not $parts.Count) { $parts += '已启用' }
+        }
+        [pscustomobject]@{ name = $ext.name; status = $(if ($problems.Count) { '有问题' } else { $parts -join '，' }); problems = $problems }
+    }
+    return [pscustomobject]@{ Extensions = @($extensions); Warnings = $warnings }
 }
 
 # Register (or re-register) the scheduled task that starts the debug Chrome in the user's
@@ -1789,12 +2047,14 @@ function Test-ProxyReachable {
 }
 
 # The reasoning side's proxy state over ssh (reasoning/proxy.sh check): direct, reachable,
-# unreachable, invalid, or unknown (no answer, or an install without `check`).
+# unreachable, invalid, unsupported (it answered, but its version has no `check`) or unknown
+# (no answer).
 function Get-ReasoningProxyState {
     param([Parameter(Mandatory)][string]$ReasoningHost, [int]$TimeoutSec = 20)
     $command = 'bash ~/.claude/skills/local-offload/reasoning/proxy.sh check 2>/dev/null; echo __LOCAL_OFFLOAD_END__'
     $capture = Invoke-SshCapture -ReasoningHost $ReasoningHost -Command $command -Sentinel '__LOCAL_OFFLOAD_END__' -TimeoutSec $TimeoutSec
     if ($capture.Output -match '(?m)^PROXY=(direct|reachable|unreachable|invalid)\s*$') { return $Matches[1] }
+    if ($capture.Ok) { return 'unsupported' }
     return 'unknown'
 }
 
@@ -1806,6 +2066,7 @@ function Format-ProxyState {
         'reachable' { '已配置，可连通' }
         'unreachable' { '已配置，无法连通' }
         'invalid' { '配置无效' }
+        'unsupported' { '未知' }
         default { '未知（推理端未应答）' }
     }
 }

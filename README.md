@@ -100,7 +100,7 @@ reasoning/probe.sh                                       # 推理端
 
 ### 启动与停止
 
-开机或重新登录后，在工作端双击桌面上的 **local-offload bridge** 启动器（指向 `working\start-bridge.cmd`，部署时创建，也可用 `setup-host.ps1 -DesktopShortcut` 创建）。它启动同步和隧道，结尾显示两端代理的状态和一条色带：绿色 `OK` 表示就绪，窗口 10 秒后关闭；有警告或失败时保留窗口并显示原因。重复运行是安全的。停止桥接时双击 **local-offload bridge (stop)**（指向 `working\stop-bridge.cmd`，与启动器一同创建）。
+开机或重新登录后，在工作端双击桌面上的 **local-offload bridge** 启动器（指向 `working\start-bridge.cmd`，部署时创建，也可用 `setup-host.ps1 -DesktopShortcut` 创建）。它启动同步和隧道，结尾显示两端代理的状态和一条色带：绿色 `OK` 表示已从推理端验证隧道可用，窗口 10 秒后关闭；有警告或失败时保留窗口并显示原因。没有网络时显示红色，网络恢复后自动重连。重复运行是安全的。停止桥接时双击 **local-offload bridge (stop)**（指向 `working\stop-bridge.cmd`，与启动器一同创建）。
 
 连接意外断开（网络中断、睡眠后唤醒）时，看门狗自动重新建立隧道。停止桥接或空闲关闭后不会重连。
 

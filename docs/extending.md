@@ -36,7 +36,8 @@
   ],
   "health": { "port": 9876 },
   "start": { "command": "PowerShell 命令", "cwd": "相对扩展文件夹的路径或绝对路径", "waitSec": 30 },
-  "stop": { "command": "PowerShell 命令" }
+  "stop": { "command": "PowerShell 命令" },
+  "syncProjects": ["my-app"]
 }
 ```
 
@@ -50,22 +51,37 @@
 | `health` | 否 | `port`：工作端用于判断工具是否运行的端口；默认为第一个转发的 `workingPort` |
 | `start` | 否 | 在后台启动工具的 PowerShell 命令（字符串，或带 `cwd`、`waitSec` 的对象）。经 WMI 启动：**不显示窗口、不抢占焦点**，SSH 会话结束后继续运行，输出写入 `working/ext-<name>.log` |
 | `stop` | 否 | 停止命令；未定义时，`ext-stop` 结束 `ext-start` 启动的进程树 |
+| `syncProjects` | 否 | 需要保持同步的项目名数组，见[保持项目同步](#保持项目同步) |
 
 校验规则（未通过的扩展会被跳过，`ext-list` 和 `probe.ps1` 会给出原因）：
 
 - 推理端端口不能与主隧道的 `sshReversePort`（2222）或 `cdpPort`（9222）相同。
 - 两个扩展不能使用同一个推理端端口：按文件夹名排序，后出现的扩展报错。
 - 推理端端口须在 1024 以上，且未被推理端的其他程序占用；否则扩展隧道启动失败（`ExitOnForwardFailure`），原因见 `working/ext-tunnel.log`，主隧道不受影响。之前的扩展隧道断开后残留在推理端的 sshd 监听，在启动前自动清理（见 [setup-working-side.md 第 3 节](setup-working-side.md#3-工作端到推理端的免密登录)）。
+- 扩展隧道启动后，从推理端确认每个转发端口可连接（不要求工具正在运行）。未通过时，`start-bridge` 把它列为该扩展的问题，`ext-reload` 和 `ext-start` 返回 1；扩展隧道继续运行。
 - 工作端端口通常只需监听 `127.0.0.1`，无需在 Windows 防火墙中开放：隧道在工作端本机连接该端口。
 
 `start` 仅适用于**无界面**程序（服务、CLI、`node` 脚本）。有界面的工具（Blender、Unity）由用户手动打开：后台启动的窗口会出现在错误的会话中，或抢占用户焦点。此类扩展不定义 `start`，`ext-start` 会提示 agent 请用户启动。
+
+## 保持项目同步
+
+桥接停止时暂停所有项目的同步，启动时不恢复。工具在没有 agent 工作时也会在项目目录中写入需要传到推理端的文件时，用 `syncProjects` 列出这些项目（`config.local.json` 中 `projects` 的 `name`）：
+
+```json
+{ "schema": 1, "name": "recorder", "syncProjects": ["my-app"] }
+```
+
+- 扩展启用且有效时，以下操作恢复这些项目已暂停的会话：启动或重启桥接、看门狗重连、`ext-start`（该扩展）、`ext-reload`（全部扩展）。
+- 只恢复，不创建。没有会话时，在推理端的项目目录运行 `pair.sh --init`。
+- 每个会话最多等 30 秒。项目未配对、没有会话或恢复失败时只给出警告。
+- 只需要同步的扩展可以省略 `forwards` 和 `start`。
 
 ## 在推理端使用
 
 ```bash
 WORK=~/.claude/skills/local-offload/reasoning/work-task.sh
 $WORK ext-list                      # 扩展、转发、工作端端口是否监听、扩展隧道状态
-$WORK ext-reload                    # 修改 extension.json 后按新配置重启扩展隧道
+$WORK ext-reload                    # 修改 extension.json 后按新配置重启扩展隧道，并恢复 syncProjects 的同步
 $WORK ext-start -Extension <name>   # 确保转发存在；有 start 时在后台启动并等待端口；无 start 且工具未运行时退出码为 2
 $WORK ext-stop -Extension <name>
 ss -ltn | grep :<reasoningPort>     # 推理端：转发端口是否在监听

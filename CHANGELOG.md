@@ -7,6 +7,34 @@ side** is the host where the agent runs (Linux).
 Entries from v1.0.0 on are headed by the release tag: `## vX.Y.Z — <date>`. A protocol change
 (`PROTOCOL`) raises the minor version while at 1.x and is named in its entry.
 
+## v1.15.0 — 2027-01-01
+
+### Added
+
+- `syncProjects` in an extension's `extension.json`: the paired projects the extension needs in sync. Their paused syncs are resumed when the bridge starts, restarts or reconnects, and by `ext-start` and `ext-reload`. Only resumes, never creates; a failure is a warning. `schema` stays 1.
+- `probe.ps1` warns when a project an extension needs is paused, has no sync or is not paired.
+
+### Changed
+
+- `start-bridge` shows the green `OK` only after the reasoning side has reached the working side's sshd through the tunnel. Otherwise the bar is red, the exit code is 1, and the cause is named: the reasoning side cannot be reached, a port is not forwarded, or the local sshd does not answer.
+- After a start without a network, the bridge connects by itself once the network is back (with `tunnelReconnect` on, the default). The red result says so.
+- A tunnel that already runs is verified too, and replaced once when it does not work.
+- The start summary lists the extensions in one line with their state, in place of the lines for the extension tunnel and the sync. When only an extension has a problem, the bar is yellow with "桥接已就绪，扩展有问题" (exit code 3). An invalid `extension.json` now counts as such a problem.
+- `ext-reload`, `ext-start` and the bridge start check from the reasoning side that every extension port accepts connections; `ext-reload` and `ext-start` exit 1 when one does not.
+- A reasoning side that does not answer the proxy check is a warning.
+- `start-bridge -SkipTunnel` shows a yellow bar instead of the green one.
+- The project field `syncOnStart` is no longer used. `start-bridge` and `probe.ps1` warn while it is still in the configuration.
+
+### Fixed
+
+- Starting the bridge without a network no longer reports that it is ready.
+- A double click, the automatic reconnect and a bridge restart no longer start tunnels at the same time: they wait for each other.
+- The extension tunnel no longer waits without limit for a connection, and is started again when the connection was lost while it started.
+
+### Upgrade
+
+- If a project in `working/config.local.json` has `syncOnStart`: add the project's name to `syncProjects` in the `extension.json` of the extension that needs it, delete `syncOnStart`, then restart the bridge or run `ext-reload`. See `docs/extending.md`.
+
 ## v1.14.0 — 2026-12-31
 
 ### Added

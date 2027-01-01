@@ -1,6 +1,6 @@
 ---
 name: local-offload
-description: Offload heavy frontend work from this small Linux host (the reasoning side, "R side") to the user's Windows workstation (the working side, "W side") over an SSH reverse tunnel. Use whenever a task would run vite, npm run build/dev, tsc, webpack, a bundler, tests that need a browser, or Chromium; to start, stop or read logs of the Vite dev server; to look at a page, take a screenshot, check console errors, or verify Three.js / WebGL rendering on a real GPU. Also use it when starting work in a project folder (to pair it with the working side), to connect other working-side tools such as a Blender MCP (extensions), and, on either side, to deploy, set up, check or repair the local-offload bridge.
+description: Offload heavy frontend work from this small Linux host (the reasoning side, "R side") to the user's Windows workstation (the working side, "W side") over an SSH reverse tunnel. Use whenever a task would run vite, npm run build/dev, tsc, webpack, a bundler, tests that need a browser, or Chromium; to start, stop or read logs of the Vite dev server; to look at a page, take a screenshot, check console errors, or verify Three.js / WebGL rendering on a real GPU. Also use it when starting work in a project folder (to pair it with the working side), to connect other working-side tools such as a Blender MCP (extensions), and, on either side, to deploy, set up, check or repair the local-offload bridge. Also use it whenever a request assumes the user's own computer, even if it names neither Windows nor the bridge (a Windows path, "my computer", 本机, a desktop app, Downloads, a screenshot, PowerShell, installing or fixing something there); the user sits at the working side, this host is a headless server.
 ---
 
 # local-offload
@@ -11,6 +11,8 @@ description: Offload heavy frontend work from this small Linux host (the reasoni
 - **Reasoning side**: this Linux host, where you run and edit code. The user's "remote" or "server".
 - Short forms: **W side** = working side, **R side** = reasoning side. The user may say only these.
 - Say "working side" / "reasoning side" (or W side / R side), never "local" / "remote", in replies too.
+- The user sits at the working side. A request that only makes sense on a Windows desktop means the working side: do not look for it on this host or ask which machine; go through the bridge. Pairing is only for project work, not for reading a file or checking a setting there.
+- Exceptions: a path inside a paired project's mirror means the reasoning-side copy; edit that one. Writing Windows code or answering a general Windows question needs no bridge.
 
 Decide the side from the OS, never from memory:
 

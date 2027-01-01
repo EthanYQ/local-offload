@@ -7,6 +7,12 @@ side** is the host where the agent runs (Linux).
 Entries from v1.0.0 on are headed by the release tag: `## vX.Y.Z — <date>`. A protocol change
 (`PROTOCOL`) raises the minor version while at 1.x and is named in its entry.
 
+## Unreleased
+
+### Changed
+
+- The skill also applies when a request assumes the user's own computer without naming Windows or the bridge: a Windows path, a desktop app, Downloads, a system setting.
+
 ## v1.15.0 — 2027-01-01
 
 ### Added
